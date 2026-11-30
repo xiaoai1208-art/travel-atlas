@@ -1,0 +1,193 @@
+import { useMemo, useState } from 'react'
+import type { FormEvent } from 'react'
+import { useNavigate, useParams } from 'react-router'
+import { Briefcase, Save } from 'lucide-react'
+import { Container } from '../components/layout/Container'
+import { Button, ButtonLink } from '../components/ui/Button'
+import { Card } from '../components/ui/Card'
+import { SelectField, TextAreaField, TextField } from '../components/ui/Field'
+import { PageHeader } from '../components/ui/PageHeader'
+import { ErrorState, LoadingState } from '../components/ui/States'
+import { useCountries, useCountryMedia } from '../features/explore/queries'
+import { useCreateTrip, useTrip, useUpdateTrip } from '../features/trips/queries'
+import type { TripDetail, TripInput } from '../features/trips/types'
+import { useI18n } from '../i18n/I18nProvider'
+import type { MessageKey } from '../i18n/zh'
+import { currencyName, tripLength } from '../lib/format'
+
+type Draft = {
+  name: string
+  countryCode: string
+  cityName: string
+  destinationName: string
+  destinationTouched: boolean
+  startDate: string
+  endDate: string
+  travellers: string
+  budget: string
+  currency: string
+  notes: string
+}
+
+type Errors = Partial<Record<keyof Draft, MessageKey>>
+
+function validate(d: Draft): Errors {
+  const e: Errors = {}
+  if (!d.name.trim()) e.name = 'form.required'
+  if (!d.countryCode && !d.cityName.trim()) e.countryCode = 'trip.form.destinationRequired'
+  if (!d.startDate) e.startDate = 'form.required'
+  if (!d.endDate) e.endDate = 'form.required'
+  if (d.startDate && d.endDate && d.endDate < d.startDate) e.endDate = 'trip.form.endBeforeStart'
+  if (d.startDate && d.endDate && d.endDate >= d.startDate && tripLength(d.startDate, d.endDate) > 90) e.endDate = 'trip.form.tooLong'
+  const n = Number(d.travellers)
+  if (!Number.isInteger(n) || n < 1 || n > 100) e.travellers = 'trip.form.travellersRange'
+  if (d.budget.trim() && (!Number.isFinite(Number(d.budget)) || Number(d.budget) < 0)) e.budget = 'form.nonNegative'
+  return e
+}
+
+function TripForm({ initial }: { initial?: TripDetail }) {
+  const { t, lang } = useI18n()
+  const navigate = useNavigate()
+  const countries = useCountries()
+  const media = useCountryMedia()
+  const create = useCreateTrip()
+  const update = useUpdateTrip(initial?.id ?? '')
+  const [submitted, setSubmitted] = useState(false)
+  const [draft, setDraft] = useState<Draft>(() => ({
+    name: initial?.name ?? '',
+    countryCode: initial?.countryCode ?? '',
+    cityName: initial?.cityName ?? '',
+    destinationName: initial?.destinationName ?? '',
+    destinationTouched: !!initial,
+    startDate: initial?.startDate ?? '',
+    endDate: initial?.endDate ?? '',
+    travellers: String(initial?.travellers ?? 2),
+    budget: initial?.budget !== null && initial?.budget !== undefined ? String(initial.budget) : '',
+    currency: initial?.currency ?? 'MYR',
+    notes: initial?.notes ?? '',
+  }))
+
+  const list = countries.data?.countries ?? []
+  const sorted = useMemo(
+    () => [...list].sort((a, b) => (lang === 'zh' ? a.name.zh.localeCompare(b.name.zh, 'zh-Hans-CN') : a.name.en.localeCompare(b.name.en))),
+    [list, lang],
+  )
+  const currencies = useMemo(() => {
+    const m = new Map<string, string>()
+    for (const c of list) for (const cur of c.currencies) if (!m.has(cur.code)) m.set(cur.code, currencyName(cur.code, cur.name, lang))
+    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]))
+  }, [list, lang])
+
+  const country = list.find((c) => c.code === draft.countryCode)
+  const autoDestination = [country ? (lang === 'zh' ? country.name.zh : country.name.en) : '', draft.cityName.trim()].filter(Boolean).join(lang === 'zh' ? '' : ', ')
+  const destination = draft.destinationTouched ? draft.destinationName : autoDestination
+  const errors = validate(draft)
+  const show = (k: keyof Draft) => (submitted && errors[k] ? t(errors[k]!) : undefined)
+  const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...d, [k]: v }))
+
+  function onSubmit(e: FormEvent) {
+    e.preventDefault()
+    setSubmitted(true)
+    if (Object.keys(errors).length) return
+    // Use the capital's coordinates only when it is clearly the destination; otherwise leave unknown.
+    const capital = draft.countryCode ? media.data?.media[draft.countryCode]?.capital : undefined
+    const city = draft.cityName.trim()
+    const isCapital = !city || (capital && [capital.nameZh, capital.nameEn, country?.capital[0]].some((n) => n && n.toLowerCase() === city.toLowerCase()))
+    const input: TripInput = {
+      name: draft.name.trim(),
+      destinationName: destination.trim() || autoDestination,
+      countryCode: draft.countryCode || null,
+      cityName: city || null,
+      latlng: isCapital && capital ? capital.latlng : (initial?.latlng ?? null),
+      startDate: draft.startDate,
+      endDate: draft.endDate,
+      travellers: Number(draft.travellers),
+      budget: draft.budget.trim() ? Number(draft.budget) : null,
+      currency: draft.currency,
+      notes: draft.notes,
+    }
+    if (initial) update.mutate(input, { onSuccess: () => navigate(`/trips/${initial.id}`) })
+    else create.mutate(input, { onSuccess: (trip) => navigate(`/trips/${trip.id}`) })
+  }
+
+  const busy = create.isPending || update.isPending
+  const serverError = create.error ?? update.error
+
+  return (
+    <Card className="p-5">
+      <form onSubmit={onSubmit} noValidate className="grid gap-4 sm:grid-cols-2">
+        <TextField label={t('trip.form.name')} value={draft.name} onChange={(e) => set('name', e.target.value)} error={show('name')} placeholder={t('trip.form.namePlaceholder')} wrapperClassName="sm:col-span-2" />
+        <SelectField label={t('trip.form.country')} value={draft.countryCode} onChange={(e) => set('countryCode', e.target.value)} error={show('countryCode')}>
+          <option value="">{t('trip.form.chooseCountry')}</option>
+          {sorted.map((c) => (
+            <option key={c.code} value={c.code}>
+              {lang === 'zh' ? `${c.name.zh} · ${c.name.en}` : c.name.en}
+            </option>
+          ))}
+        </SelectField>
+        <TextField label={t('trip.form.city')} value={draft.cityName} onChange={(e) => set('cityName', e.target.value)} placeholder={t('trip.form.cityPlaceholder')} />
+        <TextField
+          label={t('trip.form.destinationName')}
+          hint={t('trip.form.destinationHint')}
+          value={destination}
+          onChange={(e) => setDraft((d) => ({ ...d, destinationName: e.target.value, destinationTouched: true }))}
+          wrapperClassName="sm:col-span-2"
+        />
+        <TextField type="date" label={t('trip.form.start')} value={draft.startDate} onChange={(e) => set('startDate', e.target.value)} error={show('startDate')} />
+        <TextField type="date" label={t('trip.form.end')} value={draft.endDate} min={draft.startDate || undefined} onChange={(e) => set('endDate', e.target.value)} error={show('endDate')} />
+        <TextField type="number" min={1} max={100} label={t('trip.form.travellers')} value={draft.travellers} onChange={(e) => set('travellers', e.target.value)} error={show('travellers')} />
+        <div className="grid grid-cols-[1fr_8rem] gap-2">
+          <TextField type="number" min={0} step="0.01" label={t('trip.form.budget')} value={draft.budget} onChange={(e) => set('budget', e.target.value)} error={show('budget')} placeholder={t('form.optional')} />
+          <SelectField label={t('trip.form.currency')} value={draft.currency} onChange={(e) => set('currency', e.target.value)}>
+            {currencies.map(([code, name]) => (
+              <option key={code} value={code} title={name}>
+                {code}
+              </option>
+            ))}
+          </SelectField>
+        </div>
+        <TextAreaField label={t('trip.form.notes')} value={draft.notes} onChange={(e) => set('notes', e.target.value)} wrapperClassName="sm:col-span-2" />
+        {initial && <p className="text-xs text-muted sm:col-span-2">{t('trip.form.dateChangeHint')}</p>}
+        {serverError && (
+          <p className="text-sm text-danger sm:col-span-2" role="alert">
+            {serverError.message}
+          </p>
+        )}
+        <div className="flex gap-2 sm:col-span-2">
+          <Button type="submit" loading={busy} icon={<Save className="size-4" />}>
+            {initial ? t('action.save') : t('trip.form.create')}
+          </Button>
+          <ButtonLink to={initial ? `/trips/${initial.id}` : '/trips'} variant="secondary">
+            {t('action.cancel')}
+          </ButtonLink>
+        </div>
+      </form>
+    </Card>
+  )
+}
+
+export function TripNewPage() {
+  const t = useT2()
+  return (
+    <Container>
+      <PageHeader eyebrow={t('nav.trips')} eyebrowIcon={<Briefcase />} title={t('trip.new')} description={t('trip.form.intro')} />
+      <TripForm />
+    </Container>
+  )
+}
+
+export function TripEditPage() {
+  const t = useT2()
+  const { id = '' } = useParams()
+  const trip = useTrip(id)
+  return (
+    <Container>
+      <PageHeader eyebrow={t('nav.trips')} eyebrowIcon={<Briefcase />} title={t('trip.edit')} />
+      {trip.isPending ? <LoadingState /> : trip.isError ? <ErrorState message={trip.error.message} onRetry={() => trip.refetch()} /> : <TripForm initial={trip.data} />}
+    </Container>
+  )
+}
+
+function useT2() {
+  return useI18n().t
+}

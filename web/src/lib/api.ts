@@ -1,0 +1,50 @@
+/** Error thrown for any non-2xx response from our own backend. */
+export class ApiError extends Error {
+  readonly status: number
+  readonly code: string
+  constructor(status: number, code: string, message: string) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.code = code
+  }
+}
+
+type Json = Record<string, unknown> | unknown[]
+
+/**
+ * Thin wrapper over fetch for calls to /api (proxied to the local server by Vite).
+ * The browser never talks to third-party data providers directly — keys stay on the server.
+ */
+export async function api<T>(path: string, init?: Omit<RequestInit, 'body'> & { body?: Json | FormData }): Promise<T> {
+  const body = init?.body
+  const isForm = body instanceof FormData
+  let res: Response
+  try {
+    res = await fetch(`/api${path}`, {
+      ...init,
+      headers: isForm || body === undefined ? init?.headers : { 'Content-Type': 'application/json', ...init?.headers },
+      body: isForm ? body : body === undefined ? undefined : JSON.stringify(body),
+    })
+  } catch {
+    throw new ApiError(0, 'network', 'Cannot reach the Travel Atlas server. Is it running (npm run dev in /server)?')
+  }
+
+  if (res.status === 204) return undefined as T
+  const text = await res.text()
+  const data: unknown = text ? safeParse(text) : undefined
+
+  if (!res.ok) {
+    const err = (data as { error?: { code?: string; message?: string } } | undefined)?.error
+    throw new ApiError(res.status, err?.code ?? 'http_error', err?.message ?? `Request failed (${res.status})`)
+  }
+  return data as T
+}
+
+function safeParse(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return text
+  }
+}

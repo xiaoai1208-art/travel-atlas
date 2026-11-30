@@ -1,0 +1,85 @@
+import { Hono } from 'hono'
+import { z } from 'zod'
+import type { AppContext } from '../context.js'
+import { COUNTRY_DATA_SOURCE, countries, getCountry } from '../data/countries.js'
+import { AppError } from '../lib/errors.js'
+import { getCountryMedia, getPopularCities } from '../services/countryMedia.js'
+import { getWeather } from '../services/weather.js'
+import { wikipediaSummary } from '../services/wikimedia.js'
+import { getProfile, listProfiles } from '../services/landmarks.js'
+
+function requireCountry(code: string) {
+  const c = getCountry(code)
+  if (!c) throw new AppError(404, 'country_not_found', `Unknown country code: ${code}`)
+  return c
+}
+
+export function exploreRoutes(ctx: AppContext) {
+  const r = new Hono()
+
+  /** All countries — bundled data, instant. */
+  r.get('/countries', (c) => c.json({ source: COUNTRY_DATA_SOURCE, countries }))
+
+  /** Banner images + capitals for all countries (Wikidata + Commons). Slow only on the first call. */
+  r.get('/countries/media', async (c) => {
+    const media = await getCountryMedia(ctx.fetcher)
+    const landmarks = Object.fromEntries(listProfiles(ctx.db, 'country').map((p) => [p.subjectKey, p]))
+    return c.json({ media: Object.fromEntries(media), landmarks, job: ctx.landmarkJob.status() })
+  })
+
+  r.get('/countries/:code', async (c) => {
+    const country = requireCountry(c.req.param('code'))
+    let media = null
+    let mediaError: string | null = null
+    try {
+      media = (await getCountryMedia(ctx.fetcher)).get(country.code) ?? null
+    } catch (e) {
+      mediaError = e instanceof Error ? e.message : 'Wikidata unavailable'
+    }
+    const landmark = getProfile(ctx.db, 'country', country.code)
+    if (!landmark && media) ctx.landmarkJob.enqueue([{ type: 'country', code: country.code }], true)
+    return c.json({ source: COUNTRY_DATA_SOURCE, country, media, mediaError, landmark })
+  })
+
+  /** Wikipedia introduction, Chinese first (falls back to English and says so). */
+  r.get('/countries/:code/summary', async (c) => {
+    const country = requireCountry(c.req.param('code'))
+    const lang = c.req.query('lang') === 'en' ? 'en' : 'zh'
+    let titles: { en: string | null; zh: string | null } = { en: country.name.en, zh: null }
+    try {
+      titles = (await getCountryMedia(ctx.fetcher)).get(country.code)?.wiki ?? titles
+    } catch {
+      /* Wikidata down: fall back to the English common name as the article title */
+    }
+    let summary = null
+    if (lang === 'zh' && titles.zh) summary = await wikipediaSummary(ctx.fetcher, 'zh', titles.zh)
+    if (!summary && titles.en) summary = await wikipediaSummary(ctx.fetcher, 'en', titles.en)
+    return c.json({ requestedLang: lang, summary })
+  })
+
+  r.get('/countries/:code/cities', async (c) => {
+    const country = requireCountry(c.req.param('code'))
+    const result = await getPopularCities(ctx.fetcher, country.code)
+    const missing: Array<{ type: 'city'; qid: string; latlng: [number, number]; population: number }> = []
+    const cities = result.cities.map((city) => {
+      const profile = getProfile(ctx.db, 'city', city.wikidataId)
+      const retry = profile?.method === 'error' && Date.now() - Date.parse(profile.updatedAt) > 3_600_000
+      if (!profile || retry) missing.push({ type: 'city', qid: city.wikidataId, latlng: city.latlng, population: city.population })
+      return { ...city, landmark: profile && profile.image ? { primary: profile.primary, image: profile.image, status: profile.status } : null }
+    })
+    if (missing.length) ctx.landmarkJob.enqueue(missing)
+    return c.json({ ...result, cities, landmarksPending: missing.length, source: { name: 'Wikidata', url: 'https://www.wikidata.org/', licence: 'CC0' } })
+  })
+
+  const weatherQuery = z.object({
+    lat: z.coerce.number().min(-90).max(90),
+    lng: z.coerce.number().min(-180).max(180),
+  })
+  r.get('/weather', async (c) => {
+    const parsed = weatherQuery.safeParse(c.req.query())
+    if (!parsed.success) throw new AppError(400, 'invalid_query', 'lat and lng must be valid coordinates')
+    return c.json(await getWeather(ctx.fetcher, parsed.data.lat, parsed.data.lng))
+  })
+
+  return r
+}

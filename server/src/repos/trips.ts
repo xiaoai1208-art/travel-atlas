@@ -1,0 +1,467 @@
+import { randomUUID } from 'node:crypto'
+import type { DB } from '../db/index.js'
+import { AppError } from '../lib/errors.js'
+
+/**
+ * Trips, their days and activities.
+ * Money is stored as integer hundredths of the currency unit (sen / cents); the API speaks in normal units.
+ */
+
+export type TripStatus = 'planning' | 'ongoing' | 'completed'
+export type TransportMode = 'walk' | 'drive' | 'bike' | 'transit' | 'taxi' | 'flight' | 'other'
+export type Provenance = 'verified' | 'estimated' | 'user' | 'unavailable'
+
+export type Trip = {
+  id: string
+  name: string
+  destinationName: string
+  countryCode: string | null
+  cityName: string | null
+  latlng: [number, number] | null
+  startDate: string
+  endDate: string
+  travellers: number
+  budget: number | null
+  currency: string
+  notes: string
+  status: TripStatus
+  createdAt: string
+  updatedAt: string
+}
+
+export type TripDay = { id: string; tripId: string; dayIndex: number; date: string; notes: string }
+
+export type Activity = {
+  id: string
+  dayId: string
+  position: number
+  startTime: string | null
+  title: string
+  placeId: string | null
+  placeName: string | null
+  address: string | null
+  description: string
+  imageUrl: string | null
+  imageAttribution: string | null
+  latlng: [number, number] | null
+  durationMin: number | null
+  durationProvenance: Provenance
+  transportMode: TransportMode | null
+  cost: number | null
+  costCurrency: string | null
+  costProvenance: Provenance
+  notes: string
+  sourceProvider: string | null
+  sourceUrl: string | null
+  externalId: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export type TripSummary = Trip & { dayCount: number; activityCount: number }
+export type TripDetail = Trip & { days: Array<TripDay & { activities: Activity[] }> }
+
+const now = () => new Date().toISOString()
+const toMinor = (v: number | null | undefined) => (v === null || v === undefined ? null : Math.round(v * 100))
+const fromMinor = (v: number | null) => (v === null ? null : v / 100)
+
+type TripRow = {
+  id: string; name: string; destination_name: string; country_code: string | null; city_name: string | null; lat: number | null; lng: number | null
+  start_date: string; end_date: string; travellers: number; budget_minor: number | null; currency: string; notes: string; status: TripStatus
+  created_at: string; updated_at: string
+}
+
+function tripFromRow(r: TripRow): Trip {
+  return {
+    id: r.id,
+    name: r.name,
+    destinationName: r.destination_name,
+    countryCode: r.country_code,
+    cityName: r.city_name,
+    latlng: r.lat !== null && r.lng !== null ? [r.lat, r.lng] : null,
+    startDate: r.start_date,
+    endDate: r.end_date,
+    travellers: r.travellers,
+    budget: fromMinor(r.budget_minor),
+    currency: r.currency,
+    notes: r.notes,
+    status: r.status,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  }
+}
+
+type ActivityRow = {
+  id: string; trip_day_id: string; position: number; start_time: string | null; title: string; place_id: string | null; place_name: string | null
+  address: string | null; description: string; image_url: string | null; image_attribution: string | null; lat: number | null; lng: number | null
+  duration_min: number | null; duration_provenance: Provenance; transport_mode: TransportMode | null; cost_minor: number | null
+  cost_currency: string | null; cost_provenance: Provenance; notes: string; source_provider: string | null; source_url: string | null
+  external_id: string | null; created_at: string; updated_at: string
+}
+
+function activityFromRow(r: ActivityRow): Activity {
+  return {
+    id: r.id,
+    dayId: r.trip_day_id,
+    position: r.position,
+    startTime: r.start_time,
+    title: r.title,
+    placeId: r.place_id,
+    placeName: r.place_name,
+    address: r.address,
+    description: r.description,
+    imageUrl: r.image_url,
+    imageAttribution: r.image_attribution,
+    latlng: r.lat !== null && r.lng !== null ? [r.lat, r.lng] : null,
+    durationMin: r.duration_min,
+    durationProvenance: r.duration_provenance,
+    transportMode: r.transport_mode,
+    cost: fromMinor(r.cost_minor),
+    costCurrency: r.cost_currency,
+    costProvenance: r.cost_provenance,
+    notes: r.notes,
+    sourceProvider: r.source_provider,
+    sourceUrl: r.source_url,
+    externalId: r.external_id,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  }
+}
+
+/** Inclusive list of YYYY-MM-DD dates. */
+export function datesBetween(start: string, end: string): string[] {
+  const out: string[] = []
+  const d = new Date(`${start}T00:00:00Z`)
+  const last = new Date(`${end}T00:00:00Z`)
+  while (d <= last) {
+    out.push(d.toISOString().slice(0, 10))
+    d.setUTCDate(d.getUTCDate() + 1)
+  }
+  return out
+}
+
+export const MAX_TRIP_DAYS = 90
+
+export type TripInput = {
+  name: string
+  destinationName: string
+  countryCode?: string | null
+  cityName?: string | null
+  latlng?: [number, number] | null
+  startDate: string
+  endDate: string
+  travellers: number
+  budget?: number | null
+  currency: string
+  notes?: string
+  status?: TripStatus
+}
+
+function checkDates(start: string, end: string) {
+  if (end < start) throw new AppError(400, 'invalid_dates', 'The return date must be on or after the departure date.')
+  if (datesBetween(start, end).length > MAX_TRIP_DAYS) throw new AppError(400, 'trip_too_long', `A trip can be at most ${MAX_TRIP_DAYS} days.`)
+}
+
+export function listTrips(db: DB): TripSummary[] {
+  const rows = db
+    .prepare(
+      `SELECT t.*,
+        (SELECT COUNT(*) FROM trip_days d WHERE d.trip_id = t.id) AS day_count,
+        (SELECT COUNT(*) FROM activities a JOIN trip_days d ON d.id = a.trip_day_id WHERE d.trip_id = t.id) AS activity_count
+       FROM trips t ORDER BY t.start_date DESC, t.created_at DESC`,
+    )
+    .all() as Array<TripRow & { day_count: number; activity_count: number }>
+  return rows.map((r) => ({ ...tripFromRow(r), dayCount: r.day_count, activityCount: r.activity_count }))
+}
+
+export function getTrip(db: DB, id: string): Trip {
+  const r = db.prepare('SELECT * FROM trips WHERE id = ?').get(id) as TripRow | undefined
+  if (!r) throw new AppError(404, 'trip_not_found', 'Trip not found')
+  return tripFromRow(r)
+}
+
+export function getTripDetail(db: DB, id: string): TripDetail {
+  const trip = getTrip(db, id)
+  const days = db.prepare('SELECT id, trip_id, day_index, date, notes FROM trip_days WHERE trip_id = ? ORDER BY day_index').all(id) as Array<{
+    id: string; trip_id: string; day_index: number; date: string; notes: string
+  }>
+  const acts = db
+    .prepare('SELECT a.* FROM activities a JOIN trip_days d ON d.id = a.trip_day_id WHERE d.trip_id = ? ORDER BY d.day_index, a.position')
+    .all(id) as ActivityRow[]
+  const byDay = new Map<string, Activity[]>()
+  for (const a of acts) {
+    const list = byDay.get(a.trip_day_id) ?? []
+    list.push(activityFromRow(a))
+    byDay.set(a.trip_day_id, list)
+  }
+  return {
+    ...trip,
+    days: days.map((d) => ({ id: d.id, tripId: d.trip_id, dayIndex: d.day_index, date: d.date, notes: d.notes, activities: byDay.get(d.id) ?? [] })),
+  }
+}
+
+export function createTrip(db: DB, input: TripInput): TripDetail {
+  checkDates(input.startDate, input.endDate)
+  const id = randomUUID()
+  const t = now()
+  db.transaction(() => {
+    db.prepare(
+      `INSERT INTO trips (id, name, destination_name, country_code, city_name, lat, lng, start_date, end_date, travellers, budget_minor, currency, notes, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      id,
+      input.name,
+      input.destinationName,
+      input.countryCode ?? null,
+      input.cityName ?? null,
+      input.latlng?.[0] ?? null,
+      input.latlng?.[1] ?? null,
+      input.startDate,
+      input.endDate,
+      input.travellers,
+      toMinor(input.budget),
+      input.currency,
+      input.notes ?? '',
+      input.status ?? 'planning',
+      t,
+      t,
+    )
+    const insertDay = db.prepare('INSERT INTO trip_days (id, trip_id, day_index, date, notes) VALUES (?, ?, ?, ?, ?)')
+    datesBetween(input.startDate, input.endDate).forEach((date, i) => insertDay.run(randomUUID(), id, i, date, ''))
+  })()
+  return getTripDetail(db, id)
+}
+
+/**
+ * Update trip fields. If the dates change, days are re-dated by position; added days are created,
+ * and activities on removed days move to the new last day (never silently deleted).
+ */
+export function updateTrip(db: DB, id: string, patch: Partial<TripInput>): { trip: TripDetail; movedActivities: number } {
+  const cur = getTrip(db, id)
+  const next = { ...cur, ...patch }
+  checkDates(next.startDate, next.endDate)
+  let moved = 0
+  db.transaction(() => {
+    db.prepare(
+      `UPDATE trips SET name = ?, destination_name = ?, country_code = ?, city_name = ?, lat = ?, lng = ?, start_date = ?, end_date = ?,
+         travellers = ?, budget_minor = ?, currency = ?, notes = ?, status = ?, updated_at = ? WHERE id = ?`,
+    ).run(
+      next.name,
+      next.destinationName,
+      next.countryCode ?? null,
+      next.cityName ?? null,
+      next.latlng?.[0] ?? null,
+      next.latlng?.[1] ?? null,
+      next.startDate,
+      next.endDate,
+      next.travellers,
+      patch.budget !== undefined ? toMinor(patch.budget) : toMinor(cur.budget),
+      next.currency,
+      next.notes ?? '',
+      next.status ?? 'planning',
+      now(),
+      id,
+    )
+    if (patch.startDate !== undefined || patch.endDate !== undefined) {
+      const dates = datesBetween(next.startDate, next.endDate)
+      const days = db.prepare('SELECT id, day_index FROM trip_days WHERE trip_id = ? ORDER BY day_index').all(id) as Array<{ id: string; day_index: number }>
+      const update = db.prepare('UPDATE trip_days SET date = ?, day_index = ? WHERE id = ?')
+      // Shift existing indices out of the way first to satisfy UNIQUE(trip_id, day_index).
+      db.prepare('UPDATE trip_days SET day_index = day_index + 100000 WHERE trip_id = ?').run(id)
+      dates.forEach((date, i) => {
+        if (days[i]) update.run(date, i, days[i].id)
+        else db.prepare('INSERT INTO trip_days (id, trip_id, day_index, date, notes) VALUES (?, ?, ?, ?, ?)').run(randomUUID(), id, i, date, '')
+      })
+      const removed = days.slice(dates.length)
+      if (removed.length) {
+        const lastDayId = days[dates.length - 1]?.id ?? (db.prepare('SELECT id FROM trip_days WHERE trip_id = ? AND day_index = ?').get(id, dates.length - 1) as { id: string }).id
+        let pos = (db.prepare('SELECT COALESCE(MAX(position), -1) AS p FROM activities WHERE trip_day_id = ?').get(lastDayId) as { p: number }).p
+        for (const d of removed) {
+          const acts = db.prepare('SELECT id FROM activities WHERE trip_day_id = ? ORDER BY position').all(d.id) as Array<{ id: string }>
+          for (const a of acts) {
+            db.prepare('UPDATE activities SET trip_day_id = ?, position = ?, updated_at = ? WHERE id = ?').run(lastDayId, ++pos, now(), a.id)
+            moved++
+          }
+          db.prepare('DELETE FROM trip_days WHERE id = ?').run(d.id)
+        }
+      }
+    }
+  })()
+  return { trip: getTripDetail(db, id), movedActivities: moved }
+}
+
+export function deleteTrip(db: DB, id: string) {
+  getTrip(db, id)
+  db.prepare('DELETE FROM trips WHERE id = ?').run(id)
+}
+
+export function updateDayNotes(db: DB, tripId: string, dayId: string, notes: string) {
+  const r = db.prepare('UPDATE trip_days SET notes = ? WHERE id = ? AND trip_id = ?').run(notes, dayId, tripId)
+  if (r.changes === 0) throw new AppError(404, 'day_not_found', 'Day not found')
+  touchTrip(db, tripId)
+}
+
+function touchTrip(db: DB, tripId: string) {
+  db.prepare('UPDATE trips SET updated_at = ? WHERE id = ?').run(now(), tripId)
+}
+
+function dayOf(db: DB, dayId: string): { id: string; trip_id: string } {
+  const d = db.prepare('SELECT id, trip_id FROM trip_days WHERE id = ?').get(dayId) as { id: string; trip_id: string } | undefined
+  if (!d) throw new AppError(404, 'day_not_found', 'Day not found')
+  return d
+}
+
+export type ActivityInput = {
+  startTime?: string | null
+  title: string
+  placeId?: string | null
+  placeName?: string | null
+  address?: string | null
+  description?: string
+  imageUrl?: string | null
+  imageAttribution?: string | null
+  latlng?: [number, number] | null
+  durationMin?: number | null
+  durationProvenance?: Provenance
+  transportMode?: TransportMode | null
+  cost?: number | null
+  costCurrency?: string | null
+  costProvenance?: Provenance
+  notes?: string
+  sourceProvider?: string | null
+  sourceUrl?: string | null
+  externalId?: string | null
+}
+
+function getActivityRow(db: DB, id: string): ActivityRow {
+  const r = db.prepare('SELECT * FROM activities WHERE id = ?').get(id) as ActivityRow | undefined
+  if (!r) throw new AppError(404, 'activity_not_found', 'Activity not found')
+  return r
+}
+
+export function createActivity(db: DB, tripId: string, dayId: string, input: ActivityInput): Activity {
+  const day = dayOf(db, dayId)
+  if (day.trip_id !== tripId) throw new AppError(400, 'day_not_in_trip', 'That day belongs to another trip')
+  const id = randomUUID()
+  const t = now()
+  const pos = (db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS p FROM activities WHERE trip_day_id = ?').get(dayId) as { p: number }).p
+  db.prepare(
+    `INSERT INTO activities (id, trip_day_id, position, start_time, title, place_id, place_name, address, description, image_url, image_attribution,
+       lat, lng, duration_min, duration_provenance, transport_mode, cost_minor, cost_currency, cost_provenance, notes, source_provider, source_url,
+       external_id, fetched_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    id,
+    dayId,
+    pos,
+    input.startTime ?? null,
+    input.title,
+    input.placeId ?? null,
+    input.placeName ?? null,
+    input.address ?? null,
+    input.description ?? '',
+    input.imageUrl ?? null,
+    input.imageAttribution ?? null,
+    input.latlng?.[0] ?? null,
+    input.latlng?.[1] ?? null,
+    input.durationMin ?? null,
+    input.durationProvenance ?? 'user',
+    input.transportMode ?? null,
+    toMinor(input.cost),
+    input.costCurrency ?? null,
+    input.costProvenance ?? 'user',
+    input.notes ?? '',
+    input.sourceProvider ?? null,
+    input.sourceUrl ?? null,
+    input.externalId ?? null,
+    input.sourceProvider ? t : null,
+    t,
+    t,
+  )
+  touchTrip(db, tripId)
+  return activityFromRow(getActivityRow(db, id))
+}
+
+const columnFor: Record<keyof ActivityInput, string> = {
+  startTime: 'start_time',
+  title: 'title',
+  placeId: 'place_id',
+  placeName: 'place_name',
+  address: 'address',
+  description: 'description',
+  imageUrl: 'image_url',
+  imageAttribution: 'image_attribution',
+  latlng: 'latlng',
+  durationMin: 'duration_min',
+  durationProvenance: 'duration_provenance',
+  transportMode: 'transport_mode',
+  cost: 'cost_minor',
+  costCurrency: 'cost_currency',
+  costProvenance: 'cost_provenance',
+  notes: 'notes',
+  sourceProvider: 'source_provider',
+  sourceUrl: 'source_url',
+  externalId: 'external_id',
+}
+
+export function updateActivity(db: DB, tripId: string, id: string, patch: Partial<ActivityInput>): Activity {
+  const row = getActivityRow(db, id)
+  if (dayOf(db, row.trip_day_id).trip_id !== tripId) throw new AppError(404, 'activity_not_found', 'Activity not found')
+  const sets: string[] = []
+  const values: unknown[] = []
+  for (const [k, v] of Object.entries(patch) as Array<[keyof ActivityInput, unknown]>) {
+    if (v === undefined) continue
+    if (k === 'latlng') {
+      const ll = v as [number, number] | null
+      sets.push('lat = ?', 'lng = ?')
+      values.push(ll?.[0] ?? null, ll?.[1] ?? null)
+    } else if (k === 'cost') {
+      sets.push('cost_minor = ?')
+      values.push(toMinor(v as number | null))
+    } else {
+      sets.push(`${columnFor[k]} = ?`)
+      values.push(v)
+    }
+  }
+  if (sets.length) {
+    sets.push('updated_at = ?')
+    values.push(now(), id)
+    db.prepare(`UPDATE activities SET ${sets.join(', ')} WHERE id = ?`).run(...values)
+    touchTrip(db, tripId)
+  }
+  return activityFromRow(getActivityRow(db, id))
+}
+
+/** Move an activity to a day (same or another) at a position; positions are renumbered 0..n-1. */
+export function moveActivity(db: DB, tripId: string, id: string, toDayId: string, toIndex: number): void {
+  const row = getActivityRow(db, id)
+  const from = dayOf(db, row.trip_day_id)
+  const to = dayOf(db, toDayId)
+  if (from.trip_id !== tripId || to.trip_id !== tripId) throw new AppError(400, 'day_not_in_trip', 'Activities can only move within the same trip')
+  db.transaction(() => {
+    const target = (db.prepare('SELECT id FROM activities WHERE trip_day_id = ? AND id != ? ORDER BY position').all(toDayId, id) as Array<{ id: string }>).map(
+      (r) => r.id,
+    )
+    const idx = Math.max(0, Math.min(toIndex, target.length))
+    target.splice(idx, 0, id)
+    const set = db.prepare('UPDATE activities SET trip_day_id = ?, position = ?, updated_at = ? WHERE id = ?')
+    const t = now()
+    target.forEach((aid, i) => set.run(toDayId, i, t, aid))
+    if (from.id !== toDayId) {
+      const rest = db.prepare('SELECT id FROM activities WHERE trip_day_id = ? ORDER BY position').all(from.id) as Array<{ id: string }>
+      rest.forEach((r, i) => db.prepare('UPDATE activities SET position = ? WHERE id = ?').run(i, r.id))
+    }
+    touchTrip(db, tripId)
+  })()
+}
+
+export function deleteActivity(db: DB, tripId: string, id: string) {
+  const row = getActivityRow(db, id)
+  if (dayOf(db, row.trip_day_id).trip_id !== tripId) throw new AppError(404, 'activity_not_found', 'Activity not found')
+  db.transaction(() => {
+    db.prepare('DELETE FROM activities WHERE id = ?').run(id)
+    const rest = db.prepare('SELECT id FROM activities WHERE trip_day_id = ? ORDER BY position').all(row.trip_day_id) as Array<{ id: string }>
+    rest.forEach((r, i) => db.prepare('UPDATE activities SET position = ? WHERE id = ?').run(i, r.id))
+    touchTrip(db, tripId)
+  })()
+}

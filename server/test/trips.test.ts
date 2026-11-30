@@ -1,0 +1,91 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { testDb } from './helpers.ts'
+import {
+  createActivity, createTrip, datesBetween, deleteActivity, deleteTrip, getTripDetail, listTrips, moveActivity, updateActivity, updateTrip,
+} from '../src/repos/trips.ts'
+
+const base = { name: '东京十日游', destinationName: '日本东京', countryCode: 'JP', startDate: '2026-11-19', endDate: '2026-11-29', travellers: 2, budget: 5000, currency: 'MYR' }
+
+test('dates between is inclusive and crosses months', () => {
+  assert.deepEqual(datesBetween('2026-02-27', '2026-03-02'), ['2026-02-27', '2026-02-28', '2026-03-01', '2026-03-02'])
+})
+
+test('create trip makes one day per date; money round-trips', () => {
+  const db = testDb()
+  const t = createTrip(db, base)
+  assert.equal(t.days.length, 11)
+  assert.equal(t.days[0].date, '2026-11-19')
+  assert.equal(t.days[10].date, '2026-11-29')
+  assert.equal(t.budget, 5000)
+  assert.equal(listTrips(db)[0].dayCount, 11)
+})
+
+test('invalid dates are rejected', () => {
+  const db = testDb()
+  assert.throws(() => createTrip(db, { ...base, endDate: '2026-11-01' }), /return date/)
+  assert.throws(() => createTrip(db, { ...base, endDate: '2027-06-01' }), /at most/)
+})
+
+test('activities: add, edit, reorder, move between days, delete keep positions tidy', () => {
+  const db = testDb()
+  const t = createTrip(db, base)
+  const [d1, d2] = t.days
+  const a = createActivity(db, t.id, d1.id, { title: 'Senso-ji', startTime: '09:00', cost: 12.5, costCurrency: 'JPY' })
+  const b = createActivity(db, t.id, d1.id, { title: 'Ueno Park' })
+  const c = createActivity(db, t.id, d1.id, { title: 'Akihabara' })
+  assert.deepEqual([a.position, b.position, c.position], [0, 1, 2])
+  assert.equal(a.cost, 12.5)
+
+  const edited = updateActivity(db, t.id, a.id, { title: '浅草寺', latlng: [35.7148, 139.7967], cost: null })
+  assert.equal(edited.title, '浅草寺')
+  assert.deepEqual(edited.latlng, [35.7148, 139.7967])
+  assert.equal(edited.cost, null)
+
+  moveActivity(db, t.id, c.id, d1.id, 0) // reorder within day
+  let detail = getTripDetail(db, t.id)
+  assert.deepEqual(detail.days[0].activities.map((x) => x.title), ['Akihabara', '浅草寺', 'Ueno Park'])
+
+  moveActivity(db, t.id, b.id, d2.id, 0) // move to day 2
+  detail = getTripDetail(db, t.id)
+  assert.deepEqual(detail.days[0].activities.map((x) => [x.title, x.position]), [['Akihabara', 0], ['浅草寺', 1]])
+  assert.deepEqual(detail.days[1].activities.map((x) => x.title), ['Ueno Park'])
+
+  deleteActivity(db, t.id, c.id)
+  detail = getTripDetail(db, t.id)
+  assert.deepEqual(detail.days[0].activities.map((x) => [x.title, x.position]), [['浅草寺', 0]])
+})
+
+test('activities cannot be moved into another trip', () => {
+  const db = testDb()
+  const t1 = createTrip(db, base)
+  const t2 = createTrip(db, { ...base, name: 'Other' })
+  const a = createActivity(db, t1.id, t1.days[0].id, { title: 'x' })
+  assert.throws(() => moveActivity(db, t1.id, a.id, t2.days[0].id, 0), /same trip/)
+  assert.throws(() => createActivity(db, t1.id, t2.days[0].id, { title: 'y' }), /another trip/)
+})
+
+test('shortening a trip moves activities from removed days to the new last day', () => {
+  const db = testDb()
+  const t = createTrip(db, base)
+  createActivity(db, t.id, t.days[9].id, { title: 'Day 10 thing' })
+  createActivity(db, t.id, t.days[2].id, { title: 'Day 3 thing' })
+  const { trip, movedActivities } = updateTrip(db, t.id, { endDate: '2026-11-21' })
+  assert.equal(trip.days.length, 3)
+  assert.equal(movedActivities, 1)
+  assert.deepEqual(trip.days[2].activities.map((a) => a.title), ['Day 3 thing', 'Day 10 thing'])
+  // lengthening and shifting dates keeps day ids by position
+  const { trip: longer } = updateTrip(db, t.id, { startDate: '2026-11-20', endDate: '2026-11-24' })
+  assert.equal(longer.days.length, 5)
+  assert.equal(longer.days[0].date, '2026-11-20')
+  assert.equal(longer.days[0].id, trip.days[0].id)
+})
+
+test('deleting a trip removes its days and activities', () => {
+  const db = testDb()
+  const t = createTrip(db, base)
+  createActivity(db, t.id, t.days[0].id, { title: 'x' })
+  deleteTrip(db, t.id)
+  assert.equal(listTrips(db).length, 0)
+  assert.throws(() => getTripDetail(db, t.id), /not found/)
+})

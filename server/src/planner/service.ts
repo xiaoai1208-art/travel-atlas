@@ -1,0 +1,264 @@
+import { randomUUID } from 'node:crypto'
+import type { DB } from '../db/index.js'
+import { AppError, ProviderError } from '../lib/errors.js'
+import type { ProviderFetcher } from '../providers/fetcher.js'
+import { createActivity, createTrip, deleteTrip, MAX_TRIP_DAYS } from '../repos/trips.js'
+import type { ActivityInput } from '../repos/trips.js'
+import { datesBetween, engines, ruleEngine, scoreCandidate } from './ruleEngine.js'
+import type { Candidate, MealItem, Plan, PlanInput, PlanItem, VisitItem, Weather } from './types.js'
+import { forecastFor } from './weather.js'
+import { attachImages, fetchCandidates } from './wikidataSource.js'
+
+type Row = { id: string; engine: string; input: string; candidates: string; plan: string; trip_id: string | null; created_at: string; updated_at: string }
+
+/** How many not-yet-used places are offered for manual adding. */
+const ALTERNATIVES = 30
+
+export type PlanView = {
+  id: string
+  engine: { id: string; version: number; kind: 'rule-based' }
+  input: PlanInput
+  plan: Plan
+  /** Places used in the plan plus the best unused ones, keyed by Wikidata QID. */
+  places: Record<string, Candidate>
+  alternatives: string[]
+  candidateCount: number
+  tripId: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+function usedIds(plan: Plan): Set<string> {
+  const s = new Set<string>()
+  for (const d of plan.days)
+    for (const i of d.items) {
+      if (i.kind === 'visit') s.add(i.candidateId)
+      if (i.kind === 'meal' && i.suggestionId) s.add(i.suggestionId)
+    }
+  return s
+}
+
+function alternativesOf(input: PlanInput, candidates: Candidate[], plan: Plan): string[] {
+  const used = usedIds(plan)
+  return candidates
+    .filter((c) => !c.mealOnly && !used.has(c.id))
+    .sort((a, b) => scoreCandidate(b, input) - scoreCandidate(a, input))
+    .slice(0, ALTERNATIVES)
+    .map((c) => c.id)
+}
+
+function toView(row: Row): PlanView {
+  const input = JSON.parse(row.input) as PlanInput
+  const candidates = JSON.parse(row.candidates) as Candidate[]
+  const plan = JSON.parse(row.plan) as Plan
+  const alternatives = alternativesOf(input, candidates, plan)
+  const keep = new Set([...usedIds(plan), ...alternatives])
+  return {
+    id: row.id,
+    engine: { id: plan.engine.id, version: plan.engine.version, kind: 'rule-based' },
+    input,
+    plan,
+    places: Object.fromEntries(candidates.filter((c) => keep.has(c.id)).map((c) => [c.id, c])),
+    alternatives,
+    candidateCount: candidates.filter((c) => !c.mealOnly).length,
+    tripId: row.trip_id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }
+}
+
+function getRow(db: DB, id: string): Row {
+  const r = db.prepare('SELECT * FROM planner_plans WHERE id = ?').get(id) as Row | undefined
+  if (!r) throw new AppError(404, 'plan_not_found', 'Plan not found')
+  return { ...r }
+}
+
+async function withImages(fetcher: ProviderFetcher, input: PlanInput, candidates: Candidate[], plan: Plan) {
+  await attachImages(fetcher, candidates, [...usedIds(plan), ...alternativesOf(input, candidates, plan)])
+}
+
+function save(db: DB, row: Omit<Row, 'created_at' | 'updated_at'> & { created_at?: string }) {
+  const t = new Date().toISOString()
+  db.prepare(
+    `INSERT INTO planner_plans (id, engine, input, candidates, plan, trip_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET input = excluded.input, candidates = excluded.candidates, plan = excluded.plan, trip_id = excluded.trip_id, updated_at = excluded.updated_at`,
+  ).run(row.id, row.engine, row.input, row.candidates, row.plan, row.trip_id, row.created_at ?? t, t)
+}
+
+export async function createPlan(db: DB, fetcher: ProviderFetcher, input: PlanInput): Promise<PlanView> {
+  if (input.endDate < input.startDate) throw new AppError(400, 'invalid_dates', 'The return date must be on or after the departure date.')
+  if (datesBetween(input.startDate, input.endDate).length > Math.min(MAX_TRIP_DAYS, 30))
+    throw new AppError(400, 'plan_too_long', 'The planner handles trips of up to 30 days.')
+  let candidates: Candidate[]
+  try {
+    candidates = await fetchCandidates(fetcher, input)
+  } catch (e) {
+    // Wikidata throttles bursts; one patient retry usually succeeds (finished searches are cached).
+    if (!(e instanceof ProviderError && e.code === 'provider_rate_limited')) throw e
+    await new Promise((r) => setTimeout(r, 15_000))
+    candidates = await fetchCandidates(fetcher, input)
+  }
+  let weather: Weather = { byDate: {}, forecastUntil: null }
+  try {
+    weather = await forecastFor(fetcher, input.destination.latlng)
+  } catch {
+    // Weather is optional: without it the plan says so (forecast_none).
+  }
+  const plan = ruleEngine.plan(input, candidates, weather)
+  await withImages(fetcher, input, candidates, plan)
+  const id = randomUUID()
+  save(db, { id, engine: ruleEngine.id, input: JSON.stringify(input), candidates: JSON.stringify(candidates), plan: JSON.stringify(plan), trip_id: null })
+  return getPlan(db, id)
+}
+
+export function getPlan(db: DB, id: string): PlanView {
+  return toView(getRow(db, id))
+}
+
+export function listPlans(db: DB) {
+  const rows = db.prepare('SELECT id, input, trip_id, created_at, updated_at FROM planner_plans ORDER BY created_at DESC LIMIT 20').all() as Array<
+    Pick<Row, 'id' | 'input' | 'trip_id' | 'created_at' | 'updated_at'>
+  >
+  return rows.map((r) => {
+    const input = JSON.parse(r.input) as PlanInput
+    return { id: r.id, destination: input.destination.name, startDate: input.startDate, endDate: input.endDate, pace: input.pace, tripId: r.trip_id, createdAt: r.created_at }
+  })
+}
+
+export function deletePlan(db: DB, id: string) {
+  getRow(db, id)
+  db.prepare('DELETE FROM planner_plans WHERE id = ?').run(id)
+}
+
+function load(db: DB, id: string) {
+  const row = getRow(db, id)
+  const engine = engines[row.engine]
+  if (!engine) throw new AppError(400, 'unknown_engine', `Plan was made by an engine that is not available: ${row.engine}`)
+  return { row, engine, input: JSON.parse(row.input) as PlanInput, candidates: JSON.parse(row.candidates) as Candidate[], plan: JSON.parse(row.plan) as Plan }
+}
+
+export async function regenerateDay(db: DB, fetcher: ProviderFetcher, id: string, dayIndex: number, variant: number): Promise<PlanView> {
+  const { row, engine, input, candidates, plan } = load(db, id)
+  if (dayIndex < 0 || dayIndex >= plan.days.length) throw new AppError(400, 'invalid_day', 'No such day in this plan')
+  const next = engine.regenerateDay(input, candidates, plan, dayIndex, variant)
+  await withImages(fetcher, input, candidates, next)
+  save(db, { ...row, candidates: JSON.stringify(candidates), plan: JSON.stringify(next) })
+  return getPlan(db, id)
+}
+
+export async function editPlan(db: DB, fetcher: ProviderFetcher, id: string, visitsByDay: string[][]): Promise<PlanView> {
+  const { row, engine, input, candidates, plan } = load(db, id)
+  if (visitsByDay.length !== plan.days.length) throw new AppError(400, 'invalid_days', 'One list of places per day is required')
+  const next = engine.reschedule(input, candidates, plan, visitsByDay)
+  await withImages(fetcher, input, candidates, next)
+  save(db, { ...row, candidates: JSON.stringify(candidates), plan: JSON.stringify(next) })
+  return getPlan(db, id)
+}
+
+const TEXT = {
+  zh: {
+    trip: (d: string) => `${d}行程`,
+    notes: (date: string) => `由智能行程规划（规则引擎，非 AI）于 ${date} 生成，地点来自 Wikidata。停留时间是按地点类型估计的，开放时间与费用未核实，出发前请确认。`,
+    lunch: '午餐',
+    dinner: '晚餐',
+    rest: '休息',
+    lunchInside: '（在园区内用午餐）',
+    hours: '开放时间：未核实（数据源没有提供），出发前请向景点确认。',
+    mealHours: '营业时间与价格未核实，出发前请确认。',
+    noMeal: '附近没有可靠的餐厅数据，请自行选择用餐地点。',
+    restNote: '规划器安排的休息时间。',
+    km: (km: number) => `距离上一站直线约 ${km} km（不是交通时间）。`,
+  },
+  en: {
+    trip: (d: string) => `${d} trip`,
+    notes: (date: string) => `Generated by the itinerary planner (rule-based, not AI) on ${date}; places from Wikidata. Visit lengths are estimates by type of place; opening hours and prices are not verified — check before you go.`,
+    lunch: 'Lunch',
+    dinner: 'Dinner',
+    rest: 'Break',
+    lunchInside: ' (lunch inside the venue)',
+    hours: 'Opening hours: not verified (the data source does not provide them). Check before you go.',
+    mealHours: 'Opening hours and prices not verified. Check before you go.',
+    noMeal: 'No reliable restaurant data nearby — choose a place yourself.',
+    restNote: 'Break scheduled by the planner.',
+    km: (km: number) => `About ${km} km in a straight line from the previous stop (not a travel time).`,
+  },
+}
+
+const minutesBetween = (a: string, b: string) => Number(b.slice(0, 2)) * 60 + Number(b.slice(3)) - (Number(a.slice(0, 2)) * 60 + Number(a.slice(3)))
+
+function activityFor(item: PlanItem, byId: Map<string, Candidate>, lang: 'zh' | 'en'): ActivityInput {
+  const tx = TEXT[lang]
+  const nameOf = (c: Candidate) => (lang === 'zh' ? (c.name.zh ?? c.name.en) : (c.name.en ?? c.name.zh)) ?? c.id
+  const descOf = (c: Candidate) => (lang === 'zh' ? (c.description.zh ?? c.description.en) : (c.description.en ?? c.description.zh)) ?? ''
+  const fromPlace = (c: Candidate): Partial<ActivityInput> => ({
+    placeName: nameOf(c),
+    address: c.address,
+    latlng: c.latlng,
+    imageUrl: c.image?.url || null,
+    imageAttribution: c.image ? [c.image.author, c.image.licence, 'Wikimedia Commons'].filter(Boolean).join(' · ') : null,
+    sourceProvider: 'wikidata',
+    sourceUrl: c.sourceUrl,
+    externalId: c.id,
+  })
+  if (item.kind === 'visit') {
+    const c = byId.get(item.candidateId)!
+    const v = item as VisitItem
+    return {
+      ...fromPlace(c),
+      startTime: v.start,
+      title: nameOf(c) + (v.includesLunch ? tx.lunchInside : ''),
+      description: descOf(c),
+      durationMin: v.visitMin,
+      durationProvenance: 'estimated',
+      costProvenance: 'unavailable',
+      notes: [tx.hours, v.legKm !== null ? tx.km(v.legKm) : ''].filter(Boolean).join('\n'),
+    }
+  }
+  if (item.kind === 'meal') {
+    const m = item as MealItem
+    const c = m.suggestionId ? byId.get(m.suggestionId) : undefined
+    const base = m.meal === 'lunch' ? tx.lunch : tx.dinner
+    return {
+      ...(c ? fromPlace(c) : {}),
+      startTime: m.start,
+      title: c ? `${base} · ${nameOf(c)}` : base,
+      description: c ? descOf(c) : '',
+      durationMin: minutesBetween(m.start, m.end),
+      durationProvenance: 'estimated',
+      costProvenance: 'unavailable',
+      notes: c ? tx.mealHours : tx.noMeal,
+    }
+  }
+  return { startTime: item.start, title: tx.rest, durationMin: minutesBetween(item.start, item.end), durationProvenance: 'estimated', notes: tx.restNote }
+}
+
+/** Turn the plan into a normal trip (fully editable in My Trips). */
+export function applyPlan(db: DB, id: string, opts: { lang: 'zh' | 'en'; name?: string }): { tripId: string } {
+  const { row, input, candidates, plan } = load(db, id)
+  const tx = TEXT[opts.lang]
+  const byId = new Map(candidates.map((c) => [c.id, c]))
+  const trip = createTrip(db, {
+    name: opts.name?.trim() || tx.trip(input.destination.name),
+    destinationName: input.destination.name,
+    countryCode: input.destination.countryCode,
+    cityName: input.destination.name,
+    latlng: input.destination.latlng,
+    startDate: input.startDate,
+    endDate: input.endDate,
+    travellers: input.travellers,
+    budget: input.budget,
+    currency: input.currency,
+    notes: tx.notes(new Date().toISOString().slice(0, 10)),
+  })
+  try {
+    plan.days.forEach((d, i) => {
+      const day = trip.days[i]
+      for (const item of d.items) createActivity(db, trip.id, day.id, activityFor(item, byId, opts.lang))
+    })
+  } catch (e) {
+    deleteTrip(db, trip.id)
+    throw e
+  }
+  save(db, { ...row, trip_id: trip.id })
+  return { tripId: trip.id }
+}

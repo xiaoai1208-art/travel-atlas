@@ -1,0 +1,120 @@
+@import "tailwindcss";
+
+/*
+ * Travel Atlas design tokens.
+ * Colours were sampled pixel-by-pixel from the original site screenshots.
+ * Change them here only — every component reads from these tokens.
+ */
+@theme {
+  /* Surfaces */
+  --color-page: #f7f9f6;        /* page background */
+  --color-nav: #f8f9f6;         /* top bar */
+  --color-surface: #ffffff;     /* cards, inputs */
+
+  /* Sage / forest greens */
+  --color-sage-50: #eff5f0;
+  --color-sage-100: #e5efe7;    /* pills, stat tiles, tinted sections */
+  --color-sage-200: #cfdfd3;
+  --color-sage-300: #9cb6a4;    /* gradient highlight */
+  --color-sage-500: #7a9c84;    /* primary buttons, active tab */
+  --color-sage-600: #6a8b74;    /* primary hover */
+  --color-forest-700: #395b46;  /* footer, money figures */
+  --color-forest-800: #2e4a39;
+
+  /* Text */
+  --color-ink: #1d2b23;         /* headings, body */
+  --color-ink-soft: #5c6b61;    /* secondary text */
+  --color-muted: #8f9792;       /* tertiary text */
+  --color-placeholder: #b0b5b2;
+
+  /* Lines */
+  --color-line: #e8eae9;        /* card border */
+  --color-line-strong: #dfe2e0; /* input border */
+
+  /* Status */
+  --color-danger: #b4463c;
+  --color-warning: #a26b1f;
+
+  --font-sans: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", system-ui, sans-serif;
+  --font-display: "Manrope", "Noto Sans SC", system-ui, sans-serif;
+
+  --radius-card: 1rem;
+  --radius-field: 0.625rem;
+
+  --shadow-card: 0 1px 2px rgb(29 43 35 / 0.04), 0 6px 18px rgb(29 43 35 / 0.05);
+  --shadow-button: 0 1px 2px rgb(29 43 35 / 0.08), 0 3px 8px rgb(57 91 70 / 0.14);
+  --shadow-pop: 0 12px 32px rgb(29 43 35 / 0.12);
+}
+
+@layer base {
+  html {
+    background: var(--color-page);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  body {
+    min-height: 100dvh;
+  }
+  ::placeholder {
+    color: var(--color-placeholder);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-sage-500);
+    outline-offset: 2px;
+  }
+  dialog::backdrop {
+    background: rgb(29 43 35 / 0.35);
+  }
+}
+
+@layer components {
+  /* Inputs share one look across every form */
+  .field-control {
+    width: 100%;
+    min-height: 2.5rem;
+    border-radius: var(--radius-field);
+    border: 1px solid var(--color-line-strong);
+    background: var(--color-surface);
+    padding: 0.5rem 0.75rem;
+    font-size: 0.875rem;
+    color: var(--color-ink);
+    transition: border-color 150ms, box-shadow 150ms;
+  }
+  .field-control:hover {
+    border-color: var(--color-sage-200);
+  }
+  .field-control:focus {
+    outline: none;
+    border-color: var(--color-sage-500);
+    box-shadow: 0 0 0 3px rgb(122 156 132 / 0.2);
+  }
+  .field-control[aria-invalid="true"] {
+    border-color: var(--color-danger);
+  }
+  .field-control:disabled {
+    background: var(--color-page);
+    color: var(--color-muted);
+  }
+
+  .logo-tile {
+    background: linear-gradient(135deg, var(--color-sage-300), var(--color-sage-500));
+  }
+
+  .scrollbar-none {
+    scrollbar-width: none;
+  }
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+  }
+}

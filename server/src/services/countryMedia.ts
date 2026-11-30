@@ -1,0 +1,133 @@
+import type { ProviderFetcher } from '../providers/fetcher.js'
+import { countries } from '../data/countries.js'
+import { commonsCredits, fileNameFromWikidataUrl, parseWktPoint, sparql, toCommonsImage } from './wikimedia.js'
+import type { CommonsImage } from './wikimedia.js'
+
+export type CountryMedia = {
+  code: string
+  wikidataId: string
+  banner: CommonsImage | null
+  wiki: { en: string | null; zh: string | null }
+  capital: { wikidataId: string; nameZh: string | null; nameEn: string | null; latlng: [number, number] } | null
+}
+
+const QUERY = `
+SELECT ?iso ?country ?banner ?enwiki ?zhwiki ?cap ?capCoord ?capZh ?capEn WHERE {
+  ?country wdt:P297 ?iso .
+  FILTER NOT EXISTS { ?country wdt:P576 [] }
+  OPTIONAL { ?country wdt:P948 ?banner }
+  OPTIONAL { ?enw schema:about ?country; schema:isPartOf <https://en.wikipedia.org/>; schema:name ?enwiki }
+  OPTIONAL { ?zhw schema:about ?country; schema:isPartOf <https://zh.wikipedia.org/>; schema:name ?zhwiki }
+  OPTIONAL {
+    ?country p:P36 ?capStmt . ?capStmt ps:P36 ?cap .
+    FILTER NOT EXISTS { ?capStmt pq:P582 [] }
+    ?cap wdt:P625 ?capCoord .
+    OPTIONAL { ?cap rdfs:label ?capZh FILTER(LANG(?capZh) = "zh-hans") }
+    OPTIONAL { ?cap rdfs:label ?capEn FILTER(LANG(?capEn) = "en") }
+  }
+}`
+
+const qid = (uri: string) => uri.split('/').pop() ?? uri
+
+let memo: { at: number; value: Map<string, CountryMedia> } | null = null
+
+/**
+ * Wikivoyage banner, Wikipedia article titles and capital location for every country,
+ * from one Wikidata query (cached 30 days) plus Commons credit lookups (~5 batched calls).
+ */
+export async function getCountryMedia(fetcher: ProviderFetcher): Promise<Map<string, CountryMedia>> {
+  if (memo && Date.now() - memo.at < 3_600_000) return memo.value
+  const { rows } = await sparql(fetcher, QUERY)
+  const capitalByCode = new Map(countries.map((c) => [c.code, c.capital[0]?.toLowerCase()]))
+
+  // Several rows per country (multiple banners/capitals/items). Score and keep the best one.
+  const best = new Map<string, { score: number; row: (typeof rows)[number] }>()
+  for (const row of rows) {
+    const iso = row.iso?.value
+    if (!iso || !capitalByCode.has(iso)) continue
+    const capitalMatches = !!row.capEn && row.capEn.value.toLowerCase() === capitalByCode.get(iso)
+    const score = (row.enwiki ? 8 : 0) + (row.banner ? 4 : 0) + (capitalMatches ? 2 : 0) + (row.capCoord ? 1 : 0) + (row.capZh ? 0.5 : 0)
+    const prev = best.get(iso)
+    if (!prev || score > prev.score) best.set(iso, { score, row })
+  }
+
+  const bannerFiles = [...best.values()].map((b) => b.row.banner?.value).filter((v): v is string => !!v).map(fileNameFromWikidataUrl)
+  const credits = await commonsCredits(fetcher, bannerFiles)
+
+  const value = new Map<string, CountryMedia>()
+  for (const [iso, { row }] of best) {
+    const capCoord = parseWktPoint(row.capCoord?.value)
+    value.set(iso, {
+      code: iso,
+      wikidataId: qid(row.country!.value),
+      banner: row.banner ? toCommonsImage(fileNameFromWikidataUrl(row.banner.value), credits, 960) : null,
+      wiki: { en: row.enwiki?.value ?? null, zh: row.zhwiki?.value ?? null },
+      capital:
+        row.cap && capCoord
+          ? { wikidataId: qid(row.cap.value), nameZh: row.capZh?.value ?? null, nameEn: row.capEn?.value ?? null, latlng: capCoord }
+          : null,
+    })
+  }
+  memo = { at: Date.now(), value }
+  return value
+}
+
+export type PopularCity = {
+  wikidataId: string
+  name: { zh: string | null; en: string | null }
+  population: number
+  latlng: [number, number]
+  image: CommonsImage | null
+}
+
+/** Most populous cities of a country according to Wikidata. */
+export async function getPopularCities(fetcher: ProviderFetcher, iso: string, limit = 12): Promise<{ cities: PopularCity[]; fetchedAt: string }> {
+  const query = `
+SELECT ?city ?pop ?coord ?banner ?img ?zh ?zhAny ?en WHERE {
+  ?country wdt:P297 "${iso.replace(/[^A-Z]/g, '')}" .
+  FILTER NOT EXISTS { ?country wdt:P576 [] }
+  VALUES ?type { wd:Q515 wd:Q1549591 wd:Q1637706 wd:Q200250 wd:Q5119 wd:Q22865 }
+  ?city wdt:P31 ?type; wdt:P17 ?country; wdt:P1082 ?pop; wdt:P625 ?coord .
+  FILTER NOT EXISTS { ?city wdt:P576 [] }
+  OPTIONAL { ?city wdt:P948 ?banner }
+  OPTIONAL { ?city wdt:P18 ?img }
+  OPTIONAL { ?city rdfs:label ?zh FILTER(LANG(?zh) = "zh-hans") }
+  OPTIONAL { ?city rdfs:label ?zhAny FILTER(LANG(?zhAny) = "zh") }
+  OPTIONAL { ?city rdfs:label ?en FILTER(LANG(?en) = "en") }
+}
+ORDER BY DESC(?pop)
+LIMIT 120`
+  const { rows, fetchedAt } = await sparql(fetcher, query)
+
+  const byCity = new Map<string, PopularCity & { file: string | null }>()
+  const seenNames = new Set<string>()
+  for (const r of rows) {
+    const id = qid(r.city!.value)
+    if (byCity.has(id)) continue
+    const en = r.en?.value ?? null
+    // Drop duplicates such as "Tokyo" (city) next to "Tokyo" (metropolis) — keep the more populous.
+    const dedupeKey = (en ?? r.zh?.value ?? id).toLowerCase()
+    if (seenNames.has(dedupeKey)) continue
+    seenNames.add(dedupeKey)
+    const latlng = parseWktPoint(r.coord?.value)
+    if (!latlng) continue
+    // The city's own Wikidata image (P18) represents the city; the Wikivoyage banner is only a fallback.
+    const fileUrl = r.img?.value ?? r.banner?.value
+    byCity.set(id, {
+      wikidataId: id,
+      name: { zh: r.zh?.value ?? r.zhAny?.value ?? null, en },
+      population: Math.round(Number(r.pop!.value)),
+      latlng,
+      image: null,
+      file: fileUrl ? fileNameFromWikidataUrl(fileUrl) : null,
+    })
+    if (byCity.size >= limit) break
+  }
+
+  const list = [...byCity.values()]
+  const credits = await commonsCredits(fetcher, list.map((c) => c.file).filter((f): f is string => !!f))
+  return {
+    fetchedAt,
+    cities: list.map(({ file, ...c }) => ({ ...c, image: file ? toCommonsImage(file, credits, 960) : null })),
+  }
+}

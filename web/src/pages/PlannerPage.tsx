@@ -1,0 +1,57 @@
+import { useState } from 'react'
+import { Link } from 'react-router'
+import { CalendarRange, ChevronRight, WandSparkles } from 'lucide-react'
+import { Container } from '../components/layout/Container'
+import { Card, CardTitle } from '../components/ui/Card'
+import { PageHeader } from '../components/ui/PageHeader'
+import { Tabs } from '../components/ui/Tabs'
+import { GuidedPlanner } from '../features/planner/GuidedPlanner'
+import { paceLabel } from '../features/planner/labels'
+import { PlannerForm } from '../features/planner/PlannerForm'
+import { usePlans } from '../features/planner/queries'
+import { useI18n } from '../i18n/I18nProvider'
+import { formatDate, tripLength } from '../lib/format'
+
+export function PlannerPage() {
+  const { t, lang } = useI18n()
+  const [tab, setTab] = useState<'guided' | 'form'>('guided')
+  const plans = usePlans()
+  return (
+    <Container className="pb-16">
+      <PageHeader eyebrow={t('nav.planner')} eyebrowIcon={<WandSparkles />} title={t('nav.planner')} description={t('planner.subtitle')} />
+      <Tabs
+        ariaLabel={t('planner.modes')}
+        value={tab}
+        onChange={setTab}
+        items={[
+          { key: 'guided', label: t('planner.tab.guided') },
+          { key: 'form', label: t('planner.tab.form') },
+        ]}
+      />
+      <Card className="p-5">{tab === 'guided' ? <GuidedPlanner /> : <PlannerForm />}</Card>
+      <p className="mt-3 text-[11px] leading-relaxed text-muted">{t('planner.howItWorks')}</p>
+
+      {plans.data && plans.data.length > 0 && (
+        <Card className="mt-6 p-5">
+          <CardTitle icon={<CalendarRange />}>{t('planner.recent')}</CardTitle>
+          <ul className="divide-y divide-line">
+            {plans.data.map((p) => (
+              <li key={p.id}>
+                <Link to={`/planner/${p.id}`} className="flex items-center justify-between gap-3 py-2.5 hover:text-forest-700">
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-bold text-ink">{p.destination}</span>
+                    <span className="block text-xs text-ink-soft">
+                      {formatDate(p.startDate, lang)} – {formatDate(p.endDate, lang)} · {t('planner.form.days', { n: tripLength(p.startDate, p.endDate) })} · {t(paceLabel[p.pace])}
+                      {p.tripId && ` · ${t('planner.savedAsTrip')}`}
+                    </span>
+                  </span>
+                  <ChevronRight className="size-4 shrink-0 text-muted" aria-hidden />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+    </Container>
+  )
+}
