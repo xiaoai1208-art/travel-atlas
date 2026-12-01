@@ -238,4 +238,32 @@ CREATE TABLE planner_plans (
 CREATE INDEX planner_plans_created ON planner_plans (created_at);
 `,
   },
+  {
+    version: 4,
+    name: 'assistant conversations',
+    sql: `
+-- Conversations with the AI trip assistant. state holds the trip brief the assistant has
+-- understood so far, the last city suggestions and the current plan id (JSON).
+CREATE TABLE assistant_conversations (
+  id          TEXT PRIMARY KEY,
+  title       TEXT NOT NULL,
+  state       TEXT NOT NULL,
+  messages    TEXT NOT NULL,
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+);
+CREATE INDEX assistant_conversations_updated ON assistant_conversations (updated_at);
+`,
+  },
+  {
+    version: 5,
+    name: 'expense conversion target',
+    sql: `
+-- Which currency fx_rate converts into (the trip currency at the time). If the trip currency
+-- changes later, the app knows these conversions are out of date and offers to redo them.
+ALTER TABLE expenses ADD COLUMN fx_target TEXT;
+CREATE INDEX checklist_items_trip ON checklist_items (trip_id, position);
+CREATE INDEX expenses_trip_date ON expenses (trip_id, spent_on);
+`,
+  },
 ]

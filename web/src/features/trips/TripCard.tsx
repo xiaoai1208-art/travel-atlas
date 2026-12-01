@@ -9,7 +9,7 @@ import { useI18n } from '../../i18n/I18nProvider'
 import { formatMoney } from '../../lib/format'
 import type { LandmarkProfile } from '../explore/types'
 import { useDeleteTrip } from './queries'
-import { tripPhase, phaseLabel } from './phase'
+import { tripCountdown, tripPhase, phaseLabel } from './phase'
 import type { TripSummary } from './types'
 
 export function TripCard({ trip, landmark }: { trip: TripSummary; landmark: LandmarkProfile | undefined }) {
@@ -17,6 +17,7 @@ export function TripCard({ trip, landmark }: { trip: TripSummary; landmark: Land
   const del = useDeleteTrip()
   const [confirm, setConfirm] = useState(false)
   const phase = tripPhase(trip)
+  const cd = tripCountdown(trip)
 
   return (
     <article className="relative overflow-hidden rounded-card border border-line bg-surface shadow-card">
@@ -30,14 +31,20 @@ export function TripCard({ trip, landmark }: { trip: TripSummary; landmark: Land
         <Trash2 className="size-4" />
       </IconButton>
       <div className="p-4">
-        <div className="flex items-center justify-between">
-          <span className="rounded-full bg-sage-100 px-2.5 py-0.5 text-[11px] font-bold text-forest-700">{t(phaseLabel[phase])}</span>
-          <span className="inline-flex items-center gap-1 rounded-full bg-sage-100 px-2.5 py-0.5 text-[11px] font-bold text-forest-700">
+        <div className="flex items-center justify-between gap-2">
+          <span className={phase === 'ongoing' ? 'rounded-full bg-sage-500 px-2.5 py-0.5 text-[11px] font-bold text-white' : 'rounded-full bg-sage-100 px-2.5 py-0.5 text-[11px] font-bold text-forest-700'}>
+            {t(phaseLabel[phase])} · {t(cd.key, { n: cd.n, total: cd.total ?? 0 })}
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-sage-100 px-2.5 py-0.5 text-[11px] font-bold text-forest-700">
             <CalendarDays className="size-3" aria-hidden />
             {t('trip.days', { n: trip.dayCount })}
           </span>
         </div>
-        <h3 className="mt-2 text-lg font-medium text-ink">{trip.name}</h3>
+        <h3 className="mt-2 text-lg font-medium text-ink">
+          <Link to={`/trips/${trip.id}`} className="hover:underline">
+            {trip.name}
+          </Link>
+        </h3>
         <p className="mt-1 flex items-center gap-1 text-xs text-ink-soft">
           <MapPin className="size-3.5" aria-hidden /> {trip.destinationName}
         </p>

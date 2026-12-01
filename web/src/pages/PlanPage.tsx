@@ -33,6 +33,7 @@ import { iconFor } from '../features/explore/WeatherCard'
 import { categoryLabel, dayWarningLabel, paceLabel, planWarningLabel } from '../features/planner/labels'
 import { useApplyPlan, useDeletePlan, useEditPlan, usePlan, useRegenerateDay } from '../features/planner/queries'
 import { visitIds } from '../features/planner/types'
+import { cuisineLabel, readableHours } from '../features/places/poiLabels'
 import type { MealItem, Place, PlanDay, PlanView, VisitItem } from '../features/planner/types'
 import { useI18n } from '../i18n/I18nProvider'
 import type { Lang } from '../i18n/I18nProvider'
@@ -82,7 +83,7 @@ function PlaceLinks({ place }: { place: Place }) {
   return (
     <>
       <a href={place.sourceUrl} target="_blank" rel="noreferrer" className={link}>
-        Wikidata <ExternalLink className="size-3" />
+        {place.source === 'geoapify' ? 'OpenStreetMap' : 'Wikidata'} <ExternalLink className="size-3" />
       </a>
       {wiki && (
         <a href={wiki} target="_blank" rel="noreferrer" className={link}>
@@ -204,10 +205,17 @@ function MealRow({ view, item }: { view: PlanView; item: MealItem }) {
           <div className="mt-0.5 text-xs text-ink-soft">
             {t('planner.plan.mealNear', { name: nameOf(place, lang), km: formatNumber(item.suggestionKm ?? 0, lang, 1) })}
             <span className="ml-1.5 inline-flex flex-wrap items-center gap-2 align-middle">
-              <ProvenanceBadge kind="verified" source="Wikidata" />
+              <ProvenanceBadge kind="verified" source={place.source === 'geoapify' ? 'OpenStreetMap' : 'Wikidata'} />
               <PlaceLinks place={place} />
             </span>
-            <div className="text-[11px] text-muted">{t('planner.plan.mealUnverified')}</div>
+            {place.cuisine && place.cuisine.length > 0 && (
+              <div className="text-[11px] text-ink-soft">{place.cuisine.slice(0, 4).map((c) => cuisineLabel(c, lang)).join(' · ')}</div>
+            )}
+            <div className="text-[11px] text-muted">
+              {place.openingHours
+                ? t('planner.plan.mealHoursOsm', { hours: readableHours(place.openingHours, lang) })
+                : t('planner.plan.mealUnverified')}
+            </div>
           </div>
         ) : (
           <div className="mt-0.5 text-xs text-ink-soft">{t('planner.plan.mealNone')}</div>
@@ -229,6 +237,9 @@ function DaySection({ view, day, index, edits }: { view: PlanView; day: PlanDay;
         <div>
           <h2 id={`day-${index}`} className="text-base font-bold text-ink">
             {t('planner.day', { n: index + 1 })} · {formatDate(day.date, lang, { month: 'short', day: 'numeric', weekday: 'short' })}
+            {day.segment !== undefined && view.input.segments?.[day.segment] && (
+              <span className="ml-2 rounded-full bg-sage-100 px-2 py-0.5 align-middle text-[11px] font-bold text-forest-700">{view.input.segments[day.segment].destination.name}</span>
+            )}
           </h2>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-soft">
             {day.weather && Icon ? (
@@ -324,7 +335,7 @@ function Alternatives({ view, edits }: { view: PlanView; edits: Edits }) {
           const p = view.places[id]
           if (!p) return null
           return (
-            <li key={id} className="flex items-start gap-3 rounded-xl border border-line bg-surface p-2.5">
+            <li key={id} className="flex min-w-0 items-start gap-3 rounded-xl border border-line bg-surface p-2.5">
               <RemoteImage src={p.image?.url} alt={nameOf(p, lang)} className="aspect-square w-14 shrink-0 rounded-lg" placeholder={<MapPin className="size-4" />} />
               <div className="min-w-0 flex-1">
                 <div className="truncate text-sm font-bold text-ink">{nameOf(p, lang)}</div>

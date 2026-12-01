@@ -10,11 +10,13 @@ import { api, ApiError } from '../../lib/api'
 import { cn } from '../../lib/cn'
 import { formatDate, formatNumber } from '../../lib/format'
 
-const TABLES = ['trips', 'trip_days', 'activities', 'places', 'favourites', 'expenses', 'checklist_items', 'memories', 'photos', 'settings'] as const
+const TABLES = ['trips', 'planner_plans', 'assistant_conversations', 'trip_days', 'activities', 'places', 'favourites', 'expenses', 'checklist_items', 'memories', 'photos', 'settings'] as const
 type Table = (typeof TABLES)[number]
 
 const tableLabel: Record<Table, MessageKey> = {
   trips: 'backup.table.trips',
+  planner_plans: 'backup.table.planner_plans',
+  assistant_conversations: 'backup.table.assistant_conversations',
   trip_days: 'backup.table.trip_days',
   activities: 'backup.table.activities',
   places: 'backup.table.places',
@@ -60,7 +62,7 @@ export function BackupPanel() {
 
   // Known server error codes get a translated message; the server's own text is kept as detail.
   const errorText = (e: unknown) =>
-    e instanceof ApiError && ERROR_KEYS[e.code] ? `${t(ERROR_KEYS[e.code])}${e.code === 'backup_invalid' || e.code === 'backup_inconsistent' ? ` (${e.message})` : ''}` : e instanceof Error ? e.message : String(e)
+    e instanceof ApiError && ERROR_KEYS[e.code] ? `${t(ERROR_KEYS[e.code])}${e.code === 'backup_invalid' ? ` (${e.message})` : ''}` : e instanceof Error ? e.message : String(e)
 
   async function onExport() {
     setExporting(true)

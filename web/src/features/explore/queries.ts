@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../../lib/api'
 import type { Country, CountryMedia, DataSource, LandmarkJobStatus, LandmarkProfile, PopularCity, Weather, WikiSummary } from './types'
+import type { Place } from '../planner/types'
 
 const DAY = 86_400_000
 
@@ -22,8 +23,9 @@ export function useCountryMedia() {
   })
 }
 
-export function useCountry(code: string) {
+export function useCountry(code: string, enabled = true) {
   return useQuery({
+    enabled: enabled && !!code,
     queryKey: ['country', code],
     queryFn: () =>
       api<{ source: DataSource; country: Country; media: CountryMedia | null; mediaError: string | null; landmark: LandmarkProfile | null }>(`/countries/${code}`),
@@ -55,5 +57,24 @@ export function useWeather(latlng: [number, number] | null | undefined) {
     queryFn: () => api<Weather>(`/weather?lat=${latlng![0]}&lng=${latlng![1]}`),
     enabled: !!latlng,
     staleTime: 30 * 60_000,
+  })
+}
+
+export type Dish = {
+  id: string
+  name: { zh: string | null; en: string | null }
+  description: { zh: string | null; en: string | null }
+  sitelinks: number
+  wikipedia: { zh: string | null; en: string | null }
+  sourceUrl: string
+  image: { file: string; url: string; author: string | null; licence: string | null; licenceUrl: string | null; sourceUrl: string } | null
+}
+
+export function useCountryPlaces(code: string) {
+  return useQuery({
+    queryKey: ['country', code, 'places'],
+    queryFn: () => api<{ attractions: Place[]; dishes: Dish[]; dishesError: boolean; source: DataSource }>(`/countries/${code}/places`),
+    staleTime: DAY,
+    retry: 1,
   })
 }

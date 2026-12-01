@@ -1,0 +1,454 @@
+import { useState } from 'react'
+import type { ReactNode } from 'react'
+import { Link, useParams } from 'react-router'
+import { ArrowLeft, BedDouble, CalendarDays, Clock, Hourglass, Info, MapPin, Printer, Users, Utensils, Wallet } from 'lucide-react'
+import { Container } from '../components/layout/Container'
+import { Button } from '../components/ui/Button'
+import { Flag } from '../components/ui/Flag'
+import { ErrorState, LoadingState } from '../components/ui/States'
+import { expenseCategoryColor, expenseCategoryLabel } from '../features/budget/labels'
+import { useBudget } from '../features/budget/queries'
+import type { BudgetSummary } from '../features/budget/types'
+import { checklistCategoryLabel } from '../features/checklist/ChecklistView'
+import { useChecklist } from '../features/checklist/queries'
+import { CHECKLIST_CATEGORIES } from '../features/checklist/types'
+import type { ChecklistItem } from '../features/checklist/types'
+import { useCountryMedia } from '../features/explore/queries'
+import { nameOf } from '../features/places/PlaceCards'
+import { readableHours } from '../features/places/poiLabels'
+import { areaTarget, useAreaPlaces } from '../features/places/queries'
+import type { Place } from '../features/planner/types'
+import { transportLabel } from '../features/trips/ActivityEditor'
+import { useTrip } from '../features/trips/queries'
+import type { Activity, TripDay, TripDetail } from '../features/trips/types'
+import { useI18n } from '../i18n/I18nProvider'
+import { ApiError } from '../lib/api'
+import { cn } from '../lib/cn'
+import { formatDate, formatMoney, todayIso } from '../lib/format'
+import { haversineKm } from '../lib/geo'
+import { NotFoundPage } from './NotFoundPage'
+
+type Cover = { url: string; fallbackUrl: string; caption: string | null; credit: string; sourceUrl: string } | null
+type Credit = { what: string; credit: string; url: string | null }
+
+const pad2 = (n: number) => String(n).padStart(2, '0')
+const isMeal = (a: Activity) => /^(午餐|晚餐|早餐|Lunch|Dinner|Breakfast)/.test(a.title) || (a.sourceProvider === 'geoapify' && !a.title.startsWith('住宿') && !a.title.startsWith('Stay'))
+const isStay = (a: Activity) => a.title.startsWith('住宿：') || a.title.startsWith('Stay:')
+/**
+ * Planner notes repeat the same disclaimers on every stop; the handbook states them once instead.
+ * Recorded opening hours are pulled out and shown as a tag.
+ */
+const BOILERPLATE = [/^开放时间：未核实/, /^Opening hours: not verified/, /^营业时间与价格未核实/, /^Opening hours and prices not verified/, /^距离上一站直线约/, /^About [\d.]+ km in a straight line/, /^附近没有可靠的餐厅数据/, /^No reliable restaurant data/, /^营业时间：信息不可用/, /^Opening hours: information unavailable/]
+function cleanNotes(notes: string): { hours: string | null; rest: string } {
+  let hours: string | null = null
+  const rest = notes
+    .split('\n')
+    .filter((line) => {
+      const m = /^(?:营业时间（OpenStreetMap 记录，可能已变动）：|Opening hours \(OpenStreetMap record, may have changed\): )(.+?)[。.]\s*(?:价格未核实|Prices not verified).*$/.exec(line.trim())
+      if (m) {
+        hours = m[1]
+        return false
+      }
+      return !BOILERPLATE.some((re) => re.test(line.trim()))
+    })
+    .join('\n')
+    .trim()
+  return { hours, rest }
+}
+
+const sights = (d: TripDay) => d.activities.filter((a) => !isMeal(a) && !isStay(a))
+
+/** Small A4 sheet. `bleed` = no inner padding (cover). */
+function Sheet({ children, className, bleed = false }: { children: ReactNode; className?: string; bleed?: boolean }) {
+  return (
+    <section className={cn('handbook-sheet', className)}>
+      <div className={cn(!bleed && 'handbook-pad p-8 sm:p-12')}>{children}</div>
+    </section>
+  )
+}
+
+function Kicker({ children }: { children: ReactNode }) {
+  return <div className="font-display text-[11px] font-bold tracking-[0.18em] text-sage-500 uppercase">{children}</div>
+}
+
+/** Route map image served by our own server (the key stays there). Hidden if the map is unavailable. */
+function StopMap({ stops, h = 360, className }: { stops: Array<{ latlng: [number, number]; label: string }>; h?: number; className?: string }) {
+  const [failed, setFailed] = useState(false)
+  if (stops.length === 0 || failed) return null
+  const pts = stops.slice(0, 30)
+  const src = `/api/geo/staticmap?w=800&h=${h}&pts=${pts.map((s) => `${s.latlng[0].toFixed(5)},${s.latlng[1].toFixed(5)}`).join(';')}&labels=${encodeURIComponent(pts.map((s) => s.label).join(';'))}`
+  return <img src={src} alt="" onError={() => setFailed(true)} className={cn('w-full rounded-xl border border-line object-cover', className)} style={{ aspectRatio: `800 / ${h}` }} />
+}
+
+function CoverSheet({ trip, cover, stops }: { trip: TripDetail; cover: Cover; stops: number }) {
+  const { t, lang } = useI18n()
+  const [src, setSrc] = useState(cover?.url ?? null)
+  const nights = Math.max(0, trip.days.length - 1)
+  return (
+    <Sheet bleed className="handbook-cover relative">
+      <div className="handbook-cover relative flex h-full flex-col justify-end overflow-hidden">
+        {src ? (
+          <img src={src} alt="" onError={() => setSrc(src !== cover?.fallbackUrl ? (cover?.fallbackUrl ?? null) : null)} className="absolute inset-0 size-full object-cover" />
+        ) : (
+          <div className="logo-tile absolute inset-0 flex items-center justify-center">{trip.countryCode && <Flag code={trip.countryCode} className="!h-20 !w-28 opacity-90" />}</div>
+        )}
+        <div className="absolute inset-0 bg-gradient-to-t from-forest-800/90 via-forest-800/35 to-transparent" />
+        <div className="relative p-10 pb-12 text-white sm:p-14">
+          <div className="font-display text-[11px] font-bold tracking-[0.25em] uppercase opacity-85">{t('handbook.title')}</div>
+          <h1 className="mt-3 font-display text-4xl leading-tight font-bold sm:text-5xl">{trip.name}</h1>
+          <p className="mt-3 flex items-center gap-1.5 text-base opacity-95">
+            <MapPin className="size-4" aria-hidden /> {trip.destinationName}
+          </p>
+          <p className="mt-1 text-sm opacity-90">
+            {formatDate(trip.startDate, lang, { year: 'numeric', month: 'long', day: 'numeric' })} — {formatDate(trip.endDate, lang, { month: 'long', day: 'numeric' })}
+          </p>
+          <div className="mt-8 flex flex-wrap gap-2 text-[13px]">
+            {[
+              t('handbook.daysNights', { d: trip.days.length, n: nights }),
+              t('trip.people', { n: trip.travellers }),
+              t('handbook.stops', { n: stops }),
+            ].map((x) => (
+              <span key={x} className="rounded-full border border-white/40 bg-white/15 px-3 py-1 backdrop-blur-sm">
+                {x}
+              </span>
+            ))}
+          </div>
+          {cover && (
+            <p className="mt-8 text-[10px] opacity-75">
+              {cover.caption ? `${cover.caption} · ` : ''}
+              {t('media.photo')}: {cover.credit}
+            </p>
+          )}
+        </div>
+      </div>
+    </Sheet>
+  )
+}
+
+function OverviewSheet({ trip }: { trip: TripDetail }) {
+  const { t, lang } = useI18n()
+  const all = trip.days.flatMap((d) => d.activities.filter((a) => a.latlng && !isMeal(a)).map((a) => ({ latlng: a.latlng!, label: String(d.dayIndex + 1) })))
+  return (
+    <Sheet>
+      <Kicker>{t('handbook.overviewKicker')}</Kicker>
+      <h2 className="mt-2 font-display text-3xl font-bold text-ink">{t('handbook.overviewTitle')}</h2>
+      <div className="mt-6 grid grid-cols-3 gap-3">
+        {[
+          { icon: <CalendarDays className="size-4" />, label: t('trip.length'), value: t('trip.days', { n: trip.days.length }) },
+          { icon: <Users className="size-4" />, label: t('trip.travellers'), value: t('trip.people', { n: trip.travellers }) },
+          { icon: <Wallet className="size-4" />, label: t('trip.budget'), value: trip.budget !== null ? formatMoney(trip.budget, trip.currency, lang) : t('trip.noBudget') },
+        ].map((s) => (
+          <div key={s.label} className="rounded-xl bg-sage-50 px-4 py-3">
+            <div className="flex items-center gap-1.5 text-[11px] font-bold text-ink-soft">
+              {s.icon} {s.label}
+            </div>
+            <div className="mt-1 text-[15px] font-bold text-forest-700">{s.value}</div>
+          </div>
+        ))}
+      </div>
+      {all.length > 0 && (
+        <div className="mt-6">
+          <StopMap stops={all} h={380} />
+          <p className="mt-1 text-[10px] text-muted">{t('handbook.mapNoteOverview')}</p>
+        </div>
+      )}
+      <p className="mt-5 flex items-start gap-1.5 rounded-xl border border-line px-3 py-2 text-[11px] leading-relaxed text-ink-soft">
+        <Info className="mt-0.5 size-3.5 shrink-0 text-sage-500" aria-hidden /> {t('handbook.disclaimer')}
+      </p>
+      <ol className="mt-4 divide-y divide-line">
+        {trip.days.map((d) => {
+          const hi = sights(d).slice(0, 3)
+          const thumb = d.activities.find((a) => a.imageUrl)?.imageUrl
+          return (
+            <li key={d.id} className="handbook-avoid flex items-center gap-4 py-3">
+              <div className="w-12 shrink-0 font-display text-2xl font-bold text-sage-500">{pad2(d.dayIndex + 1)}</div>
+              <div className="min-w-0 flex-1">
+                <div className="text-[11px] font-bold text-ink-soft">{formatDate(d.date, lang, { month: 'short', day: 'numeric', weekday: 'short' })}</div>
+                <div className="truncate text-sm text-ink">{hi.length ? hi.map((a) => a.placeName ?? a.title).join(' · ') : t('handbook.freeDay')}</div>
+              </div>
+              {thumb && <img src={thumb} alt="" className="size-12 shrink-0 rounded-lg object-cover" />}
+            </li>
+          )
+        })}
+      </ol>
+    </Sheet>
+  )
+}
+
+function Stop({ a, trip, n }: { a: Activity; trip: TripDetail; n: number | null }) {
+  const { t, lang } = useI18n()
+  const meal = isMeal(a)
+  const stay = isStay(a)
+  const place = a.placeName && !a.title.includes(a.placeName) ? a.placeName : null
+  const { hours, rest } = cleanNotes(a.notes)
+  const chips = [
+    hours ? { icon: <Clock className="size-3" />, text: t('handbook.hours', { hours: readableHours(hours, lang) }) } : null,
+    a.durationMin ? { icon: <Hourglass className="size-3" />, text: `${t('handbook.duration', { n: a.durationMin })}${a.durationProvenance === 'estimated' ? t('handbook.estimated') : ''}` } : null,
+    a.cost !== null ? { icon: <Wallet className="size-3" />, text: formatMoney(a.cost, a.costCurrency ?? trip.currency, lang) } : null,
+  ].filter((x): x is { icon: ReactNode; text: string } => !!x)
+  return (
+    <li className="handbook-avoid relative grid grid-cols-[3.25rem_1.75rem_minmax(0,1fr)] gap-x-2 pb-5">
+      <div className="pt-0.5 text-right text-sm font-bold text-ink">{a.startTime ?? ''}</div>
+      <div className="relative flex justify-center">
+        <span className="absolute top-6 bottom-[-1.25rem] w-px bg-sage-200" aria-hidden />
+        <span
+          className={cn(
+            'relative z-10 inline-flex size-6 items-center justify-center rounded-full text-[11px] font-bold',
+            meal || stay ? 'border border-sage-300 bg-white text-sage-500' : 'bg-sage-500 text-white',
+          )}
+        >
+          {meal ? <Utensils className="size-3" aria-hidden /> : stay ? <BedDouble className="size-3" aria-hidden /> : n}
+        </span>
+      </div>
+      <div className="flex min-w-0 gap-3">
+        <div className="min-w-0 flex-1">
+          {a.transportMode && n !== 1 && <div className="mb-0.5 text-[10px] font-bold text-sage-500">{t('handbook.by', { mode: t(transportLabel[a.transportMode]) })}</div>}
+          <div className={cn('text-[15px] leading-snug', meal || stay ? 'font-medium text-ink-soft' : 'font-bold text-ink')}>{a.title}</div>
+          {(place || a.address) && <div className="mt-0.5 text-[12px] text-ink-soft">{[place, a.address].filter(Boolean).join(' · ')}</div>}
+          {a.description && <div className="mt-0.5 text-[12px] text-ink-soft">{a.description}</div>}
+          {chips.length > 0 && (
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {chips.map((c) => (
+                <span key={c.text} className="inline-flex items-center gap-1 rounded-full bg-sage-50 px-2 py-0.5 text-[10px] font-bold text-forest-700">
+                  {c.icon} {c.text}
+                </span>
+              ))}
+            </div>
+          )}
+          {rest && <p className="mt-1 line-clamp-3 text-[10.5px] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-line text-muted">{rest}</p>}
+        </div>
+        {a.imageUrl && <img src={a.imageUrl} alt="" className="size-20 shrink-0 rounded-xl object-cover" />}
+      </div>
+    </li>
+  )
+}
+
+function DaySheet({ day, trip }: { day: TripDay; trip: TripDetail }) {
+  const { t, lang } = useI18n()
+  let n = 0
+  const numbered = day.activities.map((a) => (isMeal(a) || isStay(a) ? null : ++n))
+  const mapStops = day.activities.flatMap((a, i) => (a.latlng && numbered[i] !== null ? [{ latlng: a.latlng, label: String(numbered[i]) }] : []))
+  const hi = sights(day).slice(0, 3)
+  return (
+    <Sheet>
+      <div className="flex items-end justify-between gap-4 border-b border-line pb-4">
+        <div>
+          <Kicker>{t('handbook.dayKicker')}</Kicker>
+          <div className="font-display text-6xl leading-none font-bold text-sage-500">{pad2(day.dayIndex + 1)}</div>
+        </div>
+        <div className="text-right">
+          <div className="text-lg font-bold text-ink">{formatDate(day.date, lang, { month: 'long', day: 'numeric' })}</div>
+          <div className="text-sm text-ink-soft">{formatDate(day.date, lang, { weekday: 'long' })}</div>
+        </div>
+      </div>
+      {hi.length > 0 && <p className="mt-4 text-sm text-ink-soft">{t('handbook.todayHighlights', { list: hi.map((a) => a.placeName ?? a.title).join('、') })}</p>}
+      {mapStops.length > 0 && (
+        <div className="mt-4">
+          <StopMap stops={mapStops} h={300} />
+          <p className="mt-1 text-[10px] text-muted">{t('handbook.mapNote')}</p>
+        </div>
+      )}
+      {day.activities.length === 0 ? (
+        <p className="mt-8 text-center text-sm text-muted">{t('handbook.freeDay')}</p>
+      ) : (
+        <ol className="mt-6">
+          {day.activities.map((a, i) => (
+            <Stop key={a.id} a={a} trip={trip} n={numbered[i]} />
+          ))}
+        </ol>
+      )}
+      {day.notes && (
+        <div className="handbook-avoid mt-2 rounded-xl bg-sage-50 px-4 py-3 text-[12px] whitespace-pre-line text-ink">
+          <span className="font-bold text-forest-700">{t('trip.dayNotes')}：</span>
+          {day.notes}
+        </div>
+      )}
+    </Sheet>
+  )
+}
+
+function BudgetBlock({ b }: { b: BudgetSummary }) {
+  const { t, lang } = useI18n()
+  const rows = b.byCategory.map((c) => ({ ...c, value: Math.max(c.planned, c.actual) })).filter((c) => c.value > 0)
+  const max = Math.max(...rows.map((r) => r.value), 1)
+  const tiles = [
+    { label: t('trip.budget'), value: b.budget !== null ? formatMoney(b.budget, b.currency, lang) : '—' },
+    { label: t('handbook.planned'), value: formatMoney(b.plannedTotal, b.currency, lang) },
+    { label: t('handbook.actual'), value: formatMoney(b.actualTotal, b.currency, lang) },
+    { label: t('handbook.remaining'), value: b.remaining !== null ? formatMoney(b.remaining, b.currency, lang) : '—' },
+  ]
+  return (
+    <div className="handbook-avoid">
+      <h3 className="flex items-center gap-2 font-display text-xl font-bold text-ink">
+        <Wallet className="size-5 text-sage-500" aria-hidden /> {t('handbook.budget')}
+      </h3>
+      <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+        {tiles.map((x) => (
+          <div key={x.label} className="rounded-xl bg-sage-50 px-3 py-2.5">
+            <div className="text-[10px] font-bold text-ink-soft">{x.label}</div>
+            <div className="mt-0.5 text-sm font-bold text-forest-700">{x.value}</div>
+          </div>
+        ))}
+      </div>
+      <ul className="mt-5 space-y-2.5">
+        {rows.map((r) => (
+          <li key={r.category} className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-3 text-[12px]">
+            <span className="font-medium text-ink">{t(expenseCategoryLabel[r.category])}</span>
+            <div>
+              <div className="h-2.5 rounded-full bg-sage-50">
+                <div className="h-2.5 rounded-full" style={{ width: `${(r.planned / max) * 100}%`, background: expenseCategoryColor[r.category] }} />
+              </div>
+              <div className="mt-0.5 text-[10.5px] text-ink-soft">
+                {t('handbook.planned')} {formatMoney(r.planned, b.currency, lang)} · {t('handbook.actual')} {formatMoney(r.actual, b.currency, lang)}
+              </div>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-[10px] text-muted">{t('handbook.budgetNote')}</p>
+    </div>
+  )
+}
+
+function ChecklistBlock({ items }: { items: ChecklistItem[] }) {
+  const { t } = useI18n()
+  const open = items.filter((i) => !i.done)
+  return (
+    <div className="handbook-avoid">
+      <h3 className="font-display text-xl font-bold text-ink">{t('handbook.checklist')}</h3>
+      <p className="mt-1 text-[12px] text-ink-soft">{t('handbook.checklistProgress', { done: items.length - open.length, total: items.length })}</p>
+      <div className="mt-4 columns-1 gap-8 sm:columns-2">
+        {CHECKLIST_CATEGORIES.map((c) => {
+          const list = open.filter((i) => i.category === c)
+          if (list.length === 0) return null
+          return (
+            <div key={c} className="handbook-avoid mb-4">
+              <div className="mb-1 text-[11px] font-bold tracking-wide text-sage-500">{t(checklistCategoryLabel[c])}</div>
+              <ul className="space-y-1.5">
+                {list.map((i) => (
+                  <li key={i.id} className="flex items-start gap-2 text-[13px] text-ink">
+                    <span className="mt-0.5 inline-block size-3.5 shrink-0 rounded border border-sage-300" aria-hidden />
+                    <span>
+                      {i.title}
+                      {i.assignee && <span className="text-[11px] text-muted"> · {i.assignee}</span>}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+/** A printable travel handbook (browser print → "Save as PDF"). Only data the user entered or the app sourced. */
+export function TripHandbookPage() {
+  const { id = '' } = useParams()
+  const { t, lang } = useI18n()
+  const q = useTrip(id)
+  const budget = useBudget(id)
+  const checklist = useChecklist(id)
+  const media = useCountryMedia()
+  const trip = q.data
+  const centre = trip?.latlng ?? null
+  const area = useAreaPlaces(
+    areaTarget({ latlng: centre ?? [0, 0], radiusKm: 5, name: (trip?.cityName ?? trip?.destinationName ?? '').split(' · ')[0], countryCode: trip?.countryCode ?? null }),
+    !!centre,
+  )
+
+  if (q.isError && q.error instanceof ApiError && q.error.status === 404) return <NotFoundPage />
+  if (q.isPending) return <LoadingState />
+  if (q.isError || !trip) return <ErrorState message={q.error?.message ?? ''} onRetry={() => q.refetch()} />
+
+  // Cover: the destination's best-known sight with a photo, else the country's landmark photo.
+  let cover: Cover = null
+  // A cover should show the place itself: landmarks, heritage and scenery rather than an exhibition hall.
+  const coverScore = (p: Place) =>
+    p.sitelinks * (p.whs ? 1.5 : 1) * (p.categories.some((c) => c === 'architecture' || c === 'history' || c === 'nature') ? 1 : 0.5) * (p.indoor ? 0.6 : 1)
+  const sight = [...(area.data?.attractions ?? [])]
+    .filter((p) => p.image?.url && centre && haversineKm(centre, p.latlng) < 15)
+    .sort((a, b) => coverScore(b) - coverScore(a))[0]
+  if (sight?.image) {
+    cover = {
+      url: sight.image.url.replace(/\/\d+px-/, '/1280px-'),
+      fallbackUrl: sight.image.url,
+      caption: nameOf(sight, lang),
+      credit: [sight.image.author ?? t('media.unknownAuthor'), sight.image.licence ?? t('media.unknownLicence'), 'Wikimedia Commons'].join(' · '),
+      sourceUrl: sight.image.sourceUrl,
+    }
+  } else if (!(centre && area.isPending)) {
+    // Only once the city's own photos are known, so a country landmark never flashes in first.
+    const lm = trip.countryCode ? media.data?.landmarks[trip.countryCode] : undefined
+    if (lm?.image) {
+      cover = {
+        url: lm.image.largeUrl,
+        fallbackUrl: lm.image.url,
+        caption: lm.primary ? ((lang === 'zh' ? lm.primary.nameZh : lm.primary.nameEn) ?? lm.primary.nameEn) : null,
+        credit: [lm.image.author ?? t('media.unknownAuthor'), lm.image.licence ?? t('media.unknownLicence'), 'Wikimedia Commons'].join(' · '),
+        sourceUrl: lm.image.sourceUrl,
+      }
+    }
+  }
+  const coverPending = !!centre && area.isPending
+
+  const stops = trip.days.reduce((s, d) => s + sights(d).length, 0)
+  const credits: Credit[] = [
+    ...(cover ? [{ what: cover.caption ?? t('handbook.coverPhoto'), credit: cover.credit, url: cover.sourceUrl }] : []),
+    ...trip.days.flatMap((d) => d.activities.filter((a) => a.imageUrl && a.imageAttribution).map((a) => ({ what: a.placeName ?? a.title, credit: a.imageAttribution!, url: a.sourceUrl }))),
+  ]
+  const hasBudget = budget.data && (budget.data.plannedTotal > 0 || budget.data.actualTotal > 0)
+  const hasChecklist = (checklist.data?.length ?? 0) > 0
+
+  return (
+    <Container className="pt-8">
+      <div className="no-print mx-auto mb-5 flex max-w-[210mm] flex-wrap items-center justify-between gap-3">
+        <Link to={`/trips/${trip.id}?tab=export`} className="inline-flex items-center gap-1 text-[13px] font-bold text-ink-soft hover:text-ink">
+          <ArrowLeft className="size-4" /> {trip.name}
+        </Link>
+        <Button icon={<Printer className="size-4" />} onClick={() => window.print()} disabled={coverPending}>
+          {coverPending ? t('handbook.preparing') : t('handbook.print')}
+        </Button>
+      </div>
+      <p className="no-print mx-auto mb-6 max-w-[210mm] text-xs text-ink-soft">{t('handbook.printHint')}</p>
+
+      <CoverSheet key={cover?.url ?? 'none'} trip={trip} cover={cover} stops={stops} />
+      <OverviewSheet trip={trip} />
+      {trip.days.map((d) => (
+        <DaySheet key={d.id} day={d} trip={trip} />
+      ))}
+      {(hasBudget || hasChecklist) && (
+        <Sheet>
+          <Kicker>{t('handbook.prepKicker')}</Kicker>
+          <h2 className="mt-2 mb-6 font-display text-3xl font-bold text-ink">{t('handbook.prepTitle')}</h2>
+          <div className="space-y-10">
+            {hasBudget && <BudgetBlock b={budget.data!} />}
+            {hasChecklist && <ChecklistBlock items={checklist.data!} />}
+          </div>
+        </Sheet>
+      )}
+      <Sheet>
+        {trip.notes && (
+          <div className="mb-8">
+            <Kicker>{t('trip.notesLabel')}</Kicker>
+            <p className="mt-3 text-sm leading-relaxed whitespace-pre-line text-ink">{trip.notes}</p>
+          </div>
+        )}
+        <Kicker>{t('handbook.creditsKicker')}</Kicker>
+        <p className="mt-3 text-[11px] leading-relaxed text-ink-soft">{t('handbook.sources')}</p>
+        {credits.length > 0 && (
+          <ul className="mt-3 space-y-1 text-[10.5px] text-ink-soft">
+            {credits.map((c, i) => (
+              <li key={i}>
+                <span className="font-medium text-ink">{c.what}</span> — {c.credit}
+                {c.url && <span className="text-muted"> · {c.url}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="mt-8 border-t border-line pt-3 text-[10px] text-muted">{t('handbook.footer', { date: formatDate(todayIso(), lang, { year: 'numeric', month: 'long', day: 'numeric' }) })}</p>
+      </Sheet>
+    </Container>
+  )
+}

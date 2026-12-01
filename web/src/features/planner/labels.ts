@@ -23,6 +23,7 @@ export const dayWarningLabel: Record<DayWarning, MessageKey> = {
   museum_late: 'planner.warn.museum_late',
   few_places: 'planner.warn.few_places',
   late_finish: 'planner.warn.late_finish',
+  city_transfer: 'planner.warn.city_transfer',
 }
 
 export const planWarningLabel: Record<PlanWarning, MessageKey> = {

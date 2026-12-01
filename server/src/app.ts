@@ -8,6 +8,9 @@ import { landmarkRoutes } from './routes/landmarks.js'
 import { tripRoutes } from './routes/trips.js'
 import { backupRoutes } from './routes/backup.js'
 import { geoRoutes, plannerRoutes } from './routes/planner.js'
+import { assistantRoutes } from './routes/assistant.js'
+import { budgetRoutes, fxRoutes } from './routes/budget.js'
+import { memoryRoutes, uploadRoutes } from './routes/memories.js'
 
 export function createApp(ctx: AppContext) {
   const app = new Hono()
@@ -18,6 +21,11 @@ export function createApp(ctx: AppContext) {
   app.route('/api/backup', backupRoutes(ctx))
   app.route('/api/geo', geoRoutes(ctx))
   app.route('/api/planner', plannerRoutes(ctx))
+  app.route('/api/assistant', assistantRoutes(ctx))
+  app.route('/api/fx', fxRoutes(ctx))
+  app.route('/api/trips', budgetRoutes(ctx))
+  app.route('/api', memoryRoutes(ctx))
+  app.route('/uploads', uploadRoutes(ctx))
   app.route('/api', exploreRoutes(ctx))
 
   app.notFound((c) => c.json({ error: { code: 'not_found', message: `No route for ${c.req.method} ${c.req.path}` } }, 404))

@@ -28,7 +28,7 @@ export async function fetchCandidates(fetcher: ProviderFetcher, input: PlanInput
   return describe(fetcher, [...ids], input.destination.latlng)
 }
 
-async function describe(fetcher: ProviderFetcher, qids: string[], centre: [number, number]): Promise<Candidate[]> {
+export async function describe(fetcher: ProviderFetcher, qids: string[], centre: [number, number]): Promise<Candidate[]> {
   const out: Candidate[] = []
   for (let i = 0; i < qids.length; i += 150) {
     const chunk = qids.slice(i, i + 150)

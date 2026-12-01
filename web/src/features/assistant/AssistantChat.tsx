@@ -1,0 +1,299 @@
+import { useEffect, useRef, useState } from 'react'
+import { useLocation } from 'react-router'
+import { Link } from 'react-router'
+import { Bot, CalendarDays, CloudRain, LoaderCircle, MapPin, MessageSquarePlus, Send, Sparkles, Thermometer, Trash2 } from 'lucide-react'
+import { Button } from '../../components/ui/Button'
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
+import { Flag } from '../../components/ui/Flag'
+import { useI18n } from '../../i18n/I18nProvider'
+import { cn } from '../../lib/cn'
+import { formatCompact, formatDate } from '../../lib/format'
+import { useConversation, useConversations, useCreateConversation, useDeleteConversation, useSendMessage } from './queries'
+import type { Card, ChatMessage, Conversation } from './types'
+
+const STORE_KEY = 'travel-atlas.assistant.conversation'
+
+function readStored(): string | null {
+  try {
+    return localStorage.getItem(STORE_KEY)
+  } catch {
+    return null
+  }
+}
+function writeStored(id: string | null) {
+  try {
+    if (id) localStorage.setItem(STORE_KEY, id)
+    else localStorage.removeItem(STORE_KEY)
+  } catch {
+    // storage unavailable — the conversation simply is not remembered
+  }
+}
+
+/** Plain text with paragraphs; strips Markdown bold markers the model sometimes adds. */
+function Text({ text }: { text: string }) {
+  return (
+    <div className="space-y-2 whitespace-pre-line">
+      {text
+        .replace(/\*\*(.+?)\*\*/g, '$1')
+        .split(/\n{2,}/)
+        .map((p, i) => (
+          <p key={i}>{p}</p>
+        ))}
+    </div>
+  )
+}
+
+function CitiesCard({ card, onPick, disabled }: { card: Extract<Card, { type: 'cities' }>; onPick: (name: string) => void; disabled: boolean }) {
+  const { t, lang } = useI18n()
+  return (
+    <div className="mt-3 space-y-2">
+      <div className="grid gap-2 sm:grid-cols-2">
+        {card.cities.slice(0, 6).map((c) => (
+          <button
+            key={c.wikidataId ?? c.name}
+            type="button"
+            disabled={disabled}
+            onClick={() => onPick(c.name)}
+            className={cn(
+              'rounded-xl border bg-surface p-3 text-left transition-colors hover:border-sage-300 hover:bg-sage-100/50 disabled:opacity-60',
+              c.reason ? 'border-sage-300' : 'border-line',
+            )}
+          >
+            <div className="flex items-center gap-1.5 text-sm font-bold text-ink">
+              {c.countryCode ? <Flag code={c.countryCode} /> : <MapPin className="size-3.5" aria-hidden />}
+              {c.name}
+              {c.reason && <Sparkles className="size-3.5 text-sage-500" aria-label={t('assistant.recommended')} />}
+            </div>
+            {c.climate && (
+              <div className="mt-1 flex items-center gap-1 text-[11px] text-ink-soft">
+                <Thermometer className="size-3" aria-hidden />
+                {t('assistant.climate', { max: Math.round(c.climate.avgMaxC), min: Math.round(c.climate.avgMinC), wet: Math.round(c.climate.wetDayShare * 100), years: c.climate.years.join('/') })}
+              </div>
+            )}
+            {c.population !== null && <div className="text-[11px] text-muted">{t('assistant.population', { n: formatCompact(c.population, lang) })}</div>}
+            {c.reason && <p className="mt-1 text-xs text-ink">{c.reason}</p>}
+          </button>
+        ))}
+      </div>
+      <p className="text-[11px] text-muted">{t('assistant.citiesSource')}</p>
+    </div>
+  )
+}
+
+function PlanCard({ card }: { card: Extract<Card, { type: 'plan' }> }) {
+  const { t, lang } = useI18n()
+  return (
+    <div className="mt-3 rounded-xl border border-sage-300 bg-surface p-3">
+      <div className="flex items-center gap-1.5 text-sm font-bold text-ink">
+        <CalendarDays className="size-4 text-sage-500" aria-hidden /> {card.title}
+      </div>
+      <ol className="mt-2 space-y-1.5">
+        {card.days.map((d, i) => (
+          <li key={d.date} className="text-xs">
+            <span className="font-bold text-ink">
+              {t('planner.day', { n: i + 1 })} · {formatDate(d.date, lang, { month: 'short', day: 'numeric', weekday: 'short' })}
+              {d.city && ` · ${d.city}`}
+            </span>
+            {d.rainy && <CloudRain className="ml-1 inline size-3.5 text-sky-700" aria-label={t('planner.plan.rainyDay')} />}
+            <div className="text-ink-soft">{d.places.length ? d.places.join(' → ') : t('assistant.emptyDay')}</div>
+            {d.meals.length > 0 && <div className="text-[11px] text-muted">{t('assistant.meals', { names: d.meals.join('、') })}</div>}
+          </li>
+        ))}
+      </ol>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <Link to={`/planner/${card.planId}`} className="inline-flex h-9 items-center rounded-full bg-sage-500 px-4 text-[13px] font-bold text-white shadow-button hover:bg-sage-600">
+          {t('assistant.openPlan')}
+        </Link>
+        <span className="text-[11px] text-muted">{t('assistant.tweakHint')}</span>
+      </div>
+    </div>
+  )
+}
+
+function Message({ m, onPick, busy }: { m: ChatMessage; onPick: (name: string) => void; busy: boolean }) {
+  const { t } = useI18n()
+  const mine = m.role === 'user'
+  return (
+    <div className={cn('flex gap-2', mine ? 'justify-end' : 'justify-start')}>
+      {!mine && (
+        <div className="mt-1 flex size-7 shrink-0 items-center justify-center rounded-full bg-sage-100 text-forest-700">
+          <Bot className="size-4" aria-hidden />
+        </div>
+      )}
+      <div
+        className={cn(
+          'max-w-[88%] rounded-2xl px-4 py-3 text-sm',
+          mine ? 'bg-sage-500 text-white' : m.error ? 'border border-danger/30 bg-danger/5 text-ink' : 'border border-line bg-surface text-ink shadow-card',
+        )}
+      >
+        <Text text={m.text} />
+        {m.detail && (
+          <details className="mt-2 text-[11px] text-muted">
+            <summary className="cursor-pointer">{t('assistant.details')}</summary>
+            <p className="mt-1 break-words font-mono">{m.detail}</p>
+          </details>
+        )}
+        {m.cards?.map((c, i) => (c.type === 'cities' ? <CitiesCard key={i} card={c} onPick={onPick} disabled={busy} /> : <PlanCard key={i} card={c} />))}
+      </div>
+    </div>
+  )
+}
+
+export function AssistantChat({ model, provider }: { model: string; provider: string }) {
+  const { t, lang } = useI18n()
+  // Arriving from a city page ("plan this with AI") starts a fresh conversation with the request pre-written.
+  const prefill = (useLocation().state as { prefill?: string } | null)?.prefill ?? ''
+  const [activeId, setActiveId] = useState<string | null>(() => (prefill ? null : readStored()))
+  const [text, setText] = useState(prefill)
+  const [pending, setPending] = useState<string | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const conv = useConversation(activeId)
+  const list = useConversations()
+  const create = useCreateConversation()
+  const send = useSendMessage()
+  const del = useDeleteConversation()
+  const end = useRef<HTMLDivElement>(null)
+  const busy = create.isPending || send.isPending
+
+  // A remembered conversation that no longer exists (deleted, restored backup) is forgotten.
+  useEffect(() => {
+    if (conv.isError) {
+      writeStored(null)
+      setActiveId(null)
+    }
+  }, [conv.isError])
+
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }, [conv.data?.messages.length, pending])
+
+  function choose(id: string | null) {
+    writeStored(id)
+    setActiveId(id)
+  }
+
+  async function submit(message: string) {
+    const msg = message.trim()
+    if (!msg || busy) return
+    setPending(msg)
+    setText('')
+    try {
+      let id = activeId
+      if (!id) {
+        const c: Conversation = await create.mutateAsync(lang)
+        id = c.id
+        choose(id)
+      }
+      await send.mutateAsync({ id, text: msg, lang })
+    } catch {
+      setText(msg)
+    } finally {
+      setPending(null)
+    }
+  }
+
+  const messages: ChatMessage[] = conv.data?.messages ?? [{ id: 'greeting', role: 'assistant', text: t('assistant.greeting'), createdAt: '' }]
+
+  return (
+    <div>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs text-ink-soft">{t('assistant.intro', { model, provider })}</p>
+        <div className="flex items-center gap-2">
+          {list.data && list.data.length > 0 && (
+            <select
+              className="field-control !min-h-8 !w-auto max-w-48 !py-1 !text-xs"
+              aria-label={t('assistant.history')}
+              value={activeId ?? ''}
+              disabled={busy}
+              onChange={(e) => choose(e.target.value || null)}
+            >
+              <option value="">{t('assistant.newChat')}</option>
+              {list.data.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.title}
+                </option>
+              ))}
+            </select>
+          )}
+          <Button variant="secondary" size="sm" icon={<MessageSquarePlus className="size-3.5" />} disabled={busy} onClick={() => choose(null)}>
+            {t('assistant.newChat')}
+          </Button>
+          {activeId && (
+            <Button variant="danger" size="sm" icon={<Trash2 className="size-3.5" />} disabled={busy} onClick={() => setConfirmDelete(true)} aria-label={t('assistant.delete')}>
+              <span className="sr-only">{t('assistant.delete')}</span>
+            </Button>
+          )}
+        </div>
+      </div>
+
+      <div className="max-h-[620px] min-h-64 space-y-3 overflow-y-auto pr-1" aria-live="polite">
+        {messages.map((m) => (
+          <Message key={m.id} m={m} busy={busy} onPick={(name) => void submit(t('assistant.pickCity', { name }))} />
+        ))}
+        {pending && (
+          <>
+            <Message m={{ id: 'pending', role: 'user', text: pending, createdAt: '' }} busy onPick={() => {}} />
+            <div className="flex items-center gap-2 pl-9 text-xs text-ink-soft" role="status">
+              <LoaderCircle className="size-4 animate-spin text-sage-500" aria-hidden /> {t('assistant.thinking')}
+            </div>
+          </>
+        )}
+        <div ref={end} />
+      </div>
+
+      <form
+        className="mt-4 flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void submit(text)
+        }}
+      >
+        <textarea
+          className="field-control min-h-11 flex-1 resize-none !rounded-2xl !py-2.5"
+          rows={1}
+          value={text}
+          maxLength={2000}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              void submit(text)
+            }
+          }}
+          placeholder={t('assistant.placeholder')}
+          aria-label={t('assistant.inputLabel')}
+        />
+        <Button type="submit" icon={<Send className="size-4" />} loading={busy} disabled={!text.trim()} className="!rounded-full">
+          {t('planner.guided.send')}
+        </Button>
+      </form>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {[t('assistant.example1'), t('assistant.example2'), t('assistant.example3')].map((ex) => (
+          <button key={ex} type="button" disabled={busy} onClick={() => setText(ex)} className="rounded-full border border-line px-3 py-1 text-[11px] text-ink-soft hover:border-sage-300 hover:text-ink">
+            {ex}
+          </button>
+        ))}
+      </div>
+      <p className="mt-3 text-[11px] leading-relaxed text-muted">{t('assistant.disclaimer')}</p>
+
+      <ConfirmDialog
+        open={confirmDelete}
+        danger
+        title={t('assistant.delete')}
+        message={t('assistant.deleteBody')}
+        confirmLabel={t('action.delete')}
+        busy={del.isPending}
+        onCancel={() => setConfirmDelete(false)}
+        onConfirm={() =>
+          activeId &&
+          del.mutate(activeId, {
+            onSuccess: () => {
+              setConfirmDelete(false)
+              choose(null)
+            },
+          })
+        }
+      />
+    </div>
+  )
+}

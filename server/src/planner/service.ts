@@ -5,9 +5,10 @@ import type { ProviderFetcher } from '../providers/fetcher.js'
 import { createActivity, createTrip, deleteTrip, MAX_TRIP_DAYS } from '../repos/trips.js'
 import type { ActivityInput } from '../repos/trips.js'
 import { datesBetween, engines, ruleEngine, scoreCandidate } from './ruleEngine.js'
-import type { Candidate, MealItem, Plan, PlanInput, PlanItem, VisitItem, Weather } from './types.js'
+import type { Candidate, DayWarning, MealItem, Plan, PlanInput, PlanItem, VisitItem, Weather } from './types.js'
 import { forecastFor } from './weather.js'
 import { attachImages, fetchCandidates } from './wikidataSource.js'
+import { fetchFoodCandidates, fetchFoodNearDays } from './geoapifyFood.js'
 
 type Row = { id: string; engine: string; input: string; candidates: string; plan: string; trip_id: string | null; created_at: string; updated_at: string }
 
@@ -85,26 +86,113 @@ function save(db: DB, row: Omit<Row, 'created_at' | 'updated_at'> & { created_at
   ).run(row.id, row.engine, row.input, row.candidates, row.plan, row.trip_id, row.created_at ?? t, t)
 }
 
-export async function createPlan(db: DB, fetcher: ProviderFetcher, input: PlanInput): Promise<PlanView> {
-  if (input.endDate < input.startDate) throw new AppError(400, 'invalid_dates', 'The return date must be on or after the departure date.')
-  if (datesBetween(input.startDate, input.endDate).length > Math.min(MAX_TRIP_DAYS, 30))
-    throw new AppError(400, 'plan_too_long', 'The planner handles trips of up to 30 days.')
-  let candidates: Candidate[]
+export type CreateOptions = {
+  /** Lets the AI assistant pick "must include" places from the real candidates of each city. */
+  selectBoost?: (segment: PlanInput, candidates: Candidate[]) => Promise<string[]>
+}
+
+async function candidatesFor(fetcher: ProviderFetcher, input: PlanInput): Promise<Candidate[]> {
   try {
-    candidates = await fetchCandidates(fetcher, input)
+    return await fetchCandidates(fetcher, input)
   } catch (e) {
     // Wikidata throttles bursts; one patient retry usually succeeds (finished searches are cached).
     if (!(e instanceof ProviderError && e.code === 'provider_rate_limited')) throw e
     await new Promise((r) => setTimeout(r, 15_000))
-    candidates = await fetchCandidates(fetcher, input)
+    return fetchCandidates(fetcher, input)
   }
-  let weather: Weather = { byDate: {}, forecastUntil: null }
-  try {
-    weather = await forecastFor(fetcher, input.destination.latlng)
-  } catch {
-    // Weather is optional: without it the plan says so (forecast_none).
+}
+
+function segmentsOf(input: PlanInput) {
+  return input.segments?.length ? input.segments : [{ destination: input.destination, startDate: input.startDate, endDate: input.endDate }]
+}
+
+function subInput(input: PlanInput, seg: ReturnType<typeof segmentsOf>[number]): PlanInput {
+  return { ...input, destination: seg.destination, startDate: seg.startDate, endDate: seg.endDate, segments: undefined }
+}
+
+/** Engine output for one city knows nothing about other cities: put back segment numbers and transfer warnings. */
+function restoreSegments(before: Plan, after: Plan): Plan {
+  return {
+    ...after,
+    days: after.days.map((d, i) => {
+      const seg = before.days[i]?.segment
+      if (seg === undefined) return d
+      const first = i > 0 && before.days[i - 1]?.segment !== seg
+      const warnings = first && !d.warnings.includes('city_transfer') ? ['city_transfer' as const, ...d.warnings] : d.warnings
+      return { ...d, segment: seg, warnings }
+    }),
   }
-  const plan = ruleEngine.plan(input, candidates, weather)
+}
+
+/**
+ * Re-pick meals for some days once more restaurants are known (visits stay exactly as they are).
+ * Warnings the engine set when it trimmed a day are kept.
+ */
+async function withLocalFood(fetcher: ProviderFetcher, input: PlanInput, candidates: Candidate[], plan: Plan, dayIndices?: number[]): Promise<Plan> {
+  const extra = await fetchFoodNearDays(fetcher, plan, candidates, dayIndices)
+  if (extra.length === 0) return plan
+  candidates.push(...extra)
+  const idx = dayIndices ?? plan.days.map((_, i) => i)
+  const visits = (d: Plan['days'][number]) => d.items.filter((i): i is VisitItem => i.kind === 'visit').map((i) => i.candidateId)
+  const sub: Plan = { ...plan, days: idx.map((i) => plan.days[i]) }
+  const redone = ruleEngine.reschedule(input, candidates, sub, sub.days.map(visits))
+  const days = [...plan.days]
+  idx.forEach((orig, k) => {
+    const before = plan.days[orig]
+    const keep: DayWarning[] = before.warnings.filter((w) => w === 'trimmed' || w === 'city_transfer')
+    const d = redone.days[k]
+    days[orig] = { ...d, segment: before.segment, warnings: [...keep, ...d.warnings.filter((w) => !keep.includes(w))] }
+  })
+  return { ...plan, days }
+}
+
+export async function createPlan(db: DB, fetcher: ProviderFetcher, input: PlanInput, opts: CreateOptions = {}): Promise<PlanView> {
+  if (input.endDate < input.startDate) throw new AppError(400, 'invalid_dates', 'The return date must be on or after the departure date.')
+  if (datesBetween(input.startDate, input.endDate).length > Math.min(MAX_TRIP_DAYS, 30))
+    throw new AppError(400, 'plan_too_long', 'The planner handles trips of up to 30 days.')
+  const segs = segmentsOf(input)
+  // Segments must cover the trip day by day, in order.
+  const covered = segs.flatMap((sg) => datesBetween(sg.startDate, sg.endDate))
+  const all = datesBetween(input.startDate, input.endDate)
+  if (covered.length !== all.length || covered.some((d, i) => d !== all[i])) throw new AppError(400, 'invalid_segments', 'City date ranges must cover the trip exactly, in order.')
+
+  const pool = new Map<string, Candidate>()
+  const days: Plan['days'] = []
+  const warnings = new Set<Plan['warnings'][number]>()
+  let bufferMin = 0
+  for (const [i, seg] of segs.entries()) {
+    const sub = subInput(input, seg)
+    const candidates = [...(await candidatesFor(fetcher, sub)), ...(await fetchFoodCandidates(fetcher, sub))].filter((c) => !pool.has(c.id))
+    if (opts.selectBoost && candidates.length) {
+      try {
+        const picked = new Set(await opts.selectBoost(sub, candidates.filter((c) => c.source !== 'geoapify')))
+        sub.boostIds = candidates.filter((c) => picked.has(c.id)).map((c) => c.id)
+      } catch {
+        // The plan still works without the assistant's picks.
+      }
+    }
+    let weather: Weather = { byDate: {}, forecastUntil: null }
+    try {
+      weather = await forecastFor(fetcher, seg.destination.latlng)
+    } catch {
+      // Weather is optional: without it the plan says so (forecast_none).
+    }
+    const plan = ruleEngine.plan(sub, candidates, weather)
+    bufferMin = plan.bufferMin
+    plan.warnings.forEach((w) => warnings.add(w))
+    plan.days.forEach((d, j) => {
+      if (segs.length > 1) d.segment = i
+      if (i > 0 && j === 0) d.warnings.unshift('city_transfer')
+      days.push(d)
+    })
+    for (const c of candidates) {
+      if (segs.length > 1) c.segment = i
+      pool.set(c.id, c)
+    }
+    if (sub.boostIds?.length) input.boostIds = [...(input.boostIds ?? []), ...sub.boostIds]
+  }
+  const candidates = [...pool.values()]
+  const plan: Plan = await withLocalFood(fetcher, input, candidates, { engine: { id: ruleEngine.id, version: ruleEngine.version }, days, warnings: [...warnings], bufferMin })
   await withImages(fetcher, input, candidates, plan)
   const id = randomUUID()
   save(db, { id, engine: ruleEngine.id, input: JSON.stringify(input), candidates: JSON.stringify(candidates), plan: JSON.stringify(plan), trip_id: null })
@@ -137,19 +225,31 @@ function load(db: DB, id: string) {
   return { row, engine, input: JSON.parse(row.input) as PlanInput, candidates: JSON.parse(row.candidates) as Candidate[], plan: JSON.parse(row.plan) as Plan }
 }
 
-export async function regenerateDay(db: DB, fetcher: ProviderFetcher, id: string, dayIndex: number, variant: number): Promise<PlanView> {
+export type DayOverrides = Partial<Pick<PlanInput, 'preferences' | 'keywords' | 'avoid' | 'popularity'>>
+
+export async function regenerateDay(db: DB, fetcher: ProviderFetcher, id: string, dayIndex: number, variant: number, overrides: DayOverrides = {}): Promise<PlanView> {
   const { row, engine, input, candidates, plan } = load(db, id)
   if (dayIndex < 0 || dayIndex >= plan.days.length) throw new AppError(400, 'invalid_day', 'No such day in this plan')
-  const next = engine.regenerateDay(input, candidates, plan, dayIndex, variant)
-  await withImages(fetcher, input, candidates, next)
-  save(db, { ...row, candidates: JSON.stringify(candidates), plan: JSON.stringify(next) })
+  const segIndex = plan.days[dayIndex].segment
+  const segs = segmentsOf(input)
+  const sub = { ...subInput(input, segs[segIndex ?? 0]), ...overrides }
+  // Only this city's places, and only this city's days, go to the engine.
+  const dayIdx = plan.days.map((d, i) => (d.segment === segIndex ? i : -1)).filter((i) => i >= 0)
+  const subPlan: Plan = { ...plan, days: dayIdx.map((i) => plan.days[i]) }
+  const subCands = segIndex === undefined ? candidates : candidates.filter((c) => c.segment === segIndex)
+  const next = engine.regenerateDay(sub, subCands, subPlan, dayIdx.indexOf(dayIndex), variant)
+  const days = [...plan.days]
+  dayIdx.forEach((orig, k) => (days[orig] = next.days[k]))
+  const merged = await withLocalFood(fetcher, input, candidates, restoreSegments(plan, { ...plan, days }), [dayIndex])
+  await withImages(fetcher, input, candidates, merged)
+  save(db, { ...row, candidates: JSON.stringify(candidates), plan: JSON.stringify(merged) })
   return getPlan(db, id)
 }
 
 export async function editPlan(db: DB, fetcher: ProviderFetcher, id: string, visitsByDay: string[][]): Promise<PlanView> {
   const { row, engine, input, candidates, plan } = load(db, id)
   if (visitsByDay.length !== plan.days.length) throw new AppError(400, 'invalid_days', 'One list of places per day is required')
-  const next = engine.reschedule(input, candidates, plan, visitsByDay)
+  const next = await withLocalFood(fetcher, input, candidates, restoreSegments(plan, engine.reschedule(input, candidates, plan, visitsByDay)))
   await withImages(fetcher, input, candidates, next)
   save(db, { ...row, candidates: JSON.stringify(candidates), plan: JSON.stringify(next) })
   return getPlan(db, id)
@@ -158,26 +258,28 @@ export async function editPlan(db: DB, fetcher: ProviderFetcher, id: string, vis
 const TEXT = {
   zh: {
     trip: (d: string) => `${d}行程`,
-    notes: (date: string) => `由智能行程规划（规则引擎，非 AI）于 ${date} 生成，地点来自 Wikidata。停留时间是按地点类型估计的，开放时间与费用未核实，出发前请确认。`,
+    notes: (date: string) => `由智能行程规划（规则引擎，非 AI）于 ${date} 生成，景点来自 Wikidata，餐厅来自 Wikidata 与 OpenStreetMap（Geoapify）。停留时间是按地点类型估计的，开放时间与费用未核实，出发前请确认。`,
     lunch: '午餐',
     dinner: '晚餐',
     rest: '休息',
     lunchInside: '（在园区内用午餐）',
     hours: '开放时间：未核实（数据源没有提供），出发前请向景点确认。',
     mealHours: '营业时间与价格未核实，出发前请确认。',
+    mealOsm: (h: string) => `营业时间（OpenStreetMap 记录，可能已变动）：${h}。价格未核实，出发前请确认。`,
     noMeal: '附近没有可靠的餐厅数据，请自行选择用餐地点。',
     restNote: '规划器安排的休息时间。',
     km: (km: number) => `距离上一站直线约 ${km} km（不是交通时间）。`,
   },
   en: {
     trip: (d: string) => `${d} trip`,
-    notes: (date: string) => `Generated by the itinerary planner (rule-based, not AI) on ${date}; places from Wikidata. Visit lengths are estimates by type of place; opening hours and prices are not verified — check before you go.`,
+    notes: (date: string) => `Generated by the itinerary planner (rule-based, not AI) on ${date}; sights from Wikidata, restaurants from Wikidata and OpenStreetMap (Geoapify). Visit lengths are estimates by type of place; opening hours and prices are not verified — check before you go.`,
     lunch: 'Lunch',
     dinner: 'Dinner',
     rest: 'Break',
     lunchInside: ' (lunch inside the venue)',
     hours: 'Opening hours: not verified (the data source does not provide them). Check before you go.',
     mealHours: 'Opening hours and prices not verified. Check before you go.',
+    mealOsm: (h: string) => `Opening hours (OpenStreetMap record, may have changed): ${h}. Prices not verified — check before you go.`,
     noMeal: 'No reliable restaurant data nearby — choose a place yourself.',
     restNote: 'Break scheduled by the planner.',
     km: (km: number) => `About ${km} km in a straight line from the previous stop (not a travel time).`,
@@ -196,7 +298,7 @@ function activityFor(item: PlanItem, byId: Map<string, Candidate>, lang: 'zh' | 
     latlng: c.latlng,
     imageUrl: c.image?.url || null,
     imageAttribution: c.image ? [c.image.author, c.image.licence, 'Wikimedia Commons'].filter(Boolean).join(' · ') : null,
-    sourceProvider: 'wikidata',
+    sourceProvider: c.source === 'geoapify' ? 'geoapify' : 'wikidata',
     sourceUrl: c.sourceUrl,
     externalId: c.id,
   })
@@ -222,11 +324,11 @@ function activityFor(item: PlanItem, byId: Map<string, Candidate>, lang: 'zh' | 
       ...(c ? fromPlace(c) : {}),
       startTime: m.start,
       title: c ? `${base} · ${nameOf(c)}` : base,
-      description: c ? descOf(c) : '',
+      description: c ? descOf(c) || (c.cuisine?.length ? c.cuisine.join(', ') : '') : '',
       durationMin: minutesBetween(m.start, m.end),
       durationProvenance: 'estimated',
       costProvenance: 'unavailable',
-      notes: c ? tx.mealHours : tx.noMeal,
+      notes: c ? (c.openingHours ? tx.mealOsm(c.openingHours) : tx.mealHours) : tx.noMeal,
     }
   }
   return { startTime: item.start, title: tx.rest, durationMin: minutesBetween(item.start, item.end), durationProvenance: 'estimated', notes: tx.restNote }

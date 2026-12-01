@@ -14,12 +14,13 @@ export const BACKUP_FORMAT = 'travel-atlas-backup'
 export const BACKUP_VERSION = 1
 
 /** In foreign-key order: parents before children. */
-export const USER_TABLES = ['trips', 'planner_plans', 'trip_days', 'places', 'activities', 'favourites', 'expenses', 'checklist_items', 'memories', 'photos', 'settings'] as const
+export const USER_TABLES = ['trips', 'planner_plans', 'assistant_conversations', 'trip_days', 'places', 'activities', 'favourites', 'expenses', 'checklist_items', 'memories', 'photos', 'settings'] as const
 export type UserTable = (typeof USER_TABLES)[number]
 
 const PRIMARY_KEY: Record<UserTable, string> = {
   trips: 'id',
   planner_plans: 'id',
+  assistant_conversations: 'id',
   trip_days: 'id',
   places: 'id',
   activities: 'id',

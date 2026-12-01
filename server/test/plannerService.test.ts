@@ -80,3 +80,32 @@ test('manual edit and regenerate persist', async () => {
   assert.ok(regen.plan.days[1].items.some((i) => i.kind === 'visit'))
   await assert.rejects(() => editPlan(db, noNetwork, 'p1', [[]]), /One list of places per day/)
 })
+
+test('multi-city plans: regenerating a day only uses that city and keeps segment info', async () => {
+  const db = testDb()
+  const kyoto = [1, 2, 3, 4, 5, 6].map((i) => ({ ...place(`Q${i}`, [35 + i * 0.002, 135.75], ['Q5393308']), segment: 0 }))
+  const osaka = [11, 12, 13, 14, 15, 16].map((i) => ({ ...place(`Q${i}`, [34.69 + (i - 10) * 0.002, 135.5], ['Q5393308']), segment: 1 }))
+  const segInput = {
+    ...input,
+    endDate: '2027-04-02',
+    segments: [
+      { destination: { ...input.destination, name: '京都' }, startDate: '2027-04-01', endDate: '2027-04-01' },
+      { destination: { ...input.destination, name: '大阪', latlng: [34.69, 135.5] as [number, number] }, startDate: '2027-04-02', endDate: '2027-04-02' },
+    ],
+  }
+  const d1 = ruleEngine.plan({ ...segInput, segments: undefined, endDate: '2027-04-01' }, kyoto, { byDate: {}, forecastUntil: null }).days[0]
+  const d2 = ruleEngine.plan({ ...segInput, segments: undefined, startDate: '2027-04-02', destination: segInput.segments[1].destination }, osaka, { byDate: {}, forecastUntil: null }).days[0]
+  const plan = { engine: { id: 'rules', version: 1 }, days: [{ ...d1, segment: 0 }, { ...d2, segment: 1, warnings: ['city_transfer', ...d2.warnings] }], warnings: [], bufferMin: 30 }
+  const t = new Date().toISOString()
+  db.prepare('INSERT INTO planner_plans (id, engine, input, candidates, plan, trip_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+    'm1', 'rules', JSON.stringify(segInput), JSON.stringify([...kyoto, ...osaka]), JSON.stringify(plan), null, t, t,
+  )
+  const next = await regenerateDay(db, noNetwork, 'm1', 1, 3)
+  const ids = next.plan.days[1].items.filter((i) => i.kind === 'visit').map((i) => (i as { candidateId: string }).candidateId)
+  assert.ok(ids.length > 0 && ids.every((id) => Number(id.slice(1)) > 10), `day 2 must stay in Osaka: ${ids}`)
+  assert.equal(next.plan.days[1].segment, 1)
+  assert.ok(next.plan.days[1].warnings.includes('city_transfer'))
+  const edited = await editPlan(db, noNetwork, 'm1', [['Q1'], ids])
+  assert.equal(edited.plan.days[0].segment, 0)
+  assert.ok(edited.plan.days[1].warnings.includes('city_transfer'))
+})

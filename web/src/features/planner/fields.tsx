@@ -46,6 +46,7 @@ export function PacePicker({ value, onChange }: { value: Pace; onChange: (v: Pac
           type="button"
           role="radio"
           aria-checked={value === p}
+          aria-label={`${t(paceLabel[p])} — ${t(paceHint[p])}`}
           onClick={() => onChange(p)}
           className={cn(
             'rounded-xl border px-3 py-2 text-left transition-colors',

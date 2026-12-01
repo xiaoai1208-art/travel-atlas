@@ -1,3 +1,7 @@
+import { classify, TYPE_RULES } from './categories.js'
+
+const TYPE_WEIGHT_KEYS = TYPE_RULES
+import { isOpenDuring } from './openingHours.js'
 import { haversineKm } from './geo.js'
 import type { Candidate, DayWarning, MealItem, Pace, PlanDay, PlanInput, PlanItem, PlanningEngine, PlanWarning, VisitItem, Weather } from './types.js'
 import { isWet } from './weather.js'
@@ -31,6 +35,9 @@ const LONG_DAY_KM = 20
 const LUNCH_RADIUS_KM = 1.5
 const DINNER_RADIUS_KM = 2
 const NIGHT_MARKET = 'Q1962840'
+const RESTAURANT = 'Q11707'
+/** Hawker centre, food hall, food court, marketplace, market hall. */
+const LOCAL_FOOD = new Set(['Q863425', 'Q18355750', 'Q1192284', 'Q330284', 'Q2080521'])
 
 export const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(Math.round(m % 60)).padStart(2, '0')}`
 
@@ -52,7 +59,21 @@ export function scoreCandidate(c: Candidate, input: PlanInput): number {
   const prefs = input.preferences
   const matches = c.categories.filter((x) => prefs.includes(x)).length
   let s = Math.log2(2 + c.sitelinks)
-  s *= prefs.length === 0 ? 1 : matches > 0 ? 1 + 0.5 * Math.min(matches, 2) : 0.45
+  // Lesser-known on request: still notable (has Wikipedia articles), but the most famous sights weigh less.
+  if (input.popularity === 'offbeat') s *= c.sitelinks > 40 ? 0.55 : c.sitelinks > 15 ? 0.8 : c.sitelinks >= 1 ? 1.2 : 0.9
+  else if (input.popularity === 'balanced') s = Math.log2(2 + Math.min(c.sitelinks, 40))
+  const avoid = input.avoid ?? []
+  if (avoid.length && c.categories.length) {
+    const hit = c.categories.filter((x) => avoid.includes(x)).length
+    if (hit === c.categories.length) s *= 0.15
+    else if (hit > 0) s *= 0.6
+  }
+  if (input.boostIds?.includes(c.id)) s *= 2.5
+  // Signature sights stay in the running even when they do not match the chosen interests.
+  s *= prefs.length === 0 ? 1 : matches > 0 ? 1 + 0.5 * Math.min(matches, 2) : 0.65
+  // Generic places (city parks, malls…) rank low unless the traveller asked for that kind of place.
+  const weight = classify(c.typeIds).weight
+  s *= matches > 0 ? Math.sqrt(weight) : weight
   if (c.whs) s *= 1.2
   const text = [c.name.zh, c.name.en, c.description.zh, c.description.en].filter(Boolean).join(' ').toLowerCase()
   if (input.keywords.some((k) => k.trim() && text.includes(k.trim().toLowerCase()))) s *= 1.6
@@ -155,6 +176,7 @@ function mealSuggestion(
   anchor: [number, number] | null,
   meal: 'lunch' | 'dinner',
   usedFood: Set<string>,
+  when?: { date: string; from: number; to: number },
 ): { id: string | null; km: number | null } {
   if (!anchor) return { id: null, km: null }
   const radius = meal === 'lunch' ? LUNCH_RADIUS_KM : DINNER_RADIUS_KM
@@ -164,7 +186,23 @@ function mealSuggestion(
     if (usedFood.has(f.id)) continue
     const d = haversineKm(anchor, f.latlng)
     if (d > radius) continue
-    const s = d - (meal === 'dinner' && f.typeIds.includes(NIGHT_MARKET) ? 0.7 : 0) - Math.min(f.sitelinks, 20) * 0.01
+    // Prefer places that are food destinations in their own right (hawker centres, food courts,
+    // markets, night markets for dinner, restaurants notable enough to have a Wikipedia article)
+    // over branches of chains, which Wikidata also lists but which have no articles.
+    // Recorded opening hours (OpenStreetMap): never send people to a place that is closed then;
+    // prefer places known to be open over places whose hours are unknown.
+    const open = when ? isOpenDuring(f.openingHours, when.date, when.from, when.to) : null
+    if (open === false) continue
+    const local = f.typeIds.some((t) => LOCAL_FOOD.has(t))
+    const branch = (f.typeIds.includes(RESTAURANT) && f.sitelinks === 0) || !!f.brand
+    const s =
+      d -
+      (meal === 'dinner' && f.typeIds.includes(NIGHT_MARKET) ? 0.7 : 0) -
+      (local ? 0.4 : 0) +
+      (branch ? 1.2 : 0) -
+      Math.min(f.sitelinks, 20) * 0.02 -
+      (open === true ? 0.35 : 0) -
+      (f.cuisine?.length ? 0.05 : 0)
     if (s < bestScore) {
       bestScore = s
       best = f
@@ -178,7 +216,7 @@ function mealSuggestion(
 type ScheduleResult = { items: PlanItem[]; trimmed: Candidate[]; warnings: DayWarning[]; totalKm: number }
 
 /** Lay out one day's ordered visits in time. With `trim`, visits that would end too late are dropped. */
-export function scheduleDay(visits: Candidate[], pace: Pace, food: Candidate[], usedFood: Set<string>, trim: boolean): ScheduleResult {
+export function scheduleDay(visits: Candidate[], pace: Pace, food: Candidate[], usedFood: Set<string>, trim: boolean, date?: string): ScheduleResult {
   const rule = PACE_RULES[pace]
   const items: PlanItem[] = []
   const trimmed: Candidate[] = []
@@ -190,7 +228,7 @@ export function scheduleDay(visits: Candidate[], pace: Pace, food: Candidate[], 
   let totalKm = 0
 
   const addLunch = (at: number, anchor: [number, number] | null) => {
-    const s = mealSuggestion(food, anchor, 'lunch', usedFood)
+    const s = mealSuggestion(food, anchor, 'lunch', usedFood, date ? { date, from: at, to: at + Math.min(rule.lunch, 45) } : undefined)
     const m: MealItem = { kind: 'meal', meal: 'lunch', start: hhmm(at), end: hhmm(at + rule.lunch), suggestionId: s.id, suggestionKm: s.km }
     items.push(m)
     lunchDone = true
@@ -237,7 +275,7 @@ export function scheduleDay(visits: Candidate[], pace: Pace, food: Candidate[], 
   if (visitsDone.length > 0) {
     if (!lunchDone) t = addLunch(Math.max(t - rule.buffer, 12 * 60), prev?.latlng ?? null)
     const at = Math.max(t - rule.buffer, DINNER_FROM)
-    const s = mealSuggestion(food, prev?.latlng ?? null, 'dinner', usedFood)
+    const s = mealSuggestion(food, prev?.latlng ?? null, 'dinner', usedFood, date ? { date, from: at, to: at + Math.min(rule.dinner, 60) } : undefined)
     items.push({ kind: 'meal', meal: 'dinner', start: hhmm(at), end: hhmm(at + rule.dinner), suggestionId: s.id, suggestionKm: s.km })
   }
   if (totalKm > LONG_DAY_KM) warnings.add('long_distance')
@@ -331,12 +369,27 @@ export const ruleEngine: PlanningEngine = {
     const capacity = dates.length * rule.perDay
     const chosen: Candidate[] = []
     let used = 0
-    for (const c of pool) {
-      const w = slots(c, rule.perDay)
-      if (used + w > capacity) continue
+    // Greedy pick with variety: each further place of the same main type counts a bit less,
+    // so a trip is not four parks a day.
+    const primary = (c: Candidate) => c.typeIds.find((t) => t in TYPE_WEIGHT_KEYS) ?? c.typeIds[0] ?? ''
+    const base = new Map(pool.map((c) => [c.id, scoreCandidate(c, input)]))
+    const typeCount = new Map<string, number>()
+    const left = [...pool]
+    while (left.length && used < capacity) {
+      let bi = -1
+      let bv = -Infinity
+      left.forEach((c, i) => {
+        const v = base.get(c.id)! * 0.8 ** (typeCount.get(primary(c)) ?? 0)
+        if (v > bv && used + slots(c, rule.perDay) <= capacity) {
+          bv = v
+          bi = i
+        }
+      })
+      if (bi < 0) break
+      const [c] = left.splice(bi, 1)
       chosen.push(c)
-      used += w
-      if (used >= capacity) break
+      used += slots(c, rule.perDay)
+      typeCount.set(primary(c), (typeCount.get(primary(c)) ?? 0) + 1)
     }
     const groups = clusterize(chosen, Math.min(dates.length, chosen.length), rule.perDay, rule.perDay)
     const groupScore = (g: Candidate[]) => g.reduce((s, c) => s + scoreCandidate(c, input), 0)
@@ -360,7 +413,7 @@ export const ruleEngine: PlanningEngine = {
     const taken = new Set(chosen.map((c) => c.id))
     const days = shells.map((shell, i) => {
       const ordered = fillDay(orderDay(assigned[i], input.destination.latlng), pool, taken, input, food, usedFood, shell.rainy)
-      const r = scheduleDay(ordered, input.pace, food, usedFood, true)
+      const r = scheduleDay(ordered, input.pace, food, usedFood, true, shell.date)
       for (const c of r.trimmed) taken.delete(c.id)
       return finishDay(shell, ordered, r, rule.perDay)
     })
@@ -388,18 +441,32 @@ export const ruleEngine: PlanningEngine = {
       .map((x) => x.c)
     const picked = [seed]
     let load = slots(seed, rule.perDay)
-    for (const c of near) {
-      const w = slots(c, rule.perDay)
-      if (load + w > rule.perDay) continue
+    // Same variety rule as full plans: prefer a mix of place types within the day.
+    const mainType = (c: Candidate) => c.typeIds.find((t) => t in TYPE_WEIGHT_KEYS) ?? ''
+    const rest = [...near]
+    while (rest.length && load < rule.perDay) {
+      const counts = new Map<string, number>()
+      for (const p of picked) counts.set(mainType(p), (counts.get(mainType(p)) ?? 0) + 1)
+      let bi = -1
+      let bv = -Infinity
+      rest.forEach((c, i) => {
+        if (load + slots(c, rule.perDay) > rule.perDay) return
+        const v = (rest.length - i) * 0.7 ** (counts.get(mainType(c)) ?? 0)
+        if (v > bv) {
+          bv = v
+          bi = i
+        }
+      })
+      if (bi < 0) break
+      const [c] = rest.splice(bi, 1)
       picked.push(c)
-      load += w
-      if (load >= rule.perDay) break
+      load += slots(c, rule.perDay)
     }
     const taken = new Set([...others, ...picked.map((c) => c.id)])
     const ordered = fillDay(orderDay(picked, input.destination.latlng), free, taken, input, food, usedFood, day.rainy)
     const shell = { date: day.date, weather: day.weather, rainy: day.rainy }
     const days = [...plan.days]
-    days[dayIndex] = finishDay(shell, ordered, scheduleDay(ordered, input.pace, food, usedFood, true), rule.perDay)
+    days[dayIndex] = finishDay(shell, ordered, scheduleDay(ordered, input.pace, food, usedFood, true, shell.date), rule.perDay)
     return { ...plan, days }
   },
 
@@ -419,7 +486,7 @@ export const ruleEngine: PlanningEngine = {
       }
       const shell = { date: day.date, weather: day.weather, rainy: day.rainy }
       // The user chose this order and these places: keep them all, warn if the day runs late.
-      return finishDay(shell, visits, scheduleDay(visits, input.pace, food, usedFood, false), rule.perDay)
+      return finishDay(shell, visits, scheduleDay(visits, input.pace, food, usedFood, false, shell.date), rule.perDay)
     })
     return { ...plan, days }
   },

@@ -1,0 +1,122 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { testDb } from './helpers.ts'
+import { createConversation, getConversation, mergeBrief, sendMessage } from '../src/assistant/service.ts'
+import { emptyBrief } from '../src/assistant/types.ts'
+import { ProviderError } from '../src/lib/errors.ts'
+import type { AppContext } from '../src/context.ts'
+
+function ctxWith(fetchJson: (id: string, req: { body?: unknown }) => unknown, key = 'gsk_test') {
+  const db = testDb()
+  return {
+    db,
+    env: { GROQ_API_KEY: key, AI_MODEL: 'test-model', OLLAMA_URL: 'http://localhost:11434' },
+    fetcher: { fetchJson: async (id: string, req: { body?: unknown }) => ({ data: await fetchJson(id, req) }), usageToday: () => ({ calls: 0, errors: 0 }) },
+    landmarkJob: { yieldFor() {}, resume() {} },
+  } as unknown as AppContext
+}
+
+const completion = (obj: unknown) => ({ choices: [{ message: { content: JSON.stringify(obj) } }] })
+
+test('brief merge keeps valid values and derives the end date', () => {
+  const b = mergeBrief(emptyBrief(), {
+    countryCode: 'jp',
+    startDate: '2027-01-10',
+    days: 5,
+    travellers: 2,
+    interests: ['food', 'nonsense' as never],
+    popularity: 'offbeat',
+    climate: 'cooler',
+    currency: 'xx' as never,
+  })
+  assert.equal(b.countryCode, 'JP')
+  assert.equal(b.endDate, '2027-01-14')
+  assert.equal(b.days, 5)
+  assert.deepEqual(b.interests, ['food'])
+  assert.equal(b.currency, null)
+  // unknown country codes are ignored, earlier values kept
+  assert.equal(mergeBrief(b, { countryCode: 'ZZ' }).countryCode, 'JP')
+  // changing the end date recomputes the length
+  assert.equal(mergeBrief(b, { endDate: '2027-01-11' }).days, 2)
+})
+
+test('an "ask" turn stores the brief and the reply; the key never appears in the request body', async () => {
+  let sent: unknown = null
+  const ctx = ctxWith((id, req) => {
+    assert.equal(id, 'groq')
+    sent = req.body
+    return completion({ brief: { countryCode: 'JP', days: 4, interests: ['food'], foodFocus: true }, action: 'ask', reply: '几号出发呢？' })
+  })
+  const c = createConversation(ctx, 'zh')
+  assert.equal(c.messages.length, 1)
+  const after = await sendMessage(ctx, c.id, '我想去日本玩4天，想吃特色美食', 'zh')
+  assert.equal(after.messages.length, 3)
+  assert.equal(after.messages[2].text, '几号出发呢？')
+  assert.equal(after.state.brief.countryCode, 'JP')
+  assert.equal(after.state.brief.foodFocus, true)
+  assert.equal(after.title, '我想去日本玩4天，想吃特色美食')
+  assert.ok(!JSON.stringify(sent).includes('gsk_test'))
+  assert.equal(getConversation(ctx, c.id).messages.length, 3)
+})
+
+test('rate limits and a missing key give clear messages instead of failing the request', async () => {
+  const limited = ctxWith(() => {
+    throw new ProviderError('groq', 'rate_limited', 'HTTP 429')
+  })
+  const c1 = createConversation(limited, 'zh')
+  const r1 = await sendMessage(limited, c1.id, '你好', 'zh')
+  assert.equal(r1.messages.at(-1)!.error, true)
+  assert.match(r1.messages.at(-1)!.text, /请等/)
+
+  const noKey = ctxWith(() => ({}), '')
+  ;(noKey.env as { GROQ_API_KEY?: string }).GROQ_API_KEY = undefined
+  const c2 = createConversation(noKey, 'en')
+  const r2 = await sendMessage(noKey, c2.id, 'hi', 'en')
+  assert.match(r2.messages.at(-1)!.text, /GEMINI_API_KEY/)
+})
+
+test('model output that is not valid JSON is reported, not crashed on', async () => {
+  const ctx = ctxWith(() => ({ choices: [{ message: { content: 'sorry I cannot' } }] }))
+  const c = createConversation(ctx, 'en')
+  const r = await sendMessage(ctx, c.id, 'plan Japan', 'en')
+  assert.equal(r.messages.at(-1)!.error, true)
+})
+
+test('AI service choice: Gemini key first, then Groq, or Ollama when asked', async () => {
+  const { aiTarget } = await import('../src/assistant/llm.ts')
+  const base = { OLLAMA_URL: 'http://localhost:11434' } as never
+  assert.equal(aiTarget(base), null)
+  assert.equal(aiTarget({ ...(base as object), GROQ_API_KEY: 'g' } as never)!.provider, 'groq')
+  const gem = aiTarget({ ...(base as object), GROQ_API_KEY: 'g', GEMINI_API_KEY: 'x' } as never)!
+  assert.equal(gem.provider, 'gemini')
+  assert.equal(gem.model, 'gemini-3.5-flash-lite')
+  assert.equal(gem.jsonMode, false)
+  const local = aiTarget({ ...(base as object), AI_PROVIDER: 'ollama', AI_MODEL: 'qwen3:14b' } as never)!
+  assert.equal(local.url, 'http://localhost:11434/v1/chat/completions')
+  assert.equal(local.keyed, false)
+  assert.equal(local.model, 'qwen3:14b')
+})
+
+test('an overloaded model falls back to the next free model', async () => {
+  const tried: string[] = []
+  const ctx = ctxWith((_id, req) => {
+    const model = (req.body as { model: string }).model
+    tried.push(model)
+    if (model === 'gemini-3.5-flash-lite') throw new ProviderError('gemini', 'timeout', 'Google Gemini timed out.')
+    return completion({ brief: {}, action: 'answer', reply: 'ok' })
+  })
+  ;(ctx.env as Record<string, unknown>).GEMINI_API_KEY = 'x'
+  ;(ctx.env as Record<string, unknown>).AI_MODEL = undefined
+  const c = createConversation(ctx, 'zh')
+  const r = await sendMessage(ctx, c.id, '你好', 'zh')
+  assert.deepEqual(tried, ['gemini-3.5-flash-lite', 'gemini-3.6-flash'])
+  assert.equal(r.messages.at(-1)!.text, 'ok')
+
+  const allBusy = ctxWith(() => {
+    throw new ProviderError('gemini', 'upstream_error', 'Google Gemini responded with HTTP 503. high demand')
+  })
+  ;(allBusy.env as Record<string, unknown>).GEMINI_API_KEY = 'x'
+  const c2 = createConversation(allBusy, 'zh')
+  const r2 = await sendMessage(allBusy, c2.id, '你好', 'zh')
+  assert.match(r2.messages.at(-1)!.text, /太忙/)
+})

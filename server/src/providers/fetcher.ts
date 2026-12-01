@@ -19,12 +19,16 @@ export type ProviderRequest = {
   /** Full URL **without** any API key — the key is added here so it never lands in the cache key. */
   url: string
   /** How the key is attached, for providers that need one. */
-  auth?: { type: 'query'; param: string } | { type: 'header'; name: string }
+  auth?: { type: 'query'; param: string } | { type: 'header'; name: string; prefix?: string }
   method?: 'GET' | 'POST'
   body?: unknown
   ttlSeconds?: number
   headers?: Record<string, string>
   timeoutMs?: number
+  /** Never read or write the cache (AI conversations). */
+  noCache?: boolean
+  /** Retries after the first attempt (default 2). */
+  retries?: number
 }
 
 const MAX_RETRIES = 2
@@ -69,6 +73,36 @@ export class ProviderFetcher {
     return { calls: row?.calls ?? 0, errors: row?.errors ?? 0 }
   }
 
+  /**
+   * One binary download (e.g. a static map image) with the same key handling, rate limit and
+   * daily-quota accounting as JSON calls. Not cached here — callers keep their own file cache.
+   */
+  async fetchBinary(id: ProviderId, req: { url: string; auth?: { type: 'query'; param: string }; timeoutMs?: number }): Promise<{ bytes: Buffer; contentType: string }> {
+    const cfg = providers[id]
+    let url = req.url
+    if (cfg.keyEnv) {
+      const apiKey = providerKey(this.env, id)
+      if (!apiKey) throw new ProviderError(id, 'missing_key', `${cfg.name} API key is not configured (${String(cfg.keyEnv)} in server/.env).`)
+      url += `${url.includes('?') ? '&' : '?'}${req.auth?.param ?? 'apikey'}=${encodeURIComponent(apiKey)}`
+    }
+    if (this.usageToday(id).calls >= cfg.dailyLimit) throw new ProviderError(id, 'quota_exceeded', `Daily limit reached for ${cfg.name}.`)
+    await this.bucket(id).take()
+    let res: Response
+    try {
+      res = await this.fetchImpl(url, { headers: { 'User-Agent': userAgent(this.env) }, signal: AbortSignal.timeout(req.timeoutMs ?? 20_000) })
+    } catch (e) {
+      this.recordCall(id, true)
+      const timeout = e instanceof Error && e.name === 'TimeoutError'
+      throw new ProviderError(id, timeout ? 'timeout' : 'network', `${cfg.name} ${timeout ? 'timed out' : 'could not be reached'}.`)
+    }
+    this.recordCall(id, !res.ok)
+    if (!res.ok) {
+      const detail = (await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 200)
+      throw new ProviderError(id, res.status === 429 ? 'rate_limited' : 'upstream_error', `${cfg.name} responded with HTTP ${res.status}. ${detail}`)
+    }
+    return { bytes: Buffer.from(await res.arrayBuffer()), contentType: res.headers.get('content-type') ?? 'application/octet-stream' }
+  }
+
   private recordCall(id: ProviderId, failed: boolean) {
     this.db
       .prepare(
@@ -99,7 +133,7 @@ export class ProviderFetcher {
 
   private async doFetch<T>(id: ProviderId, req: ProviderRequest, key: string): Promise<ProviderResult<T>> {
     const cfg = providers[id]
-    const cached = this.readCache(key)
+    const cached = req.noCache ? undefined : this.readCache(key)
     const now = new Date()
 
     if (cached && cached.expires_at > now.toISOString()) {
@@ -117,7 +151,7 @@ export class ProviderFetcher {
     if (cfg.keyEnv) {
       const apiKey = providerKey(this.env, id)
       if (!apiKey) return serveStale(new ProviderError(id, 'missing_key', `${cfg.name} API key is not configured (${String(cfg.keyEnv)} in server/.env).`))
-      if (req.auth?.type === 'header') headers[req.auth.name] = apiKey
+      if (req.auth?.type === 'header') headers[req.auth.name] = (req.auth.prefix ?? '') + apiKey
       else url += `${url.includes('?') ? '&' : '?'}${req.auth?.param ?? 'apikey'}=${encodeURIComponent(apiKey)}`
     }
 
@@ -127,7 +161,8 @@ export class ProviderFetcher {
     }
 
     let lastError: ProviderError | undefined
-    for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    const maxRetries = req.retries ?? MAX_RETRIES
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
       await this.bucket(id).take()
       let res: Response
       try {
@@ -141,7 +176,7 @@ export class ProviderFetcher {
         this.recordCall(id, true)
         const timeout = e instanceof Error && e.name === 'TimeoutError'
         lastError = new ProviderError(id, timeout ? 'timeout' : 'network', `${cfg.name} ${timeout ? 'timed out' : 'could not be reached'}.`)
-        await backoff(attempt)
+        await backoff(attempt, undefined, maxRetries)
         continue
       }
 
@@ -156,6 +191,7 @@ export class ProviderFetcher {
         }
         const fetchedAt = new Date().toISOString()
         const ttl = req.ttlSeconds ?? cfg.defaultTtlSeconds
+        if (req.noCache || ttl <= 0) return { data, provider: id, fetchedAt, cached: false, stale: false }
         this.db
           .prepare(
             `INSERT INTO api_cache (cache_key, provider, status, body, fetched_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)
@@ -167,14 +203,16 @@ export class ProviderFetcher {
 
       this.recordCall(id, true)
       const retryable = res.status === 429 || res.status >= 500
+      // Keep a short piece of the provider's own explanation (never contains our key).
+      const detail = (await res.text().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300)
       lastError = new ProviderError(
         id,
         res.status === 429 ? 'rate_limited' : 'upstream_error',
-        `${cfg.name} responded with HTTP ${res.status}.`,
+        `${cfg.name} responded with HTTP ${res.status}.${detail ? ` ${detail}` : ''}`,
       )
       if (!retryable) break
       const retryAfter = Number(res.headers.get('retry-after'))
-      await backoff(attempt, Number.isFinite(retryAfter) && retryAfter > 0 && retryAfter <= 5 ? retryAfter * 1000 : undefined)
+      await backoff(attempt, Number.isFinite(retryAfter) && retryAfter > 0 && retryAfter <= 20 ? retryAfter * 1000 : undefined, maxRetries)
     }
 
     return serveStale(lastError ?? new ProviderError(id, 'upstream_error', `${cfg.name} request failed.`))
@@ -187,8 +225,8 @@ export class ProviderFetcher {
   }
 }
 
-function backoff(attempt: number, overrideMs?: number) {
-  if (attempt >= MAX_RETRIES) return Promise.resolve()
+function backoff(attempt: number, overrideMs?: number, maxRetries = MAX_RETRIES) {
+  if (attempt >= maxRetries) return Promise.resolve()
   const ms = overrideMs ?? 500 * 3 ** attempt
   return new Promise((r) => setTimeout(r, ms))
 }

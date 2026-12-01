@@ -1,5 +1,5 @@
 import { Link, useParams, useSearchParams } from 'react-router'
-import { ArrowLeft, BookOpen, Compass, Hammer, Pencil } from 'lucide-react'
+import { ArrowLeft, BookOpen, Compass, ExternalLink, Pencil } from 'lucide-react'
 import { Container } from '../components/layout/Container'
 import { ButtonLink } from '../components/ui/Button'
 import { Card, CardTitle } from '../components/ui/Card'
@@ -9,7 +9,13 @@ import { Tabs } from '../components/ui/Tabs'
 import { CountryIntro } from '../features/explore/CountryIntro'
 import { WeatherCard } from '../features/explore/WeatherCard'
 import { useCountry } from '../features/explore/queries'
+import { BudgetTabCard } from '../features/budget/BudgetView'
+import { ChecklistTabCard } from '../features/checklist/ChecklistView'
+import { MemoriesTabCard } from '../features/memories/MemoriesTabCard'
 import { ItineraryTab, NotesTab } from '../features/trips/ItineraryTab'
+import { TripPlaces } from '../features/trips/TripPlaces'
+import { TransportTab } from '../features/trips/TransportTab'
+import { ExportTab } from '../features/trips/ExportTab'
 import { phaseLabel, tripPhase } from '../features/trips/phase'
 import { useTrip } from '../features/trips/queries'
 import type { TripDetail } from '../features/trips/types'
@@ -37,8 +43,6 @@ const tabLabel: Record<Tab, MessageKey> = {
   export: 'trip.tab.export',
 }
 
-/** Phase in which a not-yet-built tab will be completed (shown honestly instead of fake content). */
-const comingIn: Partial<Record<Tab, number>> = { places: 4, food: 4, stay: 4, transport: 5, budget: 6, checklist: 6, memories: 9, export: 8 }
 
 function Overview({ trip }: { trip: TripDetail }) {
   const { t, lang } = useI18n()
@@ -149,11 +153,33 @@ export function TripWorkspacePage() {
           {tab === 'itinerary' && <ItineraryTab trip={q.data} />}
           {tab === 'guide' && <Guide trip={q.data} />}
           {tab === 'notes' && <NotesTab trip={q.data} />}
-          {comingIn[tab] !== undefined && (
-            <Card>
-              <EmptyState icon={<Hammer />} title={t('page.inProgress')} description={t('page.inProgressBody', { phase: comingIn[tab]! })} />
-            </Card>
+          {tab === 'budget' && (
+            <div className="space-y-3">
+              <BudgetTabCard tripId={q.data.id} />
+              <ButtonLink to={`/budget?trip=${q.data.id}`} icon={<ExternalLink className="size-4" />}>
+                {t('trip.openFullPage')}
+              </ButtonLink>
+            </div>
           )}
+          {tab === 'memories' && (
+            <div className="space-y-3">
+              <MemoriesTabCard tripId={q.data.id} />
+              <ButtonLink to={`/memories?trip=${q.data.id}`} icon={<ExternalLink className="size-4" />}>
+                {t('trip.openFullPage')}
+              </ButtonLink>
+            </div>
+          )}
+          {tab === 'checklist' && (
+            <div className="space-y-3">
+              <ChecklistTabCard tripId={q.data.id} />
+              <ButtonLink to={`/checklist?trip=${q.data.id}`} icon={<ExternalLink className="size-4" />}>
+                {t('trip.openFullPage')}
+              </ButtonLink>
+            </div>
+          )}
+          {(tab === 'places' || tab === 'food' || tab === 'stay') && <TripPlaces key={tab} trip={q.data} mode={tab} />}
+          {tab === 'transport' && <TransportTab trip={q.data} />}
+          {tab === 'export' && <ExportTab trip={q.data} />}
         </>
       )}
     </Container>

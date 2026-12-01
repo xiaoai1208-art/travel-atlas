@@ -40,6 +40,15 @@ export type Candidate = {
   /** Rule-of-thumb visit length for this type of place. Always shown as an estimate. */
   visitMin: number
   distanceFromCentreKm: number
+  /** Which city of a multi-city trip this place belongs to. */
+  segment?: number
+  /** Where the place comes from (default Wikidata). Restaurants can come from Geoapify / OpenStreetMap. */
+  source?: 'wikidata' | 'geoapify'
+  /** OpenStreetMap opening_hours as recorded (may be out of date). */
+  openingHours?: string | null
+  cuisine?: string[]
+  brand?: string | null
+  phone?: string | null
 }
 
 export type DayWeather = {
@@ -67,6 +76,14 @@ export type PlanInput = {
   preferences: Category[]
   keywords: string[]
   pace: Pace
+  /** Categories the traveller does not want. */
+  avoid?: Category[]
+  /** famous = the best-known sights; offbeat = lesser-known but still notable places. */
+  popularity?: 'famous' | 'balanced' | 'offbeat'
+  /** Places the assistant picked from the real candidate list to make sure they are included. */
+  boostIds?: string[]
+  /** Multi-city trips: consecutive date ranges, one destination each. */
+  segments?: Array<{ destination: PlanInput['destination']; startDate: string; endDate: string }>
 }
 
 export type VisitItem = {
@@ -92,7 +109,7 @@ export type MealItem = {
 export type RestItem = { kind: 'rest'; start: string; end: string }
 export type PlanItem = VisitItem | MealItem | RestItem
 
-export type DayWarning = 'long_distance' | 'rain_outdoor' | 'trimmed' | 'museum_late' | 'few_places' | 'late_finish'
+export type DayWarning = 'long_distance' | 'rain_outdoor' | 'trimmed' | 'museum_late' | 'few_places' | 'late_finish' | 'city_transfer'
 
 export type PlanDay = {
   date: string
@@ -101,6 +118,8 @@ export type PlanDay = {
   rainy: boolean
   totalKm: number
   warnings: DayWarning[]
+  /** Index into input.segments for multi-city trips. */
+  segment?: number
 }
 
 export type PlanWarning = 'forecast_partial' | 'forecast_none' | 'few_candidates' | 'no_candidates'

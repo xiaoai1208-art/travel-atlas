@@ -14,6 +14,16 @@ const schema = z.object({
   GEOAPIFY_API_KEY: optionalKey,
   ORS_API_KEY: optionalKey,
   WIKIMEDIA_CONTACT: optionalKey,
+  /**
+   * AI trip assistant (optional — without it the guided planner is used). Any one of:
+   * GEMINI_API_KEY (aistudio.google.com, free tier), GROQ_API_KEY (console.groq.com, free plan),
+   * or AI_PROVIDER=ollama for a model running on this computer.
+   */
+  AI_PROVIDER: z.enum(['gemini', 'groq', 'ollama']).optional().catch(undefined),
+  AI_MODEL: optionalKey,
+  GEMINI_API_KEY: optionalKey,
+  GROQ_API_KEY: optionalKey,
+  OLLAMA_URL: z.string().url().default('http://localhost:11434'),
 })
 
 const parsed = schema.safeParse(process.env)

@@ -1,5 +1,5 @@
 import { Link, useParams } from 'react-router'
-import { ArrowLeft, BadgeCheck, Coins, Earth, Info, Landmark, Languages, LoaderCircle, MapPin, Mountain, Ruler, Users } from 'lucide-react'
+import { ArrowLeft, BadgeCheck, ChevronRight, Coins, Earth, Info, Landmark, Languages, LoaderCircle, MapPin, Mountain, Ruler, Users } from 'lucide-react'
 import { Container } from '../components/layout/Container'
 import { Card, CardTitle } from '../components/ui/Card'
 import { CreditLine } from '../components/ui/CommonsImage'
@@ -7,13 +7,14 @@ import { SmartImage } from '../components/ui/SmartImage'
 import { Flag } from '../components/ui/Flag'
 import { Eyebrow } from '../components/ui/PageHeader'
 import { StatTile } from '../components/ui/StatTile'
-import { EmptyState, ErrorState, LoadingState } from '../components/ui/States'
+import { ErrorState, LoadingState } from '../components/ui/States'
 import { continentLabel } from '../features/explore/labels'
 import { useCountry, usePopularCities } from '../features/explore/queries'
 import type { Country, CountryMedia, LandmarkProfile } from '../features/explore/types'
 import { landmarkName } from '../features/explore/landmarkName'
 import { WeatherCard } from '../features/explore/WeatherCard'
 import { CountryIntro } from '../features/explore/CountryIntro'
+import { CountryPlaces } from '../features/explore/CountryPlaces'
 import { useI18n } from '../i18n/I18nProvider'
 import { currencyName, formatCompact, formatNumber, languageName } from '../lib/format'
 import { NotFoundPage } from './NotFoundPage'
@@ -60,14 +61,14 @@ function Cities({ code }: { code: string }) {
               const img = city.landmark?.image ?? city.image
               const landmarkLabel = city.landmark?.primary ? landmarkName(city.landmark.primary, lang) : null
               return (
-                <li
-                  key={city.wikidataId}
-                  className="overflow-hidden rounded-xl border border-line bg-surface"
+                <li key={city.wikidataId}>
+                <Link
+                  to={`/explore/place/wikidata/${city.wikidataId}`}
+                  className="group block h-full overflow-hidden rounded-xl border border-line bg-surface transition-shadow hover:border-sage-200 hover:shadow-card"
                   title={img ? `${landmarkLabel ? `${landmarkLabel} · ` : ''}${t('media.photo')}: ${img.author ?? t('media.unknownAuthor')} · ${img.licence ?? t('media.unknownLicence')}` : undefined}
                 >
                   <SmartImage
                     variant="card"
-                    zoomable
                     aspect={16 / 10}
                     sizes="(min-width: 1024px) 270px, (min-width: 640px) 45vw, 100vw"
                     image={img ? { ...img, title: landmarkLabel ? `${landmarkLabel} · ${primary}` : primary } : null}
@@ -75,7 +76,10 @@ function Cities({ code }: { code: string }) {
                     fallback={<Mountain className="size-6" />}
                   />
                   <div className="px-3 py-2.5">
-                    <div className="text-sm font-medium text-ink">{primary}</div>
+                    <div className="flex items-center justify-between gap-1 text-sm font-medium text-ink">
+                      {primary}
+                      <ChevronRight className="size-4 shrink-0 text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-ink" aria-hidden />
+                    </div>
                     {secondary && <div className="text-[11px] text-muted">{secondary}</div>}
                     <div className="mt-1 inline-flex items-center gap-1 text-[11px] text-ink-soft">
                       <Users className="size-3" aria-hidden /> {t('country.population', { n: formatCompact(city.population, lang) })}
@@ -86,6 +90,7 @@ function Cities({ code }: { code: string }) {
                       </div>
                     )}
                   </div>
+                </Link>
                 </li>
               )
             })}
@@ -227,9 +232,7 @@ export function CountryPage() {
 
               <Cities code={country.code} />
 
-              <Card>
-                <EmptyState icon={<Landmark />} title={t('country.attractionsLater')} description={t('country.attractionsLaterBody')} />
-              </Card>
+              <CountryPlaces code={country.code} />
             </div>
           )
         })()

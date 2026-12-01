@@ -5,6 +5,7 @@ import { COUNTRY_DATA_SOURCE, countries, getCountry } from '../data/countries.js
 import { AppError } from '../lib/errors.js'
 import { getCountryMedia, getPopularCities } from '../services/countryMedia.js'
 import { getWeather } from '../services/weather.js'
+import { countryAttractions, countryDishes } from '../services/countryPlaces.js'
 import { wikipediaSummary } from '../services/wikimedia.js'
 import { getProfile, listProfiles } from '../services/landmarks.js'
 
@@ -69,6 +70,28 @@ export function exploreRoutes(ctx: AppContext) {
     })
     if (missing.length) ctx.landmarkJob.enqueue(missing)
     return c.json({ ...result, cities, landmarksPending: missing.length, source: { name: 'Wikidata', url: 'https://www.wikidata.org/', licence: 'CC0' } })
+  })
+
+  /** Best-known attractions across the country and its signature dishes (Wikidata). Slow the first time — loaded separately. */
+  r.get('/countries/:code/places', async (c) => {
+    const country = requireCountry(c.req.param('code'))
+    const media = (await getCountryMedia(ctx.fetcher)).get(country.code)
+    if (!media) throw new AppError(503, 'wikidata_unavailable', 'Wikidata has no item for this country right now.')
+    const centre: [number, number] = media.capital?.latlng ?? country.latlng
+    ctx.landmarkJob.yieldFor(90_000)
+    try {
+      const attractions = await countryAttractions(ctx.fetcher, media.wikidataId, centre)
+      let dishes: Awaited<ReturnType<typeof countryDishes>> = []
+      let dishesError = false
+      try {
+        dishes = await countryDishes(ctx.fetcher, media.wikidataId)
+      } catch {
+        dishesError = true
+      }
+      return c.json({ attractions, dishes, dishesError, source: { name: 'Wikidata', url: 'https://www.wikidata.org/', licence: 'CC0' } })
+    } finally {
+      ctx.landmarkJob.resume()
+    }
   })
 
   const weatherQuery = z.object({

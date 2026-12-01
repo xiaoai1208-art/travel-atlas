@@ -9,16 +9,24 @@ import type { Category } from './types.js'
  * Visit lengths are planning estimates by type of place, not data about the
  * specific place; the UI always labels them as estimates.
  */
-export type TypeRule = { label: string; categories: Category[]; indoor?: boolean; mealOnly?: boolean; visitMin: number }
+export type TypeRule = {
+  label: string
+  categories: Category[]
+  indoor?: boolean
+  mealOnly?: boolean
+  visitMin: number
+  /** How much a typical place of this type is worth a visit (1 = normal). Generic city parks, squares or statues rank lower. */
+  weight?: number
+}
 
 export const TYPE_RULES: Record<string, TypeRule> = {
   // History, religion and heritage
   Q839954: { label: 'archaeological site', categories: ['history'], visitMin: 75 },
   Q23413: { label: 'castle', categories: ['history', 'architecture'], visitMin: 90 },
   Q16560: { label: 'palace', categories: ['history', 'architecture'], visitMin: 90 },
-  Q4989906: { label: 'monument', categories: ['history'], visitMin: 30 },
+  Q4989906: { label: 'monument', categories: ['history'], visitMin: 30, weight: 0.8 },
   Q44539: { label: 'temple', categories: ['history', 'architecture'], visitMin: 60 },
-  Q16970: { label: 'church building', categories: ['history', 'architecture'], visitMin: 45 },
+  Q16970: { label: 'church building', categories: ['history', 'architecture'], visitMin: 45, weight: 0.85 },
   Q2977: { label: 'cathedral', categories: ['history', 'architecture'], visitMin: 60 },
   Q163687: { label: 'basilica', categories: ['history', 'architecture'], visitMin: 60 },
   Q160742: { label: 'abbey', categories: ['history', 'architecture'], visitMin: 60 },
@@ -34,19 +42,19 @@ export const TYPE_RULES: Record<string, TypeRule> = {
   Q162875: { label: 'mausoleum', categories: ['history', 'architecture'], visitMin: 45 },
   Q57821: { label: 'fortification', categories: ['history'], visitMin: 75 },
   Q1785071: { label: 'fort', categories: ['history'], visitMin: 75 },
-  Q1081138: { label: 'historic site', categories: ['history'], visitMin: 60 },
+  Q1081138: { label: 'historic site', categories: ['history'], visitMin: 60, weight: 0.9 },
   Q109607: { label: 'ruins', categories: ['history'], visitMin: 60 },
   Q15243209: { label: 'historic district', categories: ['history', 'architecture'], visitMin: 90 },
   // Architecture and city sights
-  Q2319498: { label: 'architectural landmark', categories: ['architecture'], visitMin: 45 },
+  Q2319498: { label: 'architectural landmark', categories: ['architecture'], visitMin: 45, weight: 1.1 },
   Q12518: { label: 'tower', categories: ['architecture'], visitMin: 45 },
   Q1440300: { label: 'observation tower', categories: ['architecture'], visitMin: 60 },
   Q177305: { label: 'observation deck', categories: ['architecture'], visitMin: 60 },
-  Q12280: { label: 'bridge', categories: ['architecture'], visitMin: 30 },
-  Q174782: { label: 'square', categories: ['architecture'], visitMin: 30 },
-  Q179700: { label: 'statue', categories: ['history'], visitMin: 20 },
+  Q12280: { label: 'bridge', categories: ['architecture'], visitMin: 30, weight: 0.7 },
+  Q174782: { label: 'square', categories: ['architecture'], visitMin: 30, weight: 0.7 },
+  Q179700: { label: 'statue', categories: ['history'], visitMin: 20, weight: 0.6 },
   Q24354: { label: 'theatre building', categories: ['architecture'], visitMin: 45 },
-  Q570116: { label: 'tourist attraction', categories: [], visitMin: 60 },
+  Q570116: { label: 'tourist attraction', categories: [], visitMin: 60, weight: 1.1 },
   // Museums
   Q33506: { label: 'museum', categories: ['museums'], indoor: true, visitMin: 120 },
   Q207694: { label: 'art museum', categories: ['museums'], indoor: true, visitMin: 120 },
@@ -57,18 +65,18 @@ export const TYPE_RULES: Record<string, TypeRule> = {
   Q588140: { label: 'science museum', categories: ['museums', 'family'], indoor: true, visitMin: 120 },
   Q842478: { label: "children's museum", categories: ['museums', 'family'], indoor: true, visitMin: 120 },
   // Nature, relaxation and adventure
-  Q22698: { label: 'park', categories: ['nature', 'relaxation', 'family'], visitMin: 60 },
+  Q22698: { label: 'park', categories: ['nature', 'relaxation', 'family'], visitMin: 60, weight: 0.55 },
   Q1107656: { label: 'garden', categories: ['nature', 'relaxation'], visitMin: 75 },
   Q15835: { label: 'Japanese garden', categories: ['nature', 'relaxation'], visitMin: 60 },
   Q167346: { label: 'botanical garden', categories: ['nature', 'relaxation', 'family'], visitMin: 90 },
-  Q8502: { label: 'mountain', categories: ['nature', 'adventure'], visitMin: 180 },
+  Q8502: { label: 'mountain', categories: ['nature', 'adventure'], visitMin: 180, weight: 0.8 },
   Q40080: { label: 'beach', categories: ['nature', 'relaxation'], visitMin: 120 },
-  Q23397: { label: 'lake', categories: ['nature'], visitMin: 60 },
+  Q23397: { label: 'lake', categories: ['nature'], visitMin: 60, weight: 0.8 },
   Q34038: { label: 'waterfall', categories: ['nature', 'adventure'], visitMin: 60 },
   Q46169: { label: 'national park', categories: ['nature', 'adventure'], visitMin: 180 },
   Q179049: { label: 'nature reserve', categories: ['nature'], visitMin: 120 },
   Q35509: { label: 'cave', categories: ['nature', 'adventure'], visitMin: 75 },
-  Q2143825: { label: 'hiking trail', categories: ['adventure', 'nature'], visitMin: 150 },
+  Q2143825: { label: 'hiking trail', categories: ['adventure', 'nature'], visitMin: 150, weight: 0.7 },
   Q6017969: { label: 'scenic viewpoint', categories: ['nature'], visitMin: 30 },
   Q106695446: { label: 'scenic area', categories: ['nature'], visitMin: 120 },
   Q177380: { label: 'hot spring', categories: ['relaxation'], visitMin: 120 },
@@ -79,10 +87,10 @@ export const TYPE_RULES: Record<string, TypeRule> = {
   Q2416723: { label: 'theme park', categories: ['family', 'adventure'], visitMin: 360 },
   Q740326: { label: 'water park', categories: ['family', 'adventure'], visitMin: 240 },
   // Shopping
-  Q11315: { label: 'shopping center', categories: ['shopping'], indoor: true, visitMin: 120 },
-  Q216107: { label: 'department store', categories: ['shopping'], indoor: true, visitMin: 90 },
+  Q11315: { label: 'shopping center', categories: ['shopping'], indoor: true, visitMin: 120, weight: 0.5 },
+  Q216107: { label: 'department store', categories: ['shopping'], indoor: true, visitMin: 90, weight: 0.55 },
   Q21000333: { label: 'shopping street', categories: ['shopping'], visitMin: 90 },
-  Q62685721: { label: 'pedestrian street', categories: ['shopping'], visitMin: 60 },
+  Q62685721: { label: 'pedestrian street', categories: ['shopping'], visitMin: 60, weight: 0.8 },
   Q330284: { label: 'marketplace', categories: ['shopping', 'food'], visitMin: 75 },
   Q2080521: { label: 'market hall', categories: ['shopping', 'food'], indoor: true, visitMin: 75 },
   // Food — used for meal suggestions
@@ -122,9 +130,9 @@ export function groupsFor(prefs: Category[]): string[] {
 }
 
 /** Combine the rules of all of a place's types. */
-export function classify(typeIds: string[]): { categories: Category[]; indoor: boolean; mealOnly: boolean; visitMin: number; known: boolean } {
+export function classify(typeIds: string[]): { categories: Category[]; indoor: boolean; mealOnly: boolean; visitMin: number; known: boolean; weight: number } {
   const rules = typeIds.map((t) => TYPE_RULES[t]).filter((r): r is TypeRule => Boolean(r))
-  if (rules.length === 0) return { categories: [], indoor: false, mealOnly: false, visitMin: 60, known: false }
+  if (rules.length === 0) return { categories: [], indoor: false, mealOnly: false, visitMin: 60, known: false, weight: 1 }
   const categories = [...new Set(rules.flatMap((r) => r.categories))]
   return {
     categories,
@@ -133,5 +141,7 @@ export function classify(typeIds: string[]): { categories: Category[]; indoor: b
     mealOnly: rules.every((r) => r.mealOnly),
     visitMin: Math.max(...rules.map((r) => r.visitMin)),
     known: true,
+    // A place that is several things (park + historic site) counts as its most interesting type.
+    weight: Math.max(...rules.map((r) => r.weight ?? 1)),
   }
 }

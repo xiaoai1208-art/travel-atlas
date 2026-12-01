@@ -161,3 +161,23 @@ test('search groups follow preferences', () => {
   assert.ok(groupsFor([]).includes('outdoors'))
   assert.equal(classify(['Q11707', 'Q1081138']).mealOnly, false)
 })
+
+test('meal suggestions prefer local food places over chain branches', () => {
+  const branch = { ...place('B1', [35.0004, 135.6904], ['Q11707']), sitelinks: 0 }
+  const hawker = place('H1', [35.002, 135.6915], ['Q863425'], 2)
+  const r = scheduleDay([west[0], west[1]], 'moderate', [branch, hawker], new Set(), true)
+  const lunch = r.items.find((i) => i.kind === 'meal' && i.meal === 'lunch') as { suggestionId: string | null } | undefined
+  const meals = r.items.filter((i) => i.kind === 'meal') as Array<{ suggestionId: string | null }>
+  assert.ok(meals.some((m) => m.suggestionId === 'H1'), 'hawker centre chosen first')
+  assert.ok(!lunch || lunch.suggestionId !== 'B1' || meals.some((m) => m.suggestionId === 'H1'))
+})
+
+test('variety: one type of place does not fill a whole day, and generic parks rank below sights', () => {
+  const parks = [0, 1, 2, 3, 4, 5].map((i) => place(`P${i}`, [35 + i * 0.002, 135.75], ['Q22698'], 40))
+  const shrines = [0, 1, 2].map((i) => place(`S${i}`, [35 + i * 0.002, 135.752], ['Q845945'], 15))
+  const museum = place('M0', [35.001, 135.751], ['Q33506'], 15)
+  const plan = ruleEngine.plan(input({ startDate: '2027-04-01', endDate: '2027-04-01' }), [...parks, ...shrines, museum], noWeather)
+  const ids = visits(plan.days[0]).map((v) => v.candidateId)
+  assert.ok(ids.filter((id) => id.startsWith('P')).length <= 2, `too many parks: ${ids}`)
+  assert.ok(ids.some((id) => id.startsWith('S')))
+})

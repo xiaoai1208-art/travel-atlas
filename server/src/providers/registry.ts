@@ -10,6 +10,9 @@ export type ProviderId =
   | 'wikimedia_commons'
   | 'wikidata'
   | 'nominatim'
+  | 'groq'
+  | 'gemini'
+  | 'ollama'
 
 export type ProviderConfig = {
   id: ProviderId
@@ -129,6 +132,41 @@ export const providers: Record<ProviderId, ProviderConfig> = {
     dailyLimit: 2_000,
     officialQuota: 'Max 1 request / s, User-Agent required, no bulk use',
     defaultTtlSeconds: 30 * DAY,
+  },
+  groq: {
+    id: 'groq',
+    name: 'Groq (AI assistant)',
+    homepage: 'https://console.groq.com/',
+    attribution: 'Conversation by an open model running on GroqCloud',
+    keyEnv: 'GROQ_API_KEY',
+    ratePerSecond: 0.4,
+    dailyLimit: 900,
+    officialQuota: 'Free plan: 30 requests / min, 1,000 / day, 8,000 tokens / min (gpt-oss-120b, checked 2026-12-01)',
+    defaultTtlSeconds: 0,
+    timeoutMs: 60_000,
+  },
+  gemini: {
+    id: 'gemini',
+    name: 'Google Gemini (AI assistant)',
+    homepage: 'https://aistudio.google.com/',
+    attribution: 'Conversation by Google Gemini',
+    keyEnv: 'GEMINI_API_KEY',
+    ratePerSecond: 0.15,
+    dailyLimit: 450,
+    officialQuota: 'Free tier: per-model limits shown in AI Studio; free-tier prompts may be used by Google to improve its products (checked 2026-12-01)',
+    defaultTtlSeconds: 0,
+    timeoutMs: 90_000,
+  },
+  ollama: {
+    id: 'ollama',
+    name: 'Ollama (local AI assistant)',
+    homepage: 'https://ollama.com/',
+    attribution: 'Conversation by a model running on this computer',
+    ratePerSecond: 2,
+    dailyLimit: 100_000,
+    officialQuota: 'Runs locally — no quota',
+    defaultTtlSeconds: 0,
+    timeoutMs: 240_000,
   },
 }
 

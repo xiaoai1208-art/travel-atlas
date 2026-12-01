@@ -26,6 +26,9 @@ export type PlanInput = {
   preferences: Category[]
   keywords: string[]
   pace: Pace
+  avoid?: Category[]
+  popularity?: 'famous' | 'balanced' | 'offbeat'
+  segments?: Array<{ destination: Destination; startDate: string; endDate: string }>
 }
 
 export type PlaceImage = { file: string; url: string; author: string | null; licence: string | null; licenceUrl: string | null; sourceUrl: string }
@@ -48,6 +51,12 @@ export type Place = {
   image: PlaceImage | null
   visitMin: number
   distanceFromCentreKm: number
+  /** Restaurants may come from OpenStreetMap via Geoapify. */
+  source?: 'wikidata' | 'geoapify'
+  openingHours?: string | null
+  cuisine?: string[]
+  brand?: string | null
+  phone?: string | null
 }
 
 export type VisitItem = { kind: 'visit'; candidateId: string; start: string; end: string; visitMin: number; legKm: number | null; includesLunch?: boolean }
@@ -55,7 +64,7 @@ export type MealItem = { kind: 'meal'; meal: 'lunch' | 'dinner'; start: string; 
 export type RestItem = { kind: 'rest'; start: string; end: string }
 export type PlanItem = VisitItem | MealItem | RestItem
 
-export type DayWarning = 'long_distance' | 'rain_outdoor' | 'trimmed' | 'museum_late' | 'few_places' | 'late_finish'
+export type DayWarning = 'long_distance' | 'rain_outdoor' | 'trimmed' | 'museum_late' | 'few_places' | 'late_finish' | 'city_transfer'
 export type PlanWarning = 'forecast_partial' | 'forecast_none' | 'few_candidates' | 'no_candidates'
 
 export type PlanDay = {
@@ -65,6 +74,7 @@ export type PlanDay = {
   rainy: boolean
   totalKm: number
   warnings: DayWarning[]
+  segment?: number
 }
 
 export type PlanView = {

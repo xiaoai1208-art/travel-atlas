@@ -118,3 +118,69 @@
     animation-duration: 0ms !important;
   }
 }
+
+/* Travel handbook: A4 sheets on screen, real pages in print (Ctrl+P → "Save as PDF"). */
+.handbook-sheet {
+  width: 100%;
+  max-width: 210mm;
+  margin: 0 auto 1.5rem;
+  background: #fff;
+  border-radius: 14px;
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.handbook-cover {
+  aspect-ratio: 210 / 297;
+}
+.handbook-avoid {
+  break-inside: avoid;
+}
+
+@page {
+  size: A4;
+  margin: 12mm;
+}
+@page :first {
+  margin: 0;
+}
+
+@media print {
+  header,
+  footer,
+  .no-print {
+    display: none !important;
+  }
+  html,
+  body {
+    background: #fff !important;
+  }
+  main > div {
+    max-width: none !important;
+    padding: 0 !important;
+  }
+  .handbook-sheet {
+    max-width: none;
+    margin: 0;
+    border-radius: 0;
+    box-shadow: none;
+    overflow: visible;
+    break-after: page;
+  }
+  .handbook-sheet:last-child {
+    break-after: auto;
+  }
+  .handbook-cover {
+    aspect-ratio: auto;
+    height: 297mm;
+    width: 210mm;
+  }
+  .handbook-pad {
+    padding: 0 !important;
+  }
+  a {
+    color: inherit !important;
+    text-decoration: none !important;
+  }
+}

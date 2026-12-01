@@ -1,10 +1,13 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
-import { CalendarRange, ChevronRight, WandSparkles } from 'lucide-react'
+import { CalendarRange, ChevronRight, KeyRound, WandSparkles } from 'lucide-react'
 import { Container } from '../components/layout/Container'
 import { Card, CardTitle } from '../components/ui/Card'
 import { PageHeader } from '../components/ui/PageHeader'
 import { Tabs } from '../components/ui/Tabs'
+import { LoadingState } from '../components/ui/States'
+import { AssistantChat } from '../features/assistant/AssistantChat'
+import { useAssistantStatus } from '../features/assistant/queries'
 import { GuidedPlanner } from '../features/planner/GuidedPlanner'
 import { paceLabel } from '../features/planner/labels'
 import { PlannerForm } from '../features/planner/PlannerForm'
@@ -14,8 +17,9 @@ import { formatDate, tripLength } from '../lib/format'
 
 export function PlannerPage() {
   const { t, lang } = useI18n()
-  const [tab, setTab] = useState<'guided' | 'form'>('guided')
+  const [tab, setTab] = useState<'chat' | 'form'>('chat')
   const plans = usePlans()
+  const status = useAssistantStatus()
   return (
     <Container className="pb-16">
       <PageHeader eyebrow={t('nav.planner')} eyebrowIcon={<WandSparkles />} title={t('nav.planner')} description={t('planner.subtitle')} />
@@ -24,12 +28,31 @@ export function PlannerPage() {
         value={tab}
         onChange={setTab}
         items={[
-          { key: 'guided', label: t('planner.tab.guided') },
+          { key: 'chat', label: t('planner.tab.chat') },
           { key: 'form', label: t('planner.tab.form') },
         ]}
       />
-      <Card className="p-5">{tab === 'guided' ? <GuidedPlanner /> : <PlannerForm />}</Card>
-      <p className="mt-3 text-[11px] leading-relaxed text-muted">{t('planner.howItWorks')}</p>
+      <Card className="p-5">
+        {tab === 'form' ? (
+          <PlannerForm />
+        ) : status.isLoading ? (
+          <LoadingState />
+        ) : status.data?.configured ? (
+          <AssistantChat model={status.data.model ?? ''} provider={status.data.provider ?? ''} />
+        ) : (
+          <>
+            <div className="mb-5 flex items-start gap-2 rounded-xl bg-amber-50 px-4 py-3 text-xs text-warning">
+              <KeyRound className="mt-0.5 size-4 shrink-0" aria-hidden />
+              <div>
+                <div className="font-bold">{t('assistant.notConfigured')}</div>
+                <div className="mt-0.5 text-ink-soft">{t('assistant.notConfiguredHint')}</div>
+              </div>
+            </div>
+            <GuidedPlanner />
+          </>
+        )}
+      </Card>
+      {tab === 'form' && <p className="mt-3 text-[11px] leading-relaxed text-muted">{t('planner.howItWorks')}</p>}
 
       {plans.data && plans.data.length > 0 && (
         <Card className="mt-6 p-5">

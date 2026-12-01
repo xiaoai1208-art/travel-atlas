@@ -5,10 +5,32 @@ import type { AppContext } from '../context.js'
 import { AppError } from '../lib/errors.js'
 import { applyPlan, createPlan, deletePlan, editPlan, getPlan, listPlans, regenerateDay } from '../planner/service.js'
 import { CATEGORIES } from '../planner/types.js'
-import { searchCities } from '../services/geocode.js'
+import { lookupPlace, searchCities } from '../services/geocode.js'
+import type { CityResult } from '../services/geocode.js'
+import { placeFacts, placePlaces, placeSummary, resolveWikidataPlace } from '../services/placeInfo.js'
+import { placesNear, POI_KINDS } from '../services/geoapify.js'
+import type { PoiKind } from '../services/geoapify.js'
+import { aiPicks } from '../services/aiPicks.js'
+import { routeBetween, ROUTE_MODES } from '../services/routing.js'
+import { staticMap } from '../services/staticMap.js'
+import path from 'node:path'
+import { ProviderError } from '../lib/errors.js'
+import { aiTarget } from '../assistant/llm.js'
+import { providerKey, providers } from '../providers/registry.js'
+import { getCountry } from '../data/countries.js'
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
 const latlng = z.tuple([z.number().min(-90).max(90), z.number().min(-180).max(180)])
+
+const destination = z.object({
+  name: z.string().trim().min(1).max(160),
+  displayName: z.string().max(400),
+  countryCode: z.string().length(2).toUpperCase().nullable(),
+  latlng,
+  radiusKm: z.number().min(1).max(50),
+  osmUrl: z.string().url().nullable(),
+  wikidataId: z.string().regex(/^Q\d+$/).nullable(),
+})
 
 const planInput = z.object({
   destination: z.object({
@@ -28,6 +50,9 @@ const planInput = z.object({
   preferences: z.array(z.enum(CATEGORIES)).max(CATEGORIES.length),
   keywords: z.array(z.string().trim().min(1).max(40)).max(10),
   pace: z.enum(['relaxed', 'moderate', 'intensive']),
+  avoid: z.array(z.enum(CATEGORIES)).max(CATEGORIES.length).optional(),
+  popularity: z.enum(['famous', 'balanced', 'offbeat']).optional(),
+  segments: z.array(z.object({ destination, startDate: date, endDate: date })).max(6).optional(),
 })
 
 async function parse<T extends z.ZodTypeAny>(c: Context, schema: T): Promise<z.infer<T>> {
@@ -42,6 +67,8 @@ async function parse<T extends z.ZodTypeAny>(c: Context, schema: T): Promise<z.i
   return r.data
 }
 
+export { destination as destinationSchema, planInput as planInputSchema }
+
 export function geoRoutes(ctx: AppContext) {
   const r = new Hono()
   /** City search (Nominatim). Called on submit only — never per keystroke. */
@@ -49,9 +76,171 @@ export function geoRoutes(ctx: AppContext) {
     const q = (c.req.query('q') ?? '').trim()
     if (q.length < 2) throw new AppError(400, 'query_too_short', 'Type at least 2 characters')
     const lang = c.req.query('lang') === 'en' ? 'en' : 'zh'
-    const results = await searchCities(ctx.fetcher, q, lang)
+    const results = await searchCities(ctx.fetcher, q, lang, { broad: c.req.query('scope') === 'all' })
     return c.json({ results, source: { name: 'Nominatim / OpenStreetMap', url: 'https://www.openstreetmap.org/copyright', licence: 'ODbL' } })
   })
+
+  const findPlace = async (osmType: string, osmId: string, lang: 'zh' | 'en') => {
+    const place =
+      osmType === 'wikidata' ? await resolveWikidataPlace(ctx.fetcher, /^\d+$/.test(osmId) ? `Q${osmId}` : osmId.toUpperCase(), lang) : await lookupPlace(ctx.fetcher, osmType, Number(osmId), lang)
+    if (!place) throw new AppError(404, 'place_not_found', 'This place was not found in OpenStreetMap.')
+    return place
+  }
+
+  /** A city or region page: the place itself, Wikidata facts + photo, and the Wikipedia introduction. */
+  r.get('/place/:osmType/:osmId', async (c) => {
+    const lang = c.req.query('lang') === 'en' ? 'en' : 'zh'
+    const place = await findPlace(c.req.param('osmType'), c.req.param('osmId'), lang)
+    let facts = null
+    let factsError = false
+    if (place.wikidataId) {
+      try {
+        facts = await placeFacts(ctx.fetcher, place.wikidataId)
+      } catch {
+        factsError = true
+      }
+    }
+    let summary = null
+    try {
+      summary = await placeSummary(ctx.fetcher, facts, place.name, lang)
+    } catch {
+      summary = null
+    }
+    return c.json({ place, facts, factsError, summary })
+  })
+
+  /** Best-known real places around it (Wikidata). Slow the first time for a city — the page loads it separately. */
+  r.get('/place/:osmType/:osmId/places', async (c) => {
+    const lang = c.req.query('lang') === 'en' ? 'en' : 'zh'
+    const place = await findPlace(c.req.param('osmType'), c.req.param('osmId'), lang)
+    ctx.landmarkJob.yieldFor(60_000)
+    try {
+      return c.json(await placePlaces(ctx.fetcher, place))
+    } finally {
+      ctx.landmarkJob.resume()
+    }
+  })
+  const geoapifySource = { name: 'Geoapify', url: 'https://www.geoapify.com/', attribution: providers.geoapify.attribution, licence: 'ODbL (OpenStreetMap)' }
+  const kindOf = (v: string | undefined): PoiKind => (POI_KINDS as readonly string[]).includes(v ?? '') ? (v as PoiKind) : 'food'
+
+  const poisFor = async (place: CityResult, kind: PoiKind, lang: 'zh' | 'en') => {
+    if (!providerKey(ctx.env, 'geoapify')) return { configured: false, kind, items: [], source: geoapifySource }
+    const items = await placesNear(ctx.fetcher, place.latlng, place.radiusKm, kind, lang)
+    return { configured: true, kind, items, source: geoapifySource }
+  }
+
+  const wikidataPlaces = async (place: CityResult) => {
+    ctx.landmarkJob.yieldFor(60_000)
+    try {
+      return await placePlaces(ctx.fetcher, place)
+    } finally {
+      ctx.landmarkJob.resume()
+    }
+  }
+
+  const aiFor = async (place: CityResult, kind: PoiKind, lang: 'zh' | 'en') => {
+    const target = aiTarget(ctx.env)
+    if (!target) throw new AppError(503, 'assistant_not_configured', 'The AI needs GEMINI_API_KEY (free) in server/.env.')
+    const hasGeo = Boolean(providerKey(ctx.env, 'geoapify'))
+    if (kind === 'stay' && !hasGeo) throw new AppError(503, 'geoapify_not_configured', 'Accommodation needs GEOAPIFY_API_KEY in server/.env.')
+    const pois = hasGeo ? await placesNear(ctx.fetcher, place.latlng, place.radiusKm, kind, lang) : []
+    let candidates: Awaited<ReturnType<typeof placePlaces>>['attractions'] = []
+    if (kind === 'sights' || (kind === 'food' && !hasGeo)) {
+      const wd = await wikidataPlaces(place)
+      candidates = kind === 'sights' ? wd.attractions : wd.food
+    }
+    const country = place.countryCode ? (getCountry(place.countryCode)?.name.en ?? place.countryCode) : null
+    const result = await aiPicks(ctx.fetcher, ctx.env, { city: place.name, country, kind, lang, pois, candidates })
+    return { kind, ...result, model: target.model, provider: target.label, generatedAt: new Date().toISOString() }
+  }
+
+  /** Real restaurants, cafés, stays and sights around the place (Geoapify / OpenStreetMap). */
+  r.get('/place/:osmType/:osmId/pois', async (c) => {
+    const lang = c.req.query('lang') === 'en' ? 'en' : 'zh'
+    const place = await findPlace(c.req.param('osmType'), c.req.param('osmId'), lang)
+    return c.json(await poisFor(place, kindOf(c.req.query('kind')), lang))
+  })
+
+  const aiBody = z.object({ kind: z.enum(POI_KINDS), lang: z.enum(['zh', 'en']).default('zh') })
+  /** AI picks from the real lists above (never invents places) — explained, and labelled as AI-written in the UI. */
+  r.post('/place/:osmType/:osmId/ai', async (c) => {
+    const { kind, lang } = await parse(c, aiBody)
+    const place = await findPlace(c.req.param('osmType'), c.req.param('osmId'), lang)
+    return c.json(await aiFor(place, kind, lang))
+  })
+
+  // The same, for any point (a trip's destination): /area/...?lat=&lng=&r=&name=&cc=
+  const areaQuery = z.object({
+    lat: z.coerce.number().min(-90).max(90),
+    lng: z.coerce.number().min(-180).max(180),
+    r: z.coerce.number().min(1).max(15).default(5),
+    name: z.string().trim().max(120).default(''),
+    cc: z.string().regex(/^[A-Za-z]{2}$/).optional(),
+  })
+  const areaOf = (query: Record<string, string>): CityResult => {
+    const q = areaQuery.safeParse(query)
+    if (!q.success) throw new AppError(400, 'invalid_query', 'lat and lng must be valid coordinates')
+    const { lat, lng, r: radiusKm, name, cc } = q.data
+    return {
+      name: name || `${lat.toFixed(3)}, ${lng.toFixed(3)}`,
+      displayName: name,
+      countryCode: cc?.toUpperCase() ?? null,
+      latlng: [lat, lng],
+      radiusKm,
+      osmType: 'area',
+      osmId: 0,
+      osmUrl: `https://www.openstreetmap.org/#map=14/${lat}/${lng}`,
+      wikidataId: null,
+      placeType: 'city',
+    }
+  }
+  r.get('/area/pois', async (c) => {
+    const lang = c.req.query('lang') === 'en' ? 'en' : 'zh'
+    return c.json(await poisFor(areaOf(c.req.query()), kindOf(c.req.query('kind')), lang))
+  })
+  r.get('/area/places', async (c) => c.json(await wikidataPlaces(areaOf(c.req.query()))))
+  r.post('/area/ai', async (c) => {
+    const { kind, lang } = await parse(c, aiBody)
+    return c.json(await aiFor(areaOf(c.req.query()), kind, lang))
+  })
+
+  const point = z.string().regex(/^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/)
+  const routeQuery = z.object({ from: point, to: point, mode: z.enum(ROUTE_MODES) })
+  /** Real route time and distance between two stops (Geoapify Routing). */
+  r.get('/route', async (c) => {
+    const q = routeQuery.safeParse(c.req.query())
+    if (!q.success) throw new AppError(400, 'invalid_query', 'from, to (lat,lng) and mode are required')
+    const parsePt = (v: string) => v.split(',').map(Number) as [number, number]
+    if (!providerKey(ctx.env, 'geoapify')) return c.json({ configured: false })
+    try {
+      return c.json({ configured: true, route: await routeBetween(ctx.fetcher, parsePt(q.data.from), parsePt(q.data.to), q.data.mode) })
+    } catch (e) {
+      // "No route" (e.g. no transit lines mapped) comes back as a 4xx from the service.
+      if (e instanceof ProviderError && e.code === 'provider_upstream_error' && /HTTP 4\d\d/.test(e.message)) return c.json({ configured: true, route: { mode: q.data.mode, unavailable: true, reason: e.message.slice(0, 200) } })
+      throw e
+    }
+  })
+
+  /**
+   * A static map image for the travel handbook: /staticmap?pts=lat,lng;lat,lng&labels=1;2&w=&h=
+   * The Geoapify key stays on the server; images are cached on disk next to the database.
+   */
+  const mapQuery = z.object({
+    pts: z.string().regex(/^-?\d+(\.\d+)?,-?\d+(\.\d+)?(;-?\d+(\.\d+)?,-?\d+(\.\d+)?){0,29}$/),
+    labels: z.string().max(200).default(''),
+    w: z.coerce.number().int().min(200).max(1200).default(800),
+    h: z.coerce.number().int().min(150).max(1200).default(420),
+  })
+  r.get('/staticmap', async (c) => {
+    const q = mapQuery.safeParse(c.req.query())
+    if (!q.success) throw new AppError(400, 'invalid_query', 'pts must be up to 30 "lat,lng" pairs separated by ";"')
+    const labels = q.data.labels.split(';')
+    const stops = q.data.pts.split(';').map((p, i) => ({ latlng: p.split(',').map(Number) as [number, number], label: labels[i] || String(i + 1) }))
+    const dir = path.join(path.dirname(path.resolve(ctx.env.DATABASE_PATH)), 'cache', 'maps')
+    const img = await staticMap(ctx.fetcher, dir, stops, { w: q.data.w, h: q.data.h })
+    return new Response(new Uint8Array(img.bytes), { headers: { 'Content-Type': img.contentType, 'Cache-Control': 'private, max-age=2592000' } })
+  })
+
   return r
 }
 
@@ -92,6 +281,7 @@ export function plannerRoutes(ctx: AppContext) {
     const body = await parse(c, z.object({ lang: z.enum(['zh', 'en']), name: z.string().max(120).optional() }))
     return c.json(applyPlan(ctx.db, c.req.param('id'), body), 201)
   })
+
 
   return r
 }
