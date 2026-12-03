@@ -117,7 +117,7 @@ export async function describeItems(fetcher: ProviderFetcher, qids: string[]): P
     const query = `
 SELECT ?i (SAMPLE(?sl) AS ?sitelinks) (GROUP_CONCAT(DISTINCT ?t; separator=" ") AS ?types) (COUNT(DISTINCT ?c) AS ?nc)
        (GROUP_CONCAT(DISTINCT ?img; separator="|") AS ?imgs) (SAMPLE(?en) AS ?nameEn) (SAMPLE(?zhHans) AS ?nameZhHans)
-       (SAMPLE(?zhCn) AS ?nameZhCn) (SAMPLE(?zh) AS ?nameZh) (SAMPLE(?whsFlag) AS ?whs) (SAMPLE(?popFlag) AS ?pop) (SAMPLE(?disFlag) AS ?dis)
+       (SAMPLE(?zhCn) AS ?nameZhCn) (SAMPLE(?whsFlag) AS ?whs) (SAMPLE(?popFlag) AS ?pop) (SAMPLE(?disFlag) AS ?dis)
 WHERE {
   VALUES ?i { ${chunk.map((q) => `wd:${q}`).join(' ')} }
   ?i wikibase:sitelinks ?sl .
@@ -127,7 +127,6 @@ WHERE {
   OPTIONAL { ?i rdfs:label ?en FILTER(LANG(?en) = "en") }
   OPTIONAL { ?i rdfs:label ?zhHans FILTER(LANG(?zhHans) = "zh-hans") }
   OPTIONAL { ?i rdfs:label ?zhCn FILTER(LANG(?zhCn) = "zh-cn") }
-  OPTIONAL { ?i rdfs:label ?zh FILTER(LANG(?zh) = "zh") }
   BIND(EXISTS { ?i wdt:P1435 wd:Q9259 } AS ?whsFlag)
   BIND(EXISTS { ?i wdt:P1082 [] } AS ?popFlag)
   # No longer standing: dissolved/abolished, state "demolished or destroyed", or a demolition event.
@@ -144,7 +143,7 @@ GROUP BY ?i`
         countryCount: Number(r.nc?.value ?? 0),
         images: (r.imgs?.value ?? '').split('|').filter(Boolean).map(fileNameFromWikidataUrl),
         nameEn: r.nameEn?.value ?? null,
-        nameZh: r.nameZhHans?.value ?? r.nameZhCn?.value ?? r.nameZh?.value ?? null,
+        nameZh: r.nameZhHans?.value ?? r.nameZhCn?.value ?? null,
         whs: r.whs?.value === 'true',
         hasPopulation: r.pop?.value === 'true',
         dissolved: r.dis?.value === 'true',

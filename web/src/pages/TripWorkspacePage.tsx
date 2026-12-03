@@ -1,5 +1,6 @@
 import { Link, useParams, useSearchParams } from 'react-router'
-import { ArrowLeft, BookOpen, Compass, ExternalLink, Pencil } from 'lucide-react'
+import { ArrowLeft, BookOpen, CalendarRange, Compass, ExternalLink, Images, ListChecks, Pencil } from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
 import { Container } from '../components/layout/Container'
 import { ButtonLink } from '../components/ui/Button'
 import { Card, CardTitle } from '../components/ui/Card'
@@ -13,24 +14,35 @@ import { BudgetTabCard } from '../features/budget/BudgetView'
 import { ChecklistTabCard } from '../features/checklist/ChecklistView'
 import { MemoriesTabCard } from '../features/memories/MemoriesTabCard'
 import { ItineraryTab, NotesTab } from '../features/trips/ItineraryTab'
-import { TripPlaces } from '../features/trips/TripPlaces'
+import { TripPlaces, usePrefetchTripArea } from '../features/trips/TripPlaces'
 import { TransportTab } from '../features/trips/TransportTab'
 import { ExportTab } from '../features/trips/ExportTab'
+import { TripMapTab } from '../features/trips/TripMapTab'
 import { phaseLabel, tripPhase } from '../features/trips/phase'
 import { useTrip } from '../features/trips/queries'
+import { ClimateCard } from '../features/guides/ClimateCard'
+import { EssentialsCard } from '../features/guides/EssentialsCard'
+import { TipsCard } from '../features/guides/TipsCard'
+import { useClimate, useEssentials } from '../features/guides/queries'
+import { guideTips, tripMonths } from '../features/guides/tips'
+import { guideUrl, monthsLabel } from './GuidePage'
+import { localizeNotes } from '../features/trips/localize'
+import { useLocalizedTripText } from '../features/trips/useLocalized'
 import type { TripDetail } from '../features/trips/types'
 import { useI18n } from '../i18n/I18nProvider'
 import type { MessageKey } from '../i18n/zh'
 import { ApiError } from '../lib/api'
+import { cn } from '../lib/cn'
 import { formatMoney } from '../lib/format'
 import { NotFoundPage } from './NotFoundPage'
 
-const tabs = ['overview', 'itinerary', 'places', 'guide', 'food', 'stay', 'transport', 'budget', 'checklist', 'memories', 'notes', 'export'] as const
+const tabs = ['overview', 'itinerary', 'map', 'places', 'food', 'stay', 'transport', 'budget', 'checklist', 'guide', 'memories', 'notes', 'export'] as const
 type Tab = (typeof tabs)[number]
 
 const tabLabel: Record<Tab, MessageKey> = {
   overview: 'trip.tab.overview',
   itinerary: 'trip.tab.itinerary',
+  map: 'trip.tab.map',
   places: 'trip.tab.places',
   guide: 'trip.tab.guide',
   food: 'trip.tab.food',
@@ -43,9 +55,65 @@ const tabLabel: Record<Tab, MessageKey> = {
   export: 'trip.tab.export',
 }
 
+/** Twelve-plus tabs are too many at once: four groups that follow a trip from planning to memories. */
+const groups = [
+  { key: 'plan', label: 'trip.group.plan', hint: 'trip.group.planHint', icon: CalendarRange, tabs: ['overview', 'itinerary', 'map'] },
+  { key: 'explore', label: 'trip.group.explore', hint: 'trip.group.exploreHint', icon: Compass, tabs: ['places', 'food', 'stay', 'transport'] },
+  { key: 'prepare', label: 'trip.group.prepare', hint: 'trip.group.prepareHint', icon: ListChecks, tabs: ['budget', 'checklist', 'guide'] },
+  { key: 'review', label: 'trip.group.review', hint: 'trip.group.reviewHint', icon: Images, tabs: ['memories', 'notes', 'export'] },
+] as const satisfies ReadonlyArray<{ key: string; label: MessageKey; hint: MessageKey; icon: LucideIcon; tabs: readonly Tab[] }>
+
+function GroupNav({ tab, onChange }: { tab: Tab; onChange: (t: Tab) => void }) {
+  const { t } = useI18n()
+  const current = groups.find((g) => (g.tabs as readonly Tab[]).includes(tab)) ?? groups[0]
+  return (
+    <nav aria-label={t('trip.tabs')} className="mb-4">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {groups.map((g) => {
+          const active = g.key === current.key
+          return (
+            <button
+              key={g.key}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onChange(g.tabs[0] as Tab)}
+              className={cn(
+                'flex min-w-0 items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors',
+                active ? 'border-sage-500 bg-sage-500 text-white shadow-button' : 'border-line bg-surface text-ink hover:border-sage-200 hover:bg-sage-50',
+              )}
+            >
+              <g.icon className={cn('size-5 shrink-0', active ? 'text-white' : 'text-sage-500')} aria-hidden />
+              <span className="min-w-0">
+                <span className="block text-sm font-bold">{t(g.label)}</span>
+                <span className={cn('block truncate text-[11px]', active ? 'text-white/85' : 'text-ink-soft')}>{t(g.hint)}</span>
+              </span>
+            </button>
+          )
+        })}
+      </div>
+      <div className="mt-3">
+        <Tabs items={(current.tabs as readonly Tab[]).map((k) => ({ key: k, label: t(tabLabel[k]) }))} value={tab} onChange={onChange} ariaLabel={t(current.label)} />
+      </div>
+    </nav>
+  )
+}
+
+function TripHeading({ trip }: { trip: TripDetail }) {
+  const { t } = useI18n()
+  const text = useLocalizedTripText(trip.name, trip.destinationName, trip.countryCode)
+  return (
+    <>
+      <h1 className="text-3xl font-normal text-ink">{text.name}</h1>
+      <p className="mt-1 text-sm text-ink-soft">
+        {text.destination} · {trip.startDate} → {trip.endDate} · {t('trip.people', { n: trip.travellers })}
+      </p>
+    </>
+  )
+}
 
 function Overview({ trip }: { trip: TripDetail }) {
   const { t, lang } = useI18n()
+  const text = useLocalizedTripText(trip.name, trip.destinationName, trip.countryCode)
   const activities = trip.days.reduce((s, d) => s + d.activities.length, 0)
   const planned = trip.days.reduce(
     (s, d) => s + d.activities.reduce((x, a) => x + (a.cost !== null && (a.costCurrency ?? trip.currency) === trip.currency ? a.cost : 0), 0),
@@ -55,7 +123,7 @@ function Overview({ trip }: { trip: TripDetail }) {
     <Card className="p-5">
       <CardTitle icon={<Compass />}>{t('trip.overviewTitle')}</CardTitle>
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
-        <StatTile label={t('trip.destination')} value={trip.destinationName} />
+        <StatTile label={t('trip.destination')} value={text.destination} />
         <StatTile label={t('trip.dates')} value={`${trip.startDate} → ${trip.endDate}`} />
         <StatTile label={t('trip.length')} value={t('trip.days', { n: trip.days.length })} />
         <StatTile label={t('trip.travellers')} value={trip.travellers} />
@@ -67,7 +135,7 @@ function Overview({ trip }: { trip: TripDetail }) {
       {trip.notes && (
         <div className="mt-4">
           <div className="mb-1 text-[11px] font-bold text-ink-soft">{t('trip.tab.notes')}</div>
-          <p className="line-clamp-4 text-sm whitespace-pre-line text-ink">{trip.notes}</p>
+          <p className="line-clamp-4 text-sm whitespace-pre-line text-ink">{localizeNotes(trip.notes, lang)}</p>
         </div>
       )}
     </Card>
@@ -77,6 +145,12 @@ function Overview({ trip }: { trip: TripDetail }) {
 function Guide({ trip }: { trip: TripDetail }) {
   const { t, lang } = useI18n()
   const country = useCountry(trip.countryCode ?? '')
+  const text = useLocalizedTripText(trip.name, trip.destinationName, trip.countryCode)
+  const capital = country.data?.media?.capital
+  const latlng = trip.latlng ?? capital?.latlng ?? null
+  const climate = useClimate(latlng)
+  const essentials = useEssentials(trip.countryCode)
+  const months = tripMonths(trip.startDate, trip.endDate)
   if (!trip.countryCode) {
     return (
       <Card>
@@ -84,11 +158,19 @@ function Guide({ trip }: { trip: TripDetail }) {
       </Card>
     )
   }
-  const capital = country.data?.media?.capital
-  const latlng = trip.latlng ?? capital?.latlng ?? null
-  const place = trip.latlng ? (trip.cityName ?? trip.destinationName) : ((lang === 'zh' ? capital?.nameZh : capital?.nameEn) ?? trip.destinationName)
+  const place = trip.latlng ? text.destination.split(' · ')[0]! : ((lang === 'zh' ? capital?.nameZh : capital?.nameEn) ?? text.destination)
+  const tips = guideTips((climate.data?.months ?? []).filter((m) => months.includes(m.month)), essentials.data)
   return (
     <div className="space-y-5">
+      {country.data && <EssentialsCard country={country.data.country} timeZone={climate.isPending ? undefined : (climate.data?.timezone ?? null)} />}
+      <div className="grid gap-5 lg:grid-cols-5">
+        <div className="lg:col-span-3">
+          <ClimateCard latlng={latlng} placeName={place} selected={months} />
+        </div>
+        <div className="lg:col-span-2">
+          <TipsCard tips={tips} monthsLabel={monthsLabel(months, lang)} tripId={trip.id} />
+        </div>
+      </div>
       <div className="grid gap-5 lg:grid-cols-5">
         <div className="lg:col-span-3">
           <CountryIntro code={trip.countryCode} />
@@ -98,7 +180,7 @@ function Guide({ trip }: { trip: TripDetail }) {
         </div>
       </div>
       <p className="text-xs text-ink-soft">
-        <Link to={`/explore/country/${trip.countryCode}`} className="font-bold underline">
+        <Link to={guideUrl(trip.countryCode, trip.latlng ? { name: place, latlng: trip.latlng } : null, months)} className="font-bold underline">
           {t('trip.guideMore')}
         </Link>
       </p>
@@ -111,6 +193,7 @@ export function TripWorkspacePage() {
   const { t, lang } = useI18n()
   const [params, setParams] = useSearchParams()
   const q = useTrip(id)
+  usePrefetchTripArea(q.data)
   const tab = (tabs as readonly string[]).includes(params.get('tab') ?? '') ? (params.get('tab') as Tab) : 'overview'
 
   if (q.isError && q.error instanceof ApiError && q.error.status === 404) return <NotFoundPage />
@@ -128,10 +211,7 @@ export function TripWorkspacePage() {
         <>
           <Card className="mb-5 flex flex-col gap-3 p-5 sm:flex-row sm:items-end sm:justify-between">
             <div>
-              <h1 className="text-3xl font-normal text-ink">{q.data.name}</h1>
-              <p className="mt-1 text-sm text-ink-soft">
-                {q.data.destinationName} · {q.data.startDate} → {q.data.endDate} · {t('trip.people', { n: q.data.travellers })}
-              </p>
+              <TripHeading trip={q.data} />
             </div>
             <div className="flex flex-col items-start gap-2 sm:items-end">
               <div className="flex gap-2">
@@ -147,10 +227,11 @@ export function TripWorkspacePage() {
             </div>
           </Card>
 
-          <Tabs items={tabs.map((k) => ({ key: k, label: t(tabLabel[k]) }))} value={tab} onChange={(k) => setParams({ tab: k }, { replace: true })} ariaLabel={t('trip.tabs')} />
+          <GroupNav tab={tab} onChange={(k) => setParams({ tab: k }, { replace: true })} />
 
           {tab === 'overview' && <Overview trip={q.data} />}
           {tab === 'itinerary' && <ItineraryTab trip={q.data} />}
+          {tab === 'map' && <TripMapTab trip={q.data} />}
           {tab === 'guide' && <Guide trip={q.data} />}
           {tab === 'notes' && <NotesTab trip={q.data} />}
           {tab === 'budget' && (

@@ -1,6 +1,7 @@
 import { Link, useParams } from 'react-router'
-import { ArrowLeft, BadgeCheck, ChevronRight, Coins, Earth, Info, Landmark, Languages, LoaderCircle, MapPin, Mountain, Ruler, Users } from 'lucide-react'
+import { ArrowLeft, BadgeCheck, BookOpen, ChevronRight, Coins, Earth, Info, Landmark, Languages, LoaderCircle, MapPin, Mountain, Ruler, Users } from 'lucide-react'
 import { Container } from '../components/layout/Container'
+import { ButtonLink } from '../components/ui/Button'
 import { Card, CardTitle } from '../components/ui/Card'
 import { CreditLine } from '../components/ui/CommonsImage'
 import { SmartImage } from '../components/ui/SmartImage'
@@ -103,7 +104,7 @@ function Cities({ code }: { code: string }) {
 }
 
 /** Country hero: the country's primary landmark photo, credited; a clean flag panel when none is available. */
-function Hero({ countryCode, countryName, landmark }: { countryCode: string; countryName: string; landmark: LandmarkProfile | null }) {
+export function CountryHero({ countryCode, countryName, landmark }: { countryCode: string; countryName: string; landmark: LandmarkProfile | null }) {
   const { t, lang } = useI18n()
   if (landmark?.image) {
     const label = landmark.primary ? landmarkName(landmark.primary, lang) : countryName
@@ -172,7 +173,7 @@ export function CountryPage() {
           return (
             <div className="space-y-5">
               <Card className="overflow-hidden">
-                <Hero countryCode={country.code} countryName={name} landmark={q.data.landmark} />
+                <CountryHero countryCode={country.code} countryName={name} landmark={q.data.landmark} />
                 <div className="flex flex-col gap-3 p-5 sm:flex-row sm:items-end sm:justify-between">
                   <div>
                     <Eyebrow icon={<Earth />}>{t(continentLabel[country.continent])}</Eyebrow>
@@ -182,6 +183,9 @@ export function CountryPage() {
                     </h1>
                     <p className="mt-1 text-sm text-ink-soft">{lang === 'zh' ? `${country.name.officialZh} · ${country.name.en}` : country.name.officialEn}</p>
                   </div>
+                  <ButtonLink to={`/guides/${country.code}`} variant="secondary" icon={<BookOpen className="size-4" />}>
+                    {t('country.openGuide')}
+                  </ButtonLink>
                 </div>
                 {q.data.landmark?.primary && (
                   <div className="border-t border-line px-5 py-3.5">

@@ -61,6 +61,8 @@ export type DayWeather = {
 export type PlanInput = {
   destination: {
     name: string
+    /** English / local Latin-script name, used when a multi-city name would otherwise mix scripts. */
+    nameEn?: string | null
     displayName: string
     countryCode: string | null
     latlng: [number, number]
@@ -94,6 +96,10 @@ export type VisitItem = {
   visitMin: number
   /** Straight-line distance from the previous stop; null for the first stop. Not a travel time. */
   legKm: number | null
+  /** Getting here from the previous stop: minutes and mode; 'routed' = from the road network (Geoapify), 'estimated' = from distance. */
+  travelMin?: number | null
+  travelMode?: 'walk' | 'drive'
+  travelSource?: 'routed' | 'estimated'
   /** A long visit (theme park, national park) that spans lunchtime — eat there. */
   includesLunch?: boolean
 }
@@ -140,5 +146,8 @@ export interface PlanningEngine {
   plan(input: PlanInput, candidates: Candidate[], weather: Weather): Plan
   regenerateDay(input: PlanInput, candidates: Candidate[], plan: Plan, dayIndex: number, variant: number): Plan
   /** Re-time days after a manual edit (new order / removed / added visits). */
-  reschedule(input: PlanInput, candidates: Candidate[], plan: Plan, visitsByDay: string[][]): Plan
+  reschedule(input: PlanInput, candidates: Candidate[], plan: Plan, visitsByDay: string[][], travel?: TravelLookup): Plan
 }
+
+/** Road travel between two candidates (by id), when known: driving minutes and road kilometres. */
+export type TravelLookup = (fromId: string, toId: string) => { min: number; km: number } | null

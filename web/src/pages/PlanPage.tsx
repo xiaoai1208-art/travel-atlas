@@ -8,6 +8,7 @@ import {
   Database,
   ExternalLink,
   Info,
+  Map as MapIcon,
   MapPin,
   Plus,
   RefreshCw,
@@ -34,6 +35,8 @@ import { categoryLabel, dayWarningLabel, paceLabel, planWarningLabel } from '../
 import { useApplyPlan, useDeletePlan, useEditPlan, usePlan, useRegenerateDay } from '../features/planner/queries'
 import { visitIds } from '../features/planner/types'
 import { cuisineLabel, readableHours } from '../features/places/poiLabels'
+import { DayChips, TravelMap } from '../features/map/TravelMap'
+import type { MapStop } from '../features/map/TravelMap'
 import type { MealItem, Place, PlanDay, PlanView, VisitItem } from '../features/planner/types'
 import { useI18n } from '../i18n/I18nProvider'
 import type { Lang } from '../i18n/I18nProvider'
@@ -135,7 +138,17 @@ function VisitRow({ view, dayIndex, item, index, count, edits }: { view: PlanVie
               <dd>{t('planner.plan.stayAbout', { n: item.visitMin })}</dd>
               <ProvenanceBadge kind="estimated" source={t('planner.plan.stayBasis')} />
             </div>
-            {item.legKm !== null && <dd>{t('planner.plan.leg', { km: formatNumber(item.legKm, lang, 1) })}</dd>}
+            {item.travelMin != null && item.travelMode ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <dd>
+                  {t(item.travelMode === 'walk' ? 'planner.plan.travelWalk' : 'planner.plan.travelDrive', { n: item.travelMin })}
+                  {item.legKm !== null && <span className="text-muted"> · {t('planner.plan.legShort', { km: formatNumber(item.legKm, lang, 1) })}</span>}
+                </dd>
+                <ProvenanceBadge kind="estimated" source={t(item.travelSource === 'routed' ? 'planner.plan.travelRouted' : 'planner.plan.travelRough')} />
+              </div>
+            ) : (
+              item.legKm !== null && <dd>{t('planner.plan.leg', { km: formatNumber(item.legKm, lang, 1) })}</dd>
+            )}
             <div className="flex flex-wrap items-center gap-1.5">
               <dt>{t('planner.plan.hours')}</dt>
               <dd>{t('data.unavailable')}</dd>
@@ -420,6 +433,7 @@ function PlanBody({ view }: { view: PlanView }) {
               ))}
             </ul>
           )}
+          <PlanMap view={view} />
           {plan.days.map((d, i) => (
             <DaySection key={d.date} view={view} day={d} index={i} edits={edits} />
           ))}
@@ -486,6 +500,39 @@ function PlanBody({ view }: { view: PlanView }) {
         onConfirm={() => del.mutate(view.id, { onSuccess: () => navigate('/planner') })}
       />
     </Container>
+  )
+}
+
+/** The plan on a map, one day at a time (all days on request). */
+function PlanMap({ view }: { view: PlanView }) {
+  const { t, lang } = useI18n()
+  const [day, setDay] = useState<number | null>(1)
+  const stops: MapStop[] = view.plan.days.flatMap((d, di) => {
+    let n = 0
+    return d.items.flatMap((item, ii): MapStop[] => {
+      if (item.kind === 'visit') {
+        const p = view.places[item.candidateId]
+        if (!p) return []
+        n++
+        return [{ id: `${di}-${ii}`, latlng: p.latlng, label: String(n), title: nameOf(p, lang), subtitle: `${item.start}–${item.end}`, kind: 'visit', day: di + 1, image: p.image?.url ?? null }]
+      }
+      if (item.kind === 'meal' && item.suggestionId) {
+        const p = view.places[item.suggestionId]
+        if (!p) return []
+        return [{ id: `${di}-${ii}`, latlng: p.latlng, label: '', title: nameOf(p, lang), subtitle: `${t(item.meal === 'lunch' ? 'planner.plan.lunch' : 'planner.plan.dinner')} · ${item.start}`, kind: 'meal', day: di + 1 }]
+      }
+      return []
+    })
+  })
+  if (stops.length === 0) return null
+  const days = [...new Set(stops.map((s) => s.day))]
+  const shown = day === null ? stops.map((s) => ({ ...s, label: String(s.day) })) : stops
+  return (
+    <Card className="p-5">
+      <CardTitle icon={<MapIcon />}>{t('map.title')}</CardTitle>
+      <DayChips days={days} value={day} onChange={setDay} />
+      <TravelMap stops={shown} activeDay={day} height={360} />
+    </Card>
   )
 }
 

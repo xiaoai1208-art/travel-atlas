@@ -12,6 +12,7 @@ import type { TripPhase } from '../features/trips/phase'
 import { useTrips } from '../features/trips/queries'
 import type { TripSummary } from '../features/trips/types'
 import { useI18n } from '../i18n/I18nProvider'
+import { useLocalizedTripText } from '../features/trips/useLocalized'
 import type { MessageKey } from '../i18n/zh'
 
 const SECTIONS: Array<{ phase: TripPhase; title: MessageKey }> = [
@@ -26,6 +27,7 @@ function Summary({ trips }: { trips: TripSummary[] }) {
   const days = trips.reduce((s, x) => s + x.dayCount, 0)
   const next = trips.filter((x) => tripPhase(x) !== 'completed').sort((a, b) => a.startDate.localeCompare(b.startDate))[0]
   const cd = next ? tripCountdown(next) : null
+  const nextName = useLocalizedTripText(next?.name ?? '', next?.destinationName ?? '', next?.countryCode ?? null).name
   return (
     <div className="mb-6 grid grid-cols-2 gap-2.5 md:grid-cols-4">
       <StatTile label={t('trips.stat.trips')} value={<span className="inline-flex items-center gap-1"><Briefcase className="size-3.5" />{trips.length}</span>} />
@@ -35,7 +37,7 @@ function Summary({ trips }: { trips: TripSummary[] }) {
         label={t('trips.stat.next')}
         emphasis={!!next}
         value={next && cd ? <span className="inline-flex items-center gap-1"><Plane className="size-3.5" />{t(cd.key, { n: cd.n, total: cd.total ?? 0 })}</span> : t('trips.stat.noNext')}
-        hint={next?.name}
+        hint={next ? nextName : undefined}
       />
     </div>
   )

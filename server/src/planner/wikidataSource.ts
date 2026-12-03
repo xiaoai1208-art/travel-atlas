@@ -1,6 +1,6 @@
 import type { ProviderFetcher } from '../providers/fetcher.js'
 import { searchIds } from '../services/landmarks.js'
-import { commonsCredits, fileNameFromWikidataUrl, parseWktPoint, sparql, toCommonsImage } from '../services/wikimedia.js'
+import { commonsCredits, fileNameFromWikidataUrl, parseWktPoint, sparql, toCommonsImage, zhSimplifiedTitles } from '../services/wikimedia.js'
 import type { Credit } from '../services/wikimedia.js'
 import { isUsableImageFile } from '../services/landmarks.js'
 import { classify, groupsFor, SEARCH_GROUPS } from './categories.js'
@@ -35,7 +35,7 @@ export async function describe(fetcher: ProviderFetcher, qids: string[], centre:
     const query = `
 SELECT ?i (SAMPLE(?sl) AS ?sitelinks) (GROUP_CONCAT(DISTINCT ?t; separator=" ") AS ?types) (SAMPLE(?coord) AS ?c)
        (SAMPLE(?img) AS ?image) (SAMPLE(?web) AS ?website) (SAMPLE(?addr) AS ?address)
-       (SAMPLE(?en) AS ?nameEn) (SAMPLE(?zhHans) AS ?nameZhHans) (SAMPLE(?zhCn) AS ?nameZhCn) (SAMPLE(?zh) AS ?nameZh)
+       (SAMPLE(?en) AS ?nameEn) (SAMPLE(?zhHans) AS ?nameZhHans) (SAMPLE(?zhCn) AS ?nameZhCn)
        (SAMPLE(?dEn) AS ?descEn) (SAMPLE(?dZh) AS ?descZh) (SAMPLE(?wEn) AS ?wikiEn) (SAMPLE(?wZh) AS ?wikiZh)
        (SAMPLE(?whsFlag) AS ?whs) (SAMPLE(?disFlag) AS ?dis)
 WHERE {
@@ -49,9 +49,8 @@ WHERE {
   OPTIONAL { ?i rdfs:label ?en FILTER(LANG(?en) = "en") }
   OPTIONAL { ?i rdfs:label ?zhHans FILTER(LANG(?zhHans) = "zh-hans") }
   OPTIONAL { ?i rdfs:label ?zhCn FILTER(LANG(?zhCn) = "zh-cn") }
-  OPTIONAL { ?i rdfs:label ?zh FILTER(LANG(?zh) = "zh") }
   OPTIONAL { ?i schema:description ?dEn FILTER(LANG(?dEn) = "en") }
-  OPTIONAL { ?i schema:description ?dZh FILTER(LANG(?dZh) = "zh") }
+  OPTIONAL { ?i schema:description ?dZh FILTER(LANG(?dZh) = "zh-hans" || LANG(?dZh) = "zh-cn") }
   OPTIONAL { ?wEn schema:about ?i ; schema:isPartOf <https://en.wikipedia.org/> }
   OPTIONAL { ?wZh schema:about ?i ; schema:isPartOf <https://zh.wikipedia.org/> }
   BIND(EXISTS { ?i wdt:P1435 wd:Q9259 } AS ?whsFlag)
@@ -68,7 +67,8 @@ GROUP BY ?i`
       const cls = classify(typeIds)
       if (!cls.known) continue
       const nameEn = r.nameEn?.value ?? null
-      const nameZh = r.nameZhHans?.value ?? r.nameZhCn?.value ?? r.nameZh?.value ?? null
+      // Simplified Chinese only: the bare "zh" label is often Traditional; without a Simplified name, English is used.
+      const nameZh = r.nameZhHans?.value ?? r.nameZhCn?.value ?? null
       if (!nameEn && !nameZh) continue
       const file = r.image?.value ? fileNameFromWikidataUrl(r.image.value) : null
       out.push({
@@ -90,6 +90,17 @@ GROUP BY ?i`
         visitMin: cls.visitMin,
         distanceFromCentreKm: Math.round(haversineKm(centre, latlng) * 10) / 10,
       })
+    }
+  }
+  // Items with a Chinese Wikipedia article but no Simplified label: use the article title, converted.
+  const missing = out.filter((c) => !c.name.zh && c.wikipedia.zh)
+  if (missing.length) {
+    try {
+      const titleOf = (u: string) => decodeURIComponent(u.split('/wiki/')[1] ?? '').replace(/_/g, ' ')
+      const conv = await zhSimplifiedTitles(fetcher, missing.map((c) => titleOf(c.wikipedia.zh!)))
+      for (const c of missing) c.name.zh = conv.get(titleOf(c.wikipedia.zh!)) ?? null
+    } catch {
+      // keep the English name
     }
   }
   return out

@@ -184,3 +184,74 @@ export async function wikipediaSummary(fetcher: ProviderFetcher, lang: 'zh' | 'e
     throw e
   }
 }
+
+const stripDisambiguation = (t: string) => t.replace(/\s*[（(][^）)]*[）)]\s*$/, '').trim()
+
+/**
+ * Simplified-Chinese forms of zh.wikipedia article titles. Chinese Wikipedia stores one article for
+ * both scripts and converts between them itself, so "雷克雅維克" comes back as "雷克雅未克".
+ * Disambiguation suffixes such as "（冰岛）" are dropped. Titles without an article are left out.
+ */
+export async function zhSimplifiedTitles(fetcher: ProviderFetcher, titles: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>()
+  const unique = [...new Set(titles.filter(Boolean))]
+  for (let i = 0; i < unique.length; i += 50) {
+    const chunk = unique.slice(i, i + 50)
+    const url =
+      'https://zh.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&redirects=1&prop=info&inprop=varianttitles&titles=' +
+      encodeURIComponent(chunk.join('|'))
+    const res = await fetcher.fetchJson<{
+      query?: {
+        normalized?: Array<{ from: string; to: string }>
+        redirects?: Array<{ from: string; to: string }>
+        pages?: Array<{ title: string; missing?: boolean; varianttitles?: Record<string, string> }>
+      }
+    }>('wikipedia', { url })
+    const q = res.data.query ?? {}
+    const norm = new Map((q.normalized ?? []).map((n) => [n.from, n.to]))
+    const redir = new Map((q.redirects ?? []).map((n) => [n.from, n.to]))
+    const pages = new Map((q.pages ?? []).filter((p) => !p.missing).map((p) => [p.title, p]))
+    for (const t of chunk) {
+      const n = norm.get(t) ?? t
+      const page = pages.get(redir.get(n) ?? n)
+      if (!page) continue
+      const cn = page.varianttitles?.['zh-cn'] ?? page.varianttitles?.['zh-hans']
+      if (cn) out.set(t, stripDisambiguation(cn))
+    }
+  }
+  return out
+}
+
+/**
+ * Display names for Wikidata items: Chinese in Simplified script (Wikidata's zh-hans / zh-cn label,
+ * else the item's Chinese Wikipedia title converted to Simplified), and English. null when none exists.
+ */
+export async function itemNames(fetcher: ProviderFetcher, qids: string[]): Promise<Map<string, { zh: string | null; en: string | null }>> {
+  const out = new Map<string, { zh: string | null; en: string | null }>()
+  const unique = [...new Set(qids.filter((q) => /^Q\d+$/.test(q)))]
+  const needWiki = new Map<string, string>()
+  for (let i = 0; i < unique.length; i += 50) {
+    const chunk = unique.slice(i, i + 50)
+    const url =
+      'https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=labels%7Csitelinks&sitefilter=zhwiki&languages=zh-hans%7Czh-cn%7Cen&ids=' +
+      chunk.join('%7C')
+    const res = await fetcher.fetchJson<{
+      entities?: Record<string, { labels?: Record<string, { value: string }>; sitelinks?: Record<string, { title: string }> }>
+    }>('wikidata', { url })
+    for (const qid of chunk) {
+      const e = res.data.entities?.[qid]
+      const zh = e?.labels?.['zh-hans']?.value ?? e?.labels?.['zh-cn']?.value ?? null
+      out.set(qid, { zh, en: e?.labels?.en?.value ?? null })
+      const wiki = e?.sitelinks?.zhwiki?.title
+      if (!zh && wiki) needWiki.set(qid, wiki)
+    }
+  }
+  if (needWiki.size) {
+    const conv = await zhSimplifiedTitles(fetcher, [...needWiki.values()])
+    for (const [qid, title] of needWiki) {
+      const zh = conv.get(title)
+      if (zh) out.set(qid, { ...out.get(qid)!, zh })
+    }
+  }
+  return out
+}

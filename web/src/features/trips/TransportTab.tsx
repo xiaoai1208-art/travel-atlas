@@ -11,10 +11,13 @@ import { cn } from '../../lib/cn'
 import { formatDate, formatNumber } from '../../lib/format'
 import { haversineKm } from '../../lib/geo'
 import { patchActivity } from './queries'
+import { useActivityLocalizer } from './useLocalized'
 import type { Activity, TransportMode, TripDetail } from './types'
 
 type RouteMode = 'walk' | 'transit' | 'drive' | 'bicycle'
-type RouteResponse = { configured: false } | { configured: true; route: { mode: RouteMode; distanceM: number; timeS: number } | { mode: RouteMode; unavailable: true } }
+type RouteResponse =
+  | { configured: false }
+  | { configured: true; route: { mode: RouteMode; distanceM: number | null; timeS: number; source: 'geoapify' | 'transitous'; via?: string } | { mode: RouteMode; unavailable: true } }
 
 const MODES: Array<{ mode: RouteMode; icon: LucideIcon; label: MessageKey; saveAs: TransportMode }> = [
   { mode: 'walk', icon: Footprints, label: 'transport.walk', saveAs: 'walk' },
@@ -52,7 +55,17 @@ function RouteResult({ from, to, mode }: { from: [number, number]; to: [number, 
   if ('unavailable' in r) return <span className="text-[11px] text-muted">{t(mode === 'transit' ? 'transport.noTransit' : 'transport.noRoute')}</span>
   return (
     <span className="text-sm font-bold text-ink">
-      {minutes(r.timeS, t)} <span className="text-[11px] font-normal text-ink-soft">· {formatNumber(r.distanceM / 1000, lang, 1)} km</span>
+      {minutes(r.timeS, t)}
+      {r.distanceM !== null && <span className="text-[11px] font-normal text-ink-soft"> · {formatNumber(r.distanceM / 1000, lang, 1)} km</span>}
+      {r.via && <span className="block text-[11px] font-normal text-ink-soft">{t('transport.via', { lines: r.via })}</span>}
+      {r.source === 'transitous' && (
+        <span className="block text-[10px] font-normal text-muted">
+          {t('transport.transitous')}{' '}
+          <a href="https://transitous.org/sources/" target="_blank" rel="noreferrer" className="underline hover:text-ink-soft">
+            {t('transport.transitousSources')}
+          </a>
+        </span>
+      )}
     </span>
   )
 }
@@ -61,6 +74,7 @@ function RouteResult({ from, to, mode }: { from: [number, number]; to: [number, 
 function Leg({ trip, from, to }: { trip: TripDetail; from: Activity; to: Activity }) {
   const { t, lang } = useI18n()
   const qc = useQueryClient()
+  const loc = useActivityLocalizer(trip.days)
   const straight = haversineKm(from.latlng!, to.latlng!)
   const suggested: RouteMode = straight <= 1.5 ? 'walk' : 'drive'
   const [mode, setMode] = useState<RouteMode>((to.transportMode && fromSaved[to.transportMode]) || suggested)
@@ -72,9 +86,9 @@ function Leg({ trip, from, to }: { trip: TripDetail; from: Activity; to: Activit
   return (
     <li className="rounded-xl border border-line bg-surface p-3">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-ink-soft">
-        <span className="min-w-0 truncate font-medium text-ink">{from.placeName ?? from.title}</span>
+        <span className="min-w-0 truncate font-medium text-ink">{loc.placeName(from) ?? loc.title(from)}</span>
         <span aria-hidden>→</span>
-        <span className="min-w-0 truncate font-medium text-ink">{to.placeName ?? to.title}</span>
+        <span className="min-w-0 truncate font-medium text-ink">{loc.placeName(to) ?? loc.title(to)}</span>
         <span className="text-[11px] text-muted">{t('transport.straight', { km: formatNumber(straight, lang, 1) })}</span>
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-1.5">

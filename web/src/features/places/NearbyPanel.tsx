@@ -9,7 +9,7 @@ import { useI18n } from '../../i18n/I18nProvider'
 import { useAssistantStatus } from '../assistant/queries'
 import type { Place } from '../planner/types'
 import { PlaceLinks, descOf, nameOf } from './PlaceCards'
-import { cuisineLabel, poiType, readableHours } from './poiLabels'
+import { cuisineLabel, poiType, readableHours, reviewsUrl } from './poiLabels'
 import { useAiPicks, usePois } from './queries'
 import type { PlaceTarget } from './queries'
 import type { AiPicksResult, Poi, PoiKind } from './types'
@@ -59,6 +59,9 @@ function PoiRow({ p, action }: { p: Poi; action?: ReactNode }) {
             <Phone className="size-3" /> {p.phone}
           </a>
         )}
+        <a href={reviewsUrl(p.name, p.address)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 font-bold text-forest-700 underline hover:text-ink">
+          <Star className="size-3" /> {t('nearby.reviews')}
+        </a>
         {p.osmUrl && (
           <a href={p.osmUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 underline hover:text-ink-soft">
             OpenStreetMap <ExternalLink className="size-3" />
@@ -191,7 +194,7 @@ function KindList({
   const runAi = () =>
     ai.mutate({ kind, lang }, { onSuccess: onResult })
 
-  if (q.isPending) return <LoadingState label={t('nearby.loading')} />
+  if (q.isPending) return <LoadingState slow label={t('nearby.loading')} />
   if (q.isError) return <ErrorState message={q.error.message} onRetry={() => q.refetch()} />
 
   return (

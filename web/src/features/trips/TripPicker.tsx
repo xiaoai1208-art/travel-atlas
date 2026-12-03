@@ -4,6 +4,7 @@ import { SelectField } from '../../components/ui/Field'
 import { useI18n } from '../../i18n/I18nProvider'
 import { todayIso } from '../../lib/format'
 import { useTrips } from './queries'
+import { useLocalizedTripText } from './useLocalized'
 import type { TripSummary } from './types'
 
 /** Default trip: the next or current one, otherwise the most recent. */
@@ -28,14 +29,17 @@ export function useSelectedTrip() {
   return { trips, selected, select: (id: string) => setParams({ trip: id }, { replace: true }) }
 }
 
+function TripOption({ trip }: { trip: TripSummary }) {
+  const text = useLocalizedTripText(trip.name, trip.destinationName, trip.countryCode)
+  return <option value={trip.id}>{text.name}</option>
+}
+
 export function TripPicker({ trips, value, onChange }: { trips: TripSummary[]; value: string; onChange: (id: string) => void }) {
   const { t } = useI18n()
   return (
     <SelectField label={t('budget.chooseTrip')} value={value} onChange={(e) => onChange(e.target.value)} wrapperClassName="max-w-xs">
       {trips.map((trip) => (
-        <option key={trip.id} value={trip.id}>
-          {trip.name}
-        </option>
+        <TripOption key={trip.id} trip={trip} />
       ))}
     </SelectField>
   )

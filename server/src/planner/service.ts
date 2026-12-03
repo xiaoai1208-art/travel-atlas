@@ -5,10 +5,12 @@ import type { ProviderFetcher } from '../providers/fetcher.js'
 import { createActivity, createTrip, deleteTrip, MAX_TRIP_DAYS } from '../repos/trips.js'
 import type { ActivityInput } from '../repos/trips.js'
 import { datesBetween, engines, ruleEngine, scoreCandidate } from './ruleEngine.js'
-import type { Candidate, DayWarning, MealItem, Plan, PlanInput, PlanItem, VisitItem, Weather } from './types.js'
+import type { Candidate, DayWarning, MealItem, Plan, PlanInput, PlanItem, TravelLookup, VisitItem, Weather } from './types.js'
 import { forecastFor } from './weather.js'
 import { attachImages, fetchCandidates } from './wikidataSource.js'
 import { fetchFoodCandidates, fetchFoodNearDays } from './geoapifyFood.js'
+import { routeMatrix } from '../services/routing.js'
+import { orderDay } from './ruleEngine.js'
 
 type Row = { id: string; engine: string; input: string; candidates: string; plan: string; trip_id: string | null; created_at: string; updated_at: string }
 
@@ -146,6 +148,56 @@ async function withLocalFood(fetcher: ProviderFetcher, input: PlanInput, candida
   return { ...plan, days }
 }
 
+/**
+ * Use real road travel: for each day, one route matrix (Geoapify) between its stops; reorder the
+ * stops by travel time (unless the user set the order) and reschedule with real leg times.
+ * Optional — without a key or if the service fails, the straight-line estimate stays.
+ */
+async function withRealTravel(
+  fetcher: ProviderFetcher,
+  input: PlanInput,
+  candidates: Candidate[],
+  plan: Plan,
+  opts: { dayIndices?: number[]; reorder: boolean },
+): Promise<Plan> {
+  const byId = new Map(candidates.map((c) => [c.id, c]))
+  const table = new Map<string, { min: number; km: number }>()
+  const idx = opts.dayIndices ?? plan.days.map((_, i) => i)
+  const order: string[][] = plan.days.map((d) => d.items.filter((i): i is VisitItem => i.kind === 'visit').map((i) => i.candidateId))
+  for (const i of idx) {
+    const stops = order[i].map((id) => byId.get(id)).filter((c): c is Candidate => !!c)
+    if (stops.length < 2) continue
+    try {
+      const m = await routeMatrix(fetcher, stops.map((c) => c.latlng))
+      stops.forEach((a, x) => stops.forEach((b, y) => {
+        const cell = m[x]?.[y]
+        if (cell && x !== y) table.set(`${a.id}>${b.id}`, cell)
+      }))
+    } catch {
+      return plan // optional extra: keep the estimate
+    }
+    if (opts.reorder) {
+      const cost = (a: Candidate, b: Candidate) => table.get(`${a.id}>${b.id}`)?.min ?? Number.POSITIVE_INFINITY
+      const centre = input.destination.latlng
+      const seg = plan.days[i].segment
+      const start = seg !== undefined && input.segments?.[seg] ? input.segments[seg].destination.latlng : centre
+      order[i] = orderDay(stops, start, cost).map((c) => c.id)
+    }
+  }
+  if (table.size === 0) return plan
+  const travel: TravelLookup = (a, b) => table.get(`${a}>${b}`) ?? null
+  const sub: Plan = { ...plan, days: idx.map((i) => plan.days[i]) }
+  const redone = ruleEngine.reschedule(input, candidates, sub, idx.map((i) => order[i]), travel)
+  const days = [...plan.days]
+  idx.forEach((orig, k) => {
+    const before = plan.days[orig]
+    const keep: DayWarning[] = before.warnings.filter((w) => w === 'trimmed' || w === 'city_transfer')
+    const d = redone.days[k]
+    days[orig] = { ...d, segment: before.segment, warnings: [...keep, ...d.warnings.filter((w) => !keep.includes(w))] }
+  })
+  return { ...plan, days }
+}
+
 export async function createPlan(db: DB, fetcher: ProviderFetcher, input: PlanInput, opts: CreateOptions = {}): Promise<PlanView> {
   if (input.endDate < input.startDate) throw new AppError(400, 'invalid_dates', 'The return date must be on or after the departure date.')
   if (datesBetween(input.startDate, input.endDate).length > Math.min(MAX_TRIP_DAYS, 30))
@@ -192,7 +244,8 @@ export async function createPlan(db: DB, fetcher: ProviderFetcher, input: PlanIn
     if (sub.boostIds?.length) input.boostIds = [...(input.boostIds ?? []), ...sub.boostIds]
   }
   const candidates = [...pool.values()]
-  const plan: Plan = await withLocalFood(fetcher, input, candidates, { engine: { id: ruleEngine.id, version: ruleEngine.version }, days, warnings: [...warnings], bufferMin })
+  const withFood = await withLocalFood(fetcher, input, candidates, { engine: { id: ruleEngine.id, version: ruleEngine.version }, days, warnings: [...warnings], bufferMin })
+  const plan: Plan = await withRealTravel(fetcher, input, candidates, withFood, { reorder: true })
   await withImages(fetcher, input, candidates, plan)
   const id = randomUUID()
   save(db, { id, engine: ruleEngine.id, input: JSON.stringify(input), candidates: JSON.stringify(candidates), plan: JSON.stringify(plan), trip_id: null })
@@ -240,7 +293,13 @@ export async function regenerateDay(db: DB, fetcher: ProviderFetcher, id: string
   const next = engine.regenerateDay(sub, subCands, subPlan, dayIdx.indexOf(dayIndex), variant)
   const days = [...plan.days]
   dayIdx.forEach((orig, k) => (days[orig] = next.days[k]))
-  const merged = await withLocalFood(fetcher, input, candidates, restoreSegments(plan, { ...plan, days }), [dayIndex])
+  const merged = await withRealTravel(
+    fetcher,
+    input,
+    candidates,
+    await withLocalFood(fetcher, input, candidates, restoreSegments(plan, { ...plan, days }), [dayIndex]),
+    { dayIndices: [dayIndex], reorder: true },
+  )
   await withImages(fetcher, input, candidates, merged)
   save(db, { ...row, candidates: JSON.stringify(candidates), plan: JSON.stringify(merged) })
   return getPlan(db, id)
@@ -249,7 +308,14 @@ export async function regenerateDay(db: DB, fetcher: ProviderFetcher, id: string
 export async function editPlan(db: DB, fetcher: ProviderFetcher, id: string, visitsByDay: string[][]): Promise<PlanView> {
   const { row, engine, input, candidates, plan } = load(db, id)
   if (visitsByDay.length !== plan.days.length) throw new AppError(400, 'invalid_days', 'One list of places per day is required')
-  const next = await withLocalFood(fetcher, input, candidates, restoreSegments(plan, engine.reschedule(input, candidates, plan, visitsByDay)))
+  // The user set this order: keep it, only use real travel times.
+  const next = await withRealTravel(
+    fetcher,
+    input,
+    candidates,
+    await withLocalFood(fetcher, input, candidates, restoreSegments(plan, engine.reschedule(input, candidates, plan, visitsByDay))),
+    { reorder: false },
+  )
   await withImages(fetcher, input, candidates, next)
   save(db, { ...row, candidates: JSON.stringify(candidates), plan: JSON.stringify(next) })
   return getPlan(db, id)
@@ -257,7 +323,8 @@ export async function editPlan(db: DB, fetcher: ProviderFetcher, id: string, vis
 
 const TEXT = {
   zh: {
-    trip: (d: string) => `${d}行程`,
+    // "槟城行程", but an all-English name is left as it is rather than mixed with Chinese.
+    trip: (d: string) => (/[\u3400-\u9fff]/.test(d) ? `${d}行程` : d),
     notes: (date: string) => `由智能行程规划（规则引擎，非 AI）于 ${date} 生成，景点来自 Wikidata，餐厅来自 Wikidata 与 OpenStreetMap（Geoapify）。停留时间是按地点类型估计的，开放时间与费用未核实，出发前请确认。`,
     lunch: '午餐',
     dinner: '晚餐',
@@ -269,6 +336,8 @@ const TEXT = {
     noMeal: '附近没有可靠的餐厅数据，请自行选择用餐地点。',
     restNote: '规划器安排的休息时间。',
     km: (km: number) => `距离上一站直线约 ${km} km（不是交通时间）。`,
+    travel: (mode: 'walk' | 'drive', min: number, routed: boolean) =>
+      `从上一站${mode === 'walk' ? '步行' : '打车 / 开车'}约 ${min} 分钟（${routed ? '按路网估算' : '按距离粗估'}，不含等车与拥堵）。`,
   },
   en: {
     trip: (d: string) => `${d} trip`,
@@ -283,6 +352,8 @@ const TEXT = {
     noMeal: 'No reliable restaurant data nearby — choose a place yourself.',
     restNote: 'Break scheduled by the planner.',
     km: (km: number) => `About ${km} km in a straight line from the previous stop (not a travel time).`,
+    travel: (mode: 'walk' | 'drive', min: number, routed: boolean) =>
+      `About ${min} min ${mode === 'walk' ? 'on foot' : 'by taxi / car'} from the previous stop (${routed ? 'road-network estimate' : 'rough estimate from distance'}, no waiting or traffic).`,
   },
 }
 
@@ -313,7 +384,13 @@ function activityFor(item: PlanItem, byId: Map<string, Candidate>, lang: 'zh' | 
       durationMin: v.visitMin,
       durationProvenance: 'estimated',
       costProvenance: 'unavailable',
-      notes: [tx.hours, v.legKm !== null ? tx.km(v.legKm) : ''].filter(Boolean).join('\n'),
+      notes: [
+        tx.hours,
+        v.travelMin != null && v.travelMode ? tx.travel(v.travelMode, v.travelMin, v.travelSource === 'routed') : v.legKm !== null ? tx.km(v.legKm) : '',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      ...(v.travelMode ? { transportMode: v.travelMode === 'walk' ? ('walk' as const) : ('taxi' as const) } : {}),
     }
   }
   if (item.kind === 'meal') {

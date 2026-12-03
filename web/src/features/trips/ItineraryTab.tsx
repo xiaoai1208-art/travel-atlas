@@ -16,6 +16,7 @@ import type { ActivityDraft } from './ActivityEditor'
 import { patchDayNotes, patchTripNotes, useAddActivity, useDeleteActivity, useMoveActivity } from './queries'
 import { SaveIndicator } from './SaveIndicator'
 import type { Activity, TripDay, TripDetail } from './types'
+import { useActivityLocalizer } from './useLocalized'
 
 export function dayLabel(day: Pick<TripDay, 'dayIndex' | 'date'>, lang: 'zh' | 'en', t: ReturnType<typeof useI18n>['t']) {
   return `${t('trip.dayN', { n: day.dayIndex + 1 })} · ${formatDate(day.date, lang, { month: 'long', day: 'numeric', weekday: 'short' })}`
@@ -29,6 +30,7 @@ function ActivityRow({ trip, day, activity, index }: { trip: TripDetail; day: Tr
   const [editing, setEditing] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const count = day.activities.length
+  const loc = useActivityLocalizer(trip.days)
 
   const meta = [
     activity.transportMode ? t(transportLabel[activity.transportMode]) : null,
@@ -41,16 +43,16 @@ function ActivityRow({ trip, day, activity, index }: { trip: TripDetail; day: Tr
       <div className="flex gap-4">
         <div className="w-12 shrink-0 pt-0.5 text-sm font-bold text-ink">{activity.startTime ?? <span className="text-muted">--:--</span>}</div>
         <div className="min-w-0 flex-1">
-          <div className="font-bold text-ink">{activity.title}</div>
+          <div className="font-bold text-ink">{loc.title(activity)}</div>
           {meta.length > 0 && <div className="mt-0.5 text-xs text-ink-soft">{meta.join(' · ')}</div>}
           {(activity.placeName || activity.address) && (
             <div className="mt-0.5 flex items-start gap-1 text-xs text-ink-soft">
               <MapPin className="mt-0.5 size-3 shrink-0" aria-hidden />
-              <span>{[activity.placeName, activity.address].filter(Boolean).join(' · ')}</span>
+              <span>{[loc.placeName(activity), activity.address].filter(Boolean).join(' · ')}</span>
             </div>
           )}
           {activity.description && <p className="mt-1 text-xs whitespace-pre-line text-ink-soft">{activity.description}</p>}
-          {activity.notes && <p className="mt-1 text-xs whitespace-pre-line text-ink">{activity.notes}</p>}
+          {activity.notes && <p className="mt-1 text-xs whitespace-pre-line text-ink">{loc.notes(activity.notes)}</p>}
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             {activity.sourceProvider ? <ProvenanceBadge kind="verified" source={activity.sourceProvider} /> : <ProvenanceBadge kind="user" />}
             {activity.durationMin !== null && activity.durationProvenance === 'estimated' && <ProvenanceBadge kind="estimated" />}

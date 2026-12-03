@@ -48,3 +48,10 @@ test('AI picks keep only ids from the real list', async () => {
   assert.equal(r.mustTry[0].name, 'Char kway teow')
   assert.equal(r.summary, 'Food town.')
 })
+
+test('multi-city names are all Chinese or all English, never mixed', async () => {
+  const { joinNames } = await import('../src/assistant/service.ts')
+  assert.equal(joinNames([{ name: '雷克雅未克', nameEn: 'Reykjavík' }, { name: '阿克雷里', nameEn: 'Akureyri' }], 'zh'), '雷克雅未克 · 阿克雷里')
+  assert.equal(joinNames([{ name: '雷克雅未克', nameEn: 'Reykjavík' }, { name: 'Höfn', nameEn: 'Höfn' }, { name: 'Akureyri' }], 'zh'), 'Reykjavík · Höfn · Akureyri')
+  assert.equal(joinNames([{ name: '东京', nameEn: 'Tokyo' }, { name: '京都', nameEn: 'Kyoto' }], 'en'), 'Tokyo · Kyoto')
+})

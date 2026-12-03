@@ -5,6 +5,7 @@ import { COUNTRY_DATA_SOURCE, countries, getCountry } from '../data/countries.js
 import { AppError } from '../lib/errors.js'
 import { getCountryMedia, getPopularCities } from '../services/countryMedia.js'
 import { getWeather } from '../services/weather.js'
+import { countryEssentials, monthlyClimate } from '../services/essentials.js'
 import { countryAttractions, countryDishes } from '../services/countryPlaces.js'
 import { wikipediaSummary } from '../services/wikimedia.js'
 import { getProfile, listProfiles } from '../services/landmarks.js'
@@ -97,11 +98,28 @@ export function exploreRoutes(ctx: AppContext) {
   const weatherQuery = z.object({
     lat: z.coerce.number().min(-90).max(90),
     lng: z.coerce.number().min(-180).max(180),
+    days: z.coerce.number().int().min(1).max(16).optional(),
   })
+
+  /** Emergency numbers, plugs, voltage, driving side and calling code (Wikidata). */
+  r.get('/countries/:code/essentials', async (c) => {
+    const country = requireCountry(c.req.param('code'))
+    const qid = (await getCountryMedia(ctx.fetcher)).get(country.code)?.wikidataId
+    if (!qid) throw new AppError(404, 'not_found', 'No Wikidata item for this country')
+    return c.json(await countryEssentials(ctx.fetcher, qid))
+  })
+
+  /** Typical weather per month from three years of observations; null when unavailable. */
+  r.get('/climate', async (c) => {
+    const parsed = weatherQuery.safeParse(c.req.query())
+    if (!parsed.success) throw new AppError(400, 'invalid_query', 'lat and lng must be valid coordinates')
+    return c.json({ climate: await monthlyClimate(ctx.fetcher, parsed.data.lat, parsed.data.lng) })
+  })
+
   r.get('/weather', async (c) => {
     const parsed = weatherQuery.safeParse(c.req.query())
     if (!parsed.success) throw new AppError(400, 'invalid_query', 'lat and lng must be valid coordinates')
-    return c.json(await getWeather(ctx.fetcher, parsed.data.lat, parsed.data.lng))
+    return c.json(await getWeather(ctx.fetcher, parsed.data.lat, parsed.data.lng, parsed.data.days))
   })
 
   return r

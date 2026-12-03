@@ -10,6 +10,7 @@ import { formatMoney } from '../../lib/format'
 import type { LandmarkProfile } from '../explore/types'
 import { useDeleteTrip } from './queries'
 import { tripCountdown, tripPhase, phaseLabel } from './phase'
+import { useLocalizedTripText } from './useLocalized'
 import type { TripSummary } from './types'
 
 export function TripCard({ trip, landmark }: { trip: TripSummary; landmark: LandmarkProfile | undefined }) {
@@ -18,13 +19,14 @@ export function TripCard({ trip, landmark }: { trip: TripSummary; landmark: Land
   const [confirm, setConfirm] = useState(false)
   const phase = tripPhase(trip)
   const cd = tripCountdown(trip)
+  const text = useLocalizedTripText(trip.name, trip.destinationName, trip.countryCode)
 
   return (
     <article className="relative overflow-hidden rounded-card border border-line bg-surface shadow-card">
       <SmartImage
         variant="card"
         image={landmark?.image ?? null}
-        alt={trip.destinationName}
+        alt={text.destination}
         fallback={trip.countryCode ? <Flag code={trip.countryCode} className="!h-10 !w-14" /> : <MapPin className="size-6" />}
       />
       <IconButton label={t('action.delete')} tone="danger" className="absolute top-2 right-2" onClick={() => setConfirm(true)}>
@@ -42,11 +44,11 @@ export function TripCard({ trip, landmark }: { trip: TripSummary; landmark: Land
         </div>
         <h3 className="mt-2 text-lg font-medium text-ink">
           <Link to={`/trips/${trip.id}`} className="hover:underline">
-            {trip.name}
+            {text.name}
           </Link>
         </h3>
         <p className="mt-1 flex items-center gap-1 text-xs text-ink-soft">
-          <MapPin className="size-3.5" aria-hidden /> {trip.destinationName}
+          <MapPin className="size-3.5" aria-hidden /> {text.destination}
         </p>
         <p className="mt-0.5 flex items-center gap-1 text-xs text-ink-soft">
           <CalendarDays className="size-3.5" aria-hidden /> {trip.startDate} → {trip.endDate}
@@ -64,7 +66,7 @@ export function TripCard({ trip, landmark }: { trip: TripSummary; landmark: Land
       <ConfirmDialog
         open={confirm}
         title={t('trip.deleteTitle')}
-        message={t('trip.deleteMessage', { name: trip.name })}
+        message={t('trip.deleteMessage', { name: text.name })}
         confirmLabel={t('action.delete')}
         busy={del.isPending}
         onCancel={() => setConfirm(false)}

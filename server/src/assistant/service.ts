@@ -12,7 +12,7 @@ import { getPopularCities } from '../services/countryMedia.js'
 import { searchCities } from '../services/geocode.js'
 import { completeJson } from './llm.js'
 import type { LlmMessage } from './llm.js'
-import { boostPrompt, boostSchema, recommendPrompt, recommendSchema, summaryPrompt, summarySchema, understandPrompt, understandSchema } from './prompts.js'
+import { boostPrompt, boostSchema, recommendPrompt, recommendSchema, replyLanguage, summaryPrompt, summarySchema, understandPrompt, understandSchema } from './prompts.js'
 import { emptyBrief } from './types.js'
 import type { Brief, Card, ChatMessage, CitySuggestion, Conversation, ConversationState, PlanCardDay, Understanding } from './types.js'
 
@@ -31,6 +31,7 @@ const T = {
     noCities: '这个国家暂时找不到可用的城市数据，可以直接告诉我想去的城市名。',
     cityNotFound: (n: string) => `没有在地图数据里找到「${n}」，可以换个写法或说英文名吗？`,
     planTitle: (dest: string, n: number) => `${dest} · ${n} 天行程`,
+    planFallback: (n: number, hi: string[]) => `${n} 天的行程排好了${hi.length ? `，重点包括${hi.join('、')}` : ''}。完整安排见下面的卡片；开放时间未核实，出发前请确认。`,
     regenerated: (d: number, places: string) => `已重新安排第 ${d} 天：${places || '（附近没有合适的地点）'}`,
     removed: (n: string) => `已从行程中去掉「${n}」，时间已重新排好。`,
     placeNotFound: (n: string) => `行程里没有找到「${n}」。`,
@@ -45,6 +46,7 @@ const T = {
     noCities: 'No city data is available for this country right now — just tell me the city you want.',
     cityNotFound: (n: string) => `I could not find “${n}” in the map data. Could you try another spelling?`,
     planTitle: (dest: string, n: number) => `${dest} · ${n}-day itinerary`,
+    planFallback: (n: number, hi: string[]) => `Your ${n}-day plan is ready${hi.length ? `, with ${hi.join(', ')}` : ''}. The full schedule is in the card below; opening hours are not verified.`,
     regenerated: (d: number, places: string) => `Day ${d} re-planned: ${places || '(no suitable places nearby)'}`,
     removed: (n: string) => `Removed “${n}” and re-timed the day.`,
     placeNotFound: (n: string) => `“${n}” is not in the plan.`,
@@ -166,7 +168,7 @@ export function planCard(view: PlanView, lang: Lang): Card {
   return { type: 'plan', planId: view.id, title: T[lang].planTitle(view.input.destination.name, days.length), days, warnings: [...view.plan.warnings] }
 }
 
-function toSuggestion(c: { name: string; displayName: string; countryCode: string | null; latlng: [number, number]; radiusKm: number; osmUrl: string | null; wikidataId: string | null }, population: number | null): CitySuggestion {
+function toSuggestion(c: { name: string; nameEn?: string | null; displayName: string; countryCode: string | null; latlng: [number, number]; radiusKm: number; osmUrl: string | null; wikidataId: string | null }, population: number | null): CitySuggestion {
   return { ...c, population, climate: null, reason: null }
 }
 
@@ -211,6 +213,7 @@ async function suggestCities(ctx: AppContext, state: ConversationState, consider
       const name = (lang === 'zh' ? (c.name.zh ?? c.name.en) : (c.name.en ?? c.name.zh)) ?? c.wikidataId
       add({
         name,
+        nameEn: c.name.en,
         displayName: `${name}, ${lang === 'zh' ? country.name.zh : country.name.en}`,
         countryCode: b.countryCode,
         latlng: c.latlng,
@@ -246,7 +249,7 @@ async function suggestCities(ctx: AppContext, state: ConversationState, consider
     ctx.fetcher,
     ctx.env,
     [
-      { role: 'system', content: recommendPrompt() },
+      { role: 'system', content: recommendPrompt(lang) },
       ...history.slice(-2),
       { role: 'user', content: `Traveller brief: ${JSON.stringify(b)}\nCities:\n${facts}` },
     ],
@@ -301,7 +304,7 @@ async function buildPlan(ctx: AppContext, state: ConversationState, chosen: stri
   const segments = cities.map((c) => {
     const n = per + (extra-- > 0 ? 1 : 0)
     const seg = {
-      destination: { name: c.name, displayName: c.displayName, countryCode: c.countryCode, latlng: c.latlng, radiusKm: c.radiusKm, osmUrl: c.osmUrl, wikidataId: c.wikidataId },
+      destination: { name: c.name, nameEn: c.nameEn ?? null, displayName: c.displayName, countryCode: c.countryCode, latlng: c.latlng, radiusKm: c.radiusKm, osmUrl: c.osmUrl, wikidataId: c.wikidataId },
       startDate: dates[cursor],
       endDate: dates[cursor + n - 1],
     }
@@ -314,7 +317,7 @@ async function buildPlan(ctx: AppContext, state: ConversationState, chosen: stri
     destination:
       segments.length === 1
         ? first
-        : { ...first, name: segments.map((s) => s.destination.name).join(' · '), displayName: country ? (lang === 'zh' ? country.name.zh : country.name.en) : first.displayName, wikidataId: null, osmUrl: null },
+        : { ...first, name: joinNames(segments.map((s) => s.destination), lang), displayName: country ? (lang === 'zh' ? country.name.zh : country.name.en) : first.displayName, wikidataId: null, osmUrl: null },
     startDate: b.startDate,
     endDate: b.endDate,
     travellers: b.travellers ?? 2,
@@ -358,17 +361,38 @@ async function buildPlan(ctx: AppContext, state: ConversationState, chosen: stri
   const compact = (card as Extract<Card, { type: 'plan' }>).days
     .map((d, i) => `Day ${i + 1} ${d.date}${d.city ? ` ${d.city}` : ''}${d.rainy ? ' (rain forecast)' : ''}: ${d.places.join(', ') || '-'}${d.meals.length ? `; meals near: ${d.meals.join(', ')}` : ''}`)
     .join('\n')
-  const out = await completeJson<{ reply?: string }>(
-    ctx.fetcher,
-    ctx.env,
-    [
-      { role: 'system', content: summaryPrompt() },
-      { role: 'user', content: `Wishes: ${JSON.stringify(b)}\nPlan:\n${compact}\nCaveats: ${[...view.plan.warnings, 'opening hours not verified', 'visit lengths are estimates'].join('; ')}` },
-    ],
-    500,
-    summarySchema,
-  )
-  return { text: (out.reply ?? '').slice(0, 1500), card }
+  const msgs: LlmMessage[] = [
+    { role: 'system', content: summaryPrompt(lang) },
+    { role: 'user', content: `Wishes: ${JSON.stringify(b)}\nPlan:\n${compact}\nCaveats: ${[...view.plan.warnings, 'opening hours not verified', 'visit lengths are estimates'].join('; ')}` },
+  ]
+  let reply = (await completeJson<{ reply?: string }>(ctx.fetcher, ctx.env, msgs, 500, summarySchema)).reply ?? ''
+  if (!inLanguage(reply, lang)) {
+    // Small models sometimes answer in the language of the data: ask once more, then use a plain summary.
+    msgs.push({ role: 'system', content: `Your reply was not in ${replyLanguage(lang)}. Write it again, only in ${replyLanguage(lang)}.` })
+    reply = (await completeJson<{ reply?: string }>(ctx.fetcher, ctx.env, msgs, 500, summarySchema)).reply ?? ''
+  }
+  if (!inLanguage(reply, lang)) {
+    const card0 = card as Extract<Card, { type: 'plan' }>
+    const highlights = card0.days.flatMap((d) => d.places).slice(0, 3)
+    reply = T[lang].planFallback(card0.days.length, highlights)
+  }
+  return { text: reply.slice(0, 1500), card }
+}
+
+const CJK = /[\u3400-\u9fff]/
+/** Chinese replies must contain Chinese; English ones must not be mostly Chinese. */
+function inLanguage(text: string, lang: Lang): boolean {
+  if (!text.trim()) return false
+  const cjk = (text.match(/[\u3400-\u9fff]/g) ?? []).length
+  const latin = (text.match(/[A-Za-z]/g) ?? []).length
+  return lang === 'zh' ? cjk >= 10 || cjk > latin : cjk < latin
+}
+
+/** The conversation's language follows what the traveller writes (Chinese text → Chinese), else the interface. */
+export function conversationLang(text: string, ui: Lang): Lang {
+  if (CJK.test(text)) return 'zh'
+  if ((text.match(/[A-Za-z]/g) ?? []).length >= 6) return 'en'
+  return ui
 }
 
 async function modifyPlan(ctx: AppContext, state: ConversationState, u: Understanding, lang: Lang, history: LlmMessage[]): Promise<{ text: string; card: Card | null }> {
@@ -413,8 +437,20 @@ async function modifyPlan(ctx: AppContext, state: ConversationState, u: Understa
 
 // ---------- one turn ----------
 
-export async function sendMessage(ctx: AppContext, id: string, text: string, lang: Lang): Promise<Conversation> {
+
+/**
+ * "雷克雅未克 · 赫本 · 阿克雷里" only when every city has a Chinese name; otherwise all in English
+ * ("Reykjavík · Höfn · Akureyri") — never a mix of scripts.
+ */
+export function joinNames(ds: Array<{ name: string; nameEn?: string | null }>, lang: 'zh' | 'en'): string {
+  if (lang === 'zh' && ds.every((d) => CJK.test(d.name))) return ds.map((d) => d.name).join(' · ')
+  return ds.map((d) => (CJK.test(d.name) ? (d.nameEn ?? d.name) : d.name)).join(' · ')
+}
+
+export async function sendMessage(ctx: AppContext, id: string, text: string, uiLang: Lang): Promise<Conversation> {
   const conv = getConversation(ctx, id)
+  // Reply in the language the traveller is writing, whatever the interface language is.
+  const lang = conversationLang(text, uiLang)
   const userMsg: ChatMessage = { id: randomUUID(), role: 'user', text: text.slice(0, 2000), createdAt: now() }
   conv.messages.push(userMsg)
   if (conv.messages.filter((m) => m.role === 'user').length === 1) conv.title = text.trim().slice(0, 40)
@@ -427,7 +463,7 @@ export async function sendMessage(ctx: AppContext, id: string, text: string, lan
   try {
     const plan = conv.state.planId ? safePlan(ctx, conv.state.planId) : null
     if (conv.state.planId && !plan) conv.state.planId = null
-    const context = `Current brief: ${JSON.stringify(conv.state.brief)}\nLast city suggestions: ${conv.state.suggestions.map((s) => s.name).join(', ') || 'none'}\nCurrent plan:\n${planContext(plan, lang)}\nInterface language: ${lang}`
+    const context = `Current brief: ${JSON.stringify(conv.state.brief)}\nLast city suggestions: ${conv.state.suggestions.map((s) => s.name).join(', ') || 'none'}\nCurrent plan:\n${planContext(plan, lang)}\nReply language: ${replyLanguage(lang)}`
     const u = await completeJson<Understanding>(ctx.fetcher, ctx.env, [
       { role: 'system', content: understandPrompt(new Date().toISOString().slice(0, 10)) },
       { role: 'system', content: context },
@@ -435,7 +471,9 @@ export async function sendMessage(ctx: AppContext, id: string, text: string, lan
       { role: 'user', content: userMsg.text },
     ], 1200, understandSchema)
     conv.state.brief = mergeBrief(conv.state.brief, u.brief)
-    const lead = typeof u.reply === 'string' ? u.reply.trim().slice(0, 800) : ''
+    const rawLead = typeof u.reply === 'string' ? u.reply.trim().slice(0, 800) : ''
+    // A lead-in in the wrong language is dropped (the action's own text, in the right language, follows).
+    const lead = rawLead && (inLanguage(rawLead, lang) || u.action === 'ask' || u.action === 'answer') ? rawLead : ''
     let result: { text: string; card: Card | null } = { text: '', card: null }
     if (u.action === 'suggest_cities') result = await suggestCities(ctx, conv.state, u.consider_cities ?? [], lang, history)
     else if (u.action === 'plan') result = await buildPlan(ctx, conv.state, u.chosen_cities ?? [], lang, history)

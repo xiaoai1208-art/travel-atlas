@@ -11,10 +11,12 @@ import { useI18n } from '../../i18n/I18nProvider'
 import { formatDate, formatMoney } from '../../lib/format'
 import { useCountries } from '../explore/queries'
 import { useArchive, useMemoryMutations } from './queries'
+import { useLocalizedTripText } from '../trips/useLocalized'
 import type { ArchiveTrip } from './types'
 
 function TripRow({ trip }: { trip: ArchiveTrip }) {
   const { t, lang } = useI18n()
+  const text = useLocalizedTripText(trip.name, trip.destinationName, trip.countryCode)
   return (
     <li className="flex gap-3 py-3">
       {trip.cover ? (
@@ -26,10 +28,10 @@ function TripRow({ trip }: { trip: ArchiveTrip }) {
       )}
       <div className="min-w-0 flex-1">
         <Link to={`/trips/${trip.id}`} className="font-bold text-ink hover:underline">
-          {trip.name}
+          {text.name}
         </Link>
         <div className="text-[11px] text-ink-soft">
-          {trip.destinationName} · {formatDate(trip.startDate, lang)} – {formatDate(trip.endDate, lang)} · {t('trip.days', { n: trip.days })}
+          {text.destination} · {formatDate(trip.startDate, lang)} – {formatDate(trip.endDate, lang)} · {t('trip.days', { n: trip.days })}
         </div>
         <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-ink-soft">
           <span>{t('archive.activities', { n: trip.activities })}</span>

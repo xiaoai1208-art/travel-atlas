@@ -15,7 +15,7 @@ export function CountryPlaces({ code }: { code: string }) {
       <Card className="p-5">
         <CardTitle icon={<Landmark />}>{t('country.attractions')}</CardTitle>
         {q.isPending ? (
-          <LoadingState label={t('country.attractionsLoading')} />
+          <LoadingState slow label={t('country.attractionsLoading')} />
         ) : q.isError ? (
           <ErrorState message={q.error.message} onRetry={() => q.refetch()} />
         ) : q.data.attractions.length === 0 ? (

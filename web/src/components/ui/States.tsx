@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { TriangleExclamationPoint, Inbox, LoaderCircle, RotateCw } from 'lucide-react'
 import { Button } from './Button'
@@ -16,12 +17,31 @@ export function EmptyState({ icon, title, description, action }: { icon?: ReactN
   )
 }
 
-export function LoadingState({ label }: { label?: string }) {
+/**
+ * Spinner + label. With `slow`, the message grows as the wait gets longer, so a first-time lookup
+ * (which can take up to a minute) never looks frozen: elapsed seconds, then why, then a reassurance.
+ */
+export function LoadingState({ label, slow = false }: { label?: string; slow?: boolean }) {
   const t = useT()
+  const [secs, setSecs] = useState(0)
+  useEffect(() => {
+    if (!slow) return
+    const id = setInterval(() => setSecs((s) => s + 1), 1000)
+    return () => clearInterval(id)
+  }, [slow])
   return (
-    <div className="flex items-center justify-center gap-2 py-10 text-sm text-ink-soft" role="status">
-      <LoaderCircle className="size-4 animate-spin" aria-hidden />
-      {label ?? t('state.loading')}
+    <div className="flex flex-col items-center justify-center gap-1.5 py-10 text-sm text-ink-soft" role="status" aria-live="polite">
+      <span className="flex items-center gap-2">
+        <LoaderCircle className="size-4 animate-spin" aria-hidden />
+        {label ?? t('state.loading')}
+        {slow && secs >= 3 && <span className="text-muted tabular-nums">{t('state.seconds', { n: secs })}</span>}
+      </span>
+      {slow && secs >= 8 && (
+        <div className="w-56 overflow-hidden rounded-full bg-sage-100" aria-hidden>
+          <div className="h-1 rounded-full bg-sage-500 transition-all duration-1000" style={{ width: `${Math.min(92, 15 + secs * 1.5)}%` }} />
+        </div>
+      )}
+      {slow && secs >= 8 && <p className="max-w-sm text-center text-[11px] text-muted">{t(secs >= 30 ? 'state.slowStill' : 'state.slowWhy')}</p>}
     </div>
   )
 }

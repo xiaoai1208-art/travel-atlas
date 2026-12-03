@@ -6,6 +6,8 @@ import { AppError } from '../lib/errors.js'
 import { applyPlan, createPlan, deletePlan, editPlan, getPlan, listPlans, regenerateDay } from '../planner/service.js'
 import { CATEGORIES } from '../planner/types.js'
 import { lookupPlace, searchCities } from '../services/geocode.js'
+import { itemNames } from '../services/wikimedia.js'
+import { placeNameIn } from '../services/placeName.js'
 import type { CityResult } from '../services/geocode.js'
 import { placeFacts, placePlaces, placeSummary, resolveWikidataPlace } from '../services/placeInfo.js'
 import { placesNear, POI_KINDS } from '../services/geoapify.js'
@@ -13,6 +15,7 @@ import type { PoiKind } from '../services/geoapify.js'
 import { aiPicks } from '../services/aiPicks.js'
 import { routeBetween, ROUTE_MODES } from '../services/routing.js'
 import { staticMap } from '../services/staticMap.js'
+import { mapTile } from '../services/tiles.js'
 import path from 'node:path'
 import { ProviderError } from '../lib/errors.js'
 import { aiTarget } from '../assistant/llm.js'
@@ -213,7 +216,7 @@ export function geoRoutes(ctx: AppContext) {
     const parsePt = (v: string) => v.split(',').map(Number) as [number, number]
     if (!providerKey(ctx.env, 'geoapify')) return c.json({ configured: false })
     try {
-      return c.json({ configured: true, route: await routeBetween(ctx.fetcher, parsePt(q.data.from), parsePt(q.data.to), q.data.mode) })
+      return c.json({ configured: true, route: await routeBetween(ctx.fetcher, parsePt(q.data.from), parsePt(q.data.to), q.data.mode, { transitousContact: ctx.env.TRANSITOUS_CONTACT }) })
     } catch (e) {
       // "No route" (e.g. no transit lines mapped) comes back as a 4xx from the service.
       if (e instanceof ProviderError && e.code === 'provider_upstream_error' && /HTTP 4\d\d/.test(e.message)) return c.json({ configured: true, route: { mode: q.data.mode, unavailable: true, reason: e.message.slice(0, 200) } })
@@ -239,6 +242,45 @@ export function geoRoutes(ctx: AppContext) {
     const dir = path.join(path.dirname(path.resolve(ctx.env.DATABASE_PATH)), 'cache', 'maps')
     const img = await staticMap(ctx.fetcher, dir, stops, { w: q.data.w, h: q.data.h })
     return new Response(new Uint8Array(img.bytes), { headers: { 'Content-Type': img.contentType, 'Cache-Control': 'private, max-age=2592000' } })
+  })
+
+  /** Map tiles for the interactive maps: /tiles/{z}/{x}/{y}.png (append @2x for sharp screens). */
+  r.get('/tiles/:z/:x/:tile', async (c) => {
+    const z = Number(c.req.param('z'))
+    const x = Number(c.req.param('x'))
+    const m = /^(\d+)(@2x)?\.png$/.exec(c.req.param('tile'))
+    if (!m || !Number.isInteger(z) || z < 0 || z > 20 || !Number.isInteger(x) || x < 0 || x >= 2 ** z || Number(m[1]) >= 2 ** z) {
+      throw new AppError(400, 'invalid_tile', 'Invalid tile address')
+    }
+    if (!providerKey(ctx.env, 'geoapify_tiles')) throw new AppError(503, 'geoapify_not_configured', 'Maps need GEOAPIFY_API_KEY in server/.env.')
+    const dir = path.join(path.dirname(path.resolve(ctx.env.DATABASE_PATH)), 'cache', 'tiles')
+    const bytes = await mapTile(ctx.fetcher, dir, z, x, Number(m[1]), !!m[2])
+    return new Response(new Uint8Array(bytes), { headers: { 'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=2592000' } })
+  })
+
+  /**
+   * Names of Wikidata items in the reader's language, so saved activities follow the language switch:
+   * /names?ids=Q1,Q2&lang=en. Chinese only in Simplified script; null when the item has no such name.
+   */
+  r.get('/names', async (c) => {
+    const lang = c.req.query('lang') === 'en' ? 'en' : 'zh'
+    const ids = (c.req.query('ids') ?? '').split(',').filter((q) => /^Q\d+$/.test(q)).slice(0, 200)
+    const names = await itemNames(ctx.fetcher, ids)
+    const out: Record<string, string | null> = {}
+    for (const id of ids) {
+      const n = names.get(id)
+      out[id] = (lang === 'zh' ? n?.zh : n?.en) ?? null
+    }
+    return c.json({ names: out })
+  })
+
+  /** One city / region name in the other language ("雷克雅未克" ↔ "Reykjavík"), via the map search. */
+  r.get('/place-name', async (c) => {
+    const lang = c.req.query('lang') === 'en' ? 'en' : 'zh'
+    const q = (c.req.query('q') ?? '').trim().slice(0, 80)
+    const country = /^[A-Za-z]{2}$/.test(c.req.query('country') ?? '') ? c.req.query('country')! : null
+    if (!q) return c.json({ name: null })
+    return c.json({ name: await placeNameIn(ctx.fetcher, q, lang, country) })
   })
 
   return r

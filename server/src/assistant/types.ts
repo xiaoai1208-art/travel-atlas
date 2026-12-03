@@ -42,6 +42,8 @@ export const emptyBrief = (): Brief => ({
 
 export type CitySuggestion = {
   name: string
+  /** English / local Latin-script name (see joinNames). */
+  nameEn?: string | null
   displayName: string
   countryCode: string | null
   latlng: [number, number]

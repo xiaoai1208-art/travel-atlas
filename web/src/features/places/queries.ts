@@ -48,13 +48,14 @@ export function areaTarget(a: { latlng: [number, number]; radiusKm: number; name
 
 const targetUrl = (t: PlaceTarget, sub: string, extra = '') => `${t.path}/${sub}?${[t.query, extra].filter(Boolean).join('&')}`
 
+export const poisQuery = (target: PlaceTarget, kind: PoiKind, lang: 'zh' | 'en') => ({
+  queryKey: ['pois', target.key, kind, lang],
+  queryFn: () => api<PoiList>(targetUrl(target, 'pois', `kind=${kind}&lang=${lang}`)),
+  staleTime: 6 * HOUR,
+})
+
 export function usePois(target: PlaceTarget, kind: PoiKind, lang: 'zh' | 'en') {
-  return useQuery({
-    queryKey: ['pois', target.key, kind, lang],
-    queryFn: () => api<PoiList>(targetUrl(target, 'pois', `kind=${kind}&lang=${lang}`)),
-    staleTime: 6 * HOUR,
-    retry: 1,
-  })
+  return useQuery({ ...poisQuery(target, kind, lang), retry: 1 })
 }
 
 export function useAiPicks(target: PlaceTarget) {
@@ -63,13 +64,13 @@ export function useAiPicks(target: PlaceTarget) {
   })
 }
 
+export const areaPlacesQuery = (target: PlaceTarget) => ({
+  queryKey: ['area-places', target.key],
+  queryFn: () => api<PlacePlaces>(targetUrl(target, 'places')),
+  staleTime: 6 * HOUR,
+})
+
 /** Best-known places (Wikidata) around any point. */
 export function useAreaPlaces(target: PlaceTarget, enabled = true) {
-  return useQuery({
-    queryKey: ['area-places', target.key],
-    queryFn: () => api<PlacePlaces>(targetUrl(target, 'places')),
-    enabled,
-    staleTime: 6 * HOUR,
-    retry: 1,
-  })
+  return useQuery({ ...areaPlacesQuery(target), enabled, retry: 1 })
 }

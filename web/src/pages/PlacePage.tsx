@@ -108,7 +108,7 @@ function Attractions({ place }: { place: GeoPlace }) {
       <Card className="p-5">
         <CardTitle icon={<Landmark />}>{t('place.attractions')}</CardTitle>
         {q.isPending ? (
-          <LoadingState label={t('place.attractionsLoading')} />
+          <LoadingState slow label={t('place.attractionsLoading')} />
         ) : q.isError ? (
           <ErrorState message={q.error.message} onRetry={() => q.refetch()} />
         ) : q.data.attractions.length === 0 ? (
@@ -144,7 +144,7 @@ export function PlacePage() {
       </Link>
 
       {q.isPending ? (
-        <LoadingState />
+        <LoadingState slow />
       ) : q.isError ? (
         <ErrorState message={q.error.message} onRetry={() => q.refetch()} />
       ) : (

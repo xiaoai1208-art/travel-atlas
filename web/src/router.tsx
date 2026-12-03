@@ -1,5 +1,4 @@
 import { createBrowserRouter } from 'react-router'
-import { BookOpen, FileText } from 'lucide-react'
 import { AppLayout } from './components/layout/AppLayout'
 import { HomePage } from './pages/HomePage'
 import { ExplorePage } from './pages/ExplorePage'
@@ -12,11 +11,13 @@ import { TripWorkspacePage } from './pages/TripWorkspacePage'
 import { TripHandbookPage } from './pages/TripHandbookPage'
 import { ImageLabPage } from './pages/ImageLabPage'
 import { NotFoundPage } from './pages/NotFoundPage'
-import { PlaceholderPage } from './pages/PlaceholderPage'
 import { PlannerPage } from './pages/PlannerPage'
 import { BudgetPage } from './pages/BudgetPage'
 import { ChecklistPage } from './pages/ChecklistPage'
 import { MemoriesPage } from './pages/MemoriesPage'
+import { GuidesPage } from './pages/GuidesPage'
+import { GuidePage } from './pages/GuidePage'
+import { HandbooksPage } from './pages/HandbooksPage'
 import { PlanPage } from './pages/PlanPage'
 
 export const router = createBrowserRouter([
@@ -35,11 +36,12 @@ export const router = createBrowserRouter([
       { path: 'trips/:id/handbook', element: <TripHandbookPage /> },
       { path: 'planner', element: <PlannerPage /> },
       { path: 'planner/:id', element: <PlanPage /> },
-      { path: 'guides', element: <PlaceholderPage title="nav.guides" description="guides.description" icon={<BookOpen />} phase={3} /> },
+      { path: 'guides', element: <GuidesPage /> },
+      { path: 'guides/:code', element: <GuidePage /> },
       { path: 'budget', element: <BudgetPage /> },
       { path: 'checklist', element: <ChecklistPage /> },
       { path: 'memories', element: <MemoriesPage /> },
-      { path: 'handbook', element: <PlaceholderPage title="nav.handbook" description="handbook.description" icon={<FileText />} phase={7} /> },
+      { path: 'handbook', element: <HandbooksPage /> },
       { path: 'data', element: <DataPage /> },
       // Development-only test bench for image display.
       ...(import.meta.env.DEV ? [{ path: 'dev/images', element: <ImageLabPage /> }] : []),

@@ -3,7 +3,7 @@ import { classify, TYPE_RULES } from './categories.js'
 const TYPE_WEIGHT_KEYS = TYPE_RULES
 import { isOpenDuring } from './openingHours.js'
 import { haversineKm } from './geo.js'
-import type { Candidate, DayWarning, MealItem, Pace, PlanDay, PlanInput, PlanItem, PlanningEngine, PlanWarning, VisitItem, Weather } from './types.js'
+import type { Candidate, DayWarning, MealItem, Pace, PlanDay, PlanInput, PlanItem, PlanningEngine, PlanWarning, VisitItem, Weather, TravelLookup } from './types.js'
 import { isWet } from './weather.js'
 
 /**
@@ -135,24 +135,61 @@ export function clusterize(items: Candidate[], k: number, cap: number, perDay: n
     next.forEach((x, i) => (centres[i] = x))
     if (!moved) break
   }
-  return groups.filter((g) => g.length > 0)
+  return balanceGroups(groups.filter((g) => g.length > 0), perDay)
 }
 
-function pathKm(path: Candidate[]): number {
-  let s = 0
-  for (let i = 1; i < path.length; i++) s += haversineKm(path[i - 1].latlng, path[i].latlng)
-  return s
+/** How spread out a day is: total distance of its places from their centre. */
+function spread(g: Candidate[]): number {
+  if (g.length < 2) return 0
+  const c = centroid(g)
+  return g.reduce((s, x) => s + haversineKm(c, x.latlng), 0)
 }
+
+/**
+ * Swap places between days when that makes both days more compact (capacity-limited k-means can
+ * leave one far-away place in a day, e.g. a beach paired with an old-town day). Only swaps places of
+ * equal size, so day capacities are unchanged.
+ */
+export function balanceGroups(groups: Candidate[][], perDay: number): Candidate[][] {
+  const gs = groups.map((g) => [...g])
+  for (let pass = 0; pass < 4; pass++) {
+    let improved = false
+    for (let i = 0; i < gs.length; i++) {
+      for (let j = i + 1; j < gs.length; j++) {
+        for (let a = 0; a < gs[i].length; a++) {
+          for (let b = 0; b < gs[j].length; b++) {
+            const x = gs[i][a]
+            const y = gs[j][b]
+            if (slots(x, perDay) !== slots(y, perDay)) continue
+            const before = spread(gs[i]) + spread(gs[j])
+            const gi = gs[i].map((c, k) => (k === a ? y : c))
+            const gj = gs[j].map((c, k) => (k === b ? x : c))
+            if (spread(gi) + spread(gj) < before - 0.5) {
+              gs[i] = gi
+              gs[j] = gj
+              improved = true
+            }
+          }
+        }
+      }
+    }
+    if (!improved) break
+  }
+  return gs
+}
+
 
 /** Short open path: start nearest the centre, nearest neighbour, then 2-opt. */
-export function orderDay(cs: Candidate[], start: [number, number]): Candidate[] {
-  if (cs.length <= 2) return [...cs].sort((a, b) => haversineKm(start, a.latlng) - haversineKm(start, b.latlng))
+export function orderDay(cs: Candidate[], start: [number, number], cost?: (a: Candidate, b: Candidate) => number): Candidate[] {
+  if (cs.length <= 2 && !cost) return [...cs].sort((a, b) => haversineKm(start, a.latlng) - haversineKm(start, b.latlng))
+  const step = cost ?? ((a: Candidate, b: Candidate) => haversineKm(a.latlng, b.latlng))
+  const pathCost = (p: Candidate[]) => p.slice(1).reduce((s, c, i) => s + step(p[i], c), 0)
   const rest = [...cs]
   rest.sort((a, b) => haversineKm(start, a.latlng) - haversineKm(start, b.latlng))
   const path = [rest.shift()!]
   while (rest.length) {
     const last = path[path.length - 1]
-    rest.sort((a, b) => haversineKm(last.latlng, a.latlng) - haversineKm(last.latlng, b.latlng))
+    rest.sort((a, b) => step(last, a) - step(last, b))
     path.push(rest.shift()!)
   }
   let improved = true
@@ -161,7 +198,7 @@ export function orderDay(cs: Candidate[], start: [number, number]): Candidate[] 
     for (let i = 1; i < path.length - 1; i++) {
       for (let j = i + 1; j < path.length; j++) {
         const candidate = [...path.slice(0, i), ...path.slice(i, j + 1).reverse(), ...path.slice(j + 1)]
-        if (pathKm(candidate) + 1e-9 < pathKm(path)) {
+        if (pathCost(candidate) + 1e-9 < pathCost(path)) {
           path.splice(0, path.length, ...candidate)
           improved = true
         }
@@ -216,7 +253,30 @@ function mealSuggestion(
 type ScheduleResult = { items: PlanItem[]; trimmed: Candidate[]; warnings: DayWarning[]; totalKm: number }
 
 /** Lay out one day's ordered visits in time. With `trim`, visits that would end too late are dropped. */
-export function scheduleDay(visits: Candidate[], pace: Pace, food: Candidate[], usedFood: Set<string>, trim: boolean, date?: string): ScheduleResult {
+const WALK_KMH = 4.5
+const WALK_MAX_KM = 1.5
+/**
+ * How to get from one stop to the next: on foot when the road distance is short, otherwise by car/taxi.
+ * Uses the road network when the service gave it a route, else an estimate from straight-line distance.
+ */
+export function legTravel(a: Candidate, b: Candidate, travel?: TravelLookup): { min: number; mode: 'walk' | 'drive'; source: 'routed' | 'estimated' } {
+  const routed = travel?.(a.id, b.id) ?? null
+  const roadKm = routed?.km ?? haversineKm(a.latlng, b.latlng) * 1.3
+  if (roadKm <= WALK_MAX_KM) return { min: Math.max(3, Math.round((roadKm / WALK_KMH) * 60)), mode: 'walk', source: routed ? 'routed' : 'estimated' }
+  // + 10 minutes to find a taxi / park.
+  const driveMin = routed ? routed.min : (roadKm / 25) * 60 + 5
+  return { min: Math.round(driveMin + 10), mode: 'drive', source: routed ? 'routed' : 'estimated' }
+}
+
+export function scheduleDay(
+  visits: Candidate[],
+  pace: Pace,
+  food: Candidate[],
+  usedFood: Set<string>,
+  trim: boolean,
+  date?: string,
+  travel?: TravelLookup,
+): ScheduleResult {
   const rule = PACE_RULES[pace]
   const items: PlanItem[] = []
   const trimmed: Candidate[] = []
@@ -244,6 +304,9 @@ export function scheduleDay(visits: Candidate[], pace: Pace, food: Candidate[], 
       t += rule.rest
       sinceBreak = 0
     }
+    // The gap after each visit (pace buffer) covers short trips; a longer trip pushes the start back.
+    const leg = prev ? legTravel(prev, c, travel) : null
+    if (leg && leg.min > rule.buffer && items[items.length - 1]?.kind === 'visit') t += leg.min - rule.buffer
     const end = t + c.visitMin
     const hasVisit = items.some((i) => i.kind === 'visit')
     if (end > rule.latestEnd && hasVisit) {
@@ -259,6 +322,11 @@ export function scheduleDay(visits: Candidate[], pace: Pace, food: Candidate[], 
       if (legKm > LONG_LEG_KM) warnings.add('long_distance')
     }
     const visit: VisitItem = { kind: 'visit', candidateId: c.id, start: hhmm(t), end: hhmm(end), visitMin: c.visitMin, legKm }
+    if (leg) {
+      visit.travelMin = leg.min
+      visit.travelMode = leg.mode
+      visit.travelSource = leg.source
+    }
     if (!lunchDone && t < 12 * 60 && end >= 14 * 60) {
       visit.includesLunch = true
       lunchDone = true
@@ -470,7 +538,7 @@ export const ruleEngine: PlanningEngine = {
     return { ...plan, days }
   },
 
-  reschedule(input, candidates, plan, visitsByDay) {
+  reschedule(input, candidates, plan, visitsByDay, travel) {
     const rule = PACE_RULES[input.pace]
     const byId = new Map(candidates.map((c) => [c.id, c]))
     const food = candidates.filter((c) => c.mealOnly || c.categories.includes('food'))
@@ -486,7 +554,7 @@ export const ruleEngine: PlanningEngine = {
       }
       const shell = { date: day.date, weather: day.weather, rainy: day.rainy }
       // The user chose this order and these places: keep them all, warn if the day runs late.
-      return finishDay(shell, visits, scheduleDay(visits, input.pace, food, usedFood, false, shell.date), rule.perDay)
+      return finishDay(shell, visits, scheduleDay(visits, input.pace, food, usedFood, false, shell.date, travel), rule.perDay)
     })
     return { ...plan, days }
   },

@@ -92,7 +92,7 @@ SELECT ?city ?pop ?coord ?banner ?img ?zh ?zhAny ?en WHERE {
   OPTIONAL { ?city wdt:P948 ?banner }
   OPTIONAL { ?city wdt:P18 ?img }
   OPTIONAL { ?city rdfs:label ?zh FILTER(LANG(?zh) = "zh-hans") }
-  OPTIONAL { ?city rdfs:label ?zhAny FILTER(LANG(?zhAny) = "zh") }
+  OPTIONAL { ?city rdfs:label ?zhAny FILTER(LANG(?zhAny) = "zh-cn") }
   OPTIONAL { ?city rdfs:label ?en FILTER(LANG(?en) = "en") }
 }
 ORDER BY DESC(?pop)

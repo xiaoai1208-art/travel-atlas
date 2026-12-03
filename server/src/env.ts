@@ -15,6 +15,12 @@ const schema = z.object({
   ORS_API_KEY: optionalKey,
   WIKIMEDIA_CONTACT: optionalKey,
   /**
+   * Public transport routes from Transitous (free, community-run). Its terms: non-commercial use only,
+   * the app's source code published under an open-source licence (light testing before that is fine),
+   * and a contact in every request. Set your e-mail here to agree and turn it on.
+   */
+  TRANSITOUS_CONTACT: optionalKey,
+  /**
    * AI trip assistant (optional — without it the guided planner is used). Any one of:
    * GEMINI_API_KEY (aistudio.google.com, free tier), GROQ_API_KEY (console.groq.com, free plan),
    * or AI_PROVIDER=ollama for a model running on this computer.

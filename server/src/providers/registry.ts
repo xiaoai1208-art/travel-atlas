@@ -3,6 +3,7 @@ import type { Env } from '../env.js'
 export type ProviderId =
   | 'opentripmap'
   | 'geoapify'
+  | 'geoapify_tiles'
   | 'openrouteservice'
   | 'openmeteo'
   | 'frankfurter'
@@ -10,6 +11,7 @@ export type ProviderId =
   | 'wikimedia_commons'
   | 'wikidata'
   | 'nominatim'
+  | 'transitous'
   | 'groq'
   | 'gemini'
   | 'ollama'
@@ -60,6 +62,18 @@ export const providers: Record<ProviderId, ProviderConfig> = {
     dailyLimit: 2_700,
     officialQuota: '3,000 credits / day, 5 / s',
     defaultTtlSeconds: 14 * DAY,
+  },
+  geoapify_tiles: {
+    id: 'geoapify_tiles',
+    name: 'Geoapify map tiles',
+    homepage: 'https://www.geoapify.com/map-tiles/',
+    attribution: 'Powered by Geoapify · © OpenMapTiles · © OpenStreetMap contributors',
+    keyEnv: 'GEOAPIFY_API_KEY',
+    // Tiles share the Geoapify account; they are cached on disk, so each tile is fetched once.
+    ratePerSecond: 5,
+    dailyLimit: 2_000,
+    officialQuota: 'shares the 3,000 credits / day of the Geoapify key',
+    defaultTtlSeconds: 30 * DAY,
   },
   openrouteservice: {
     id: 'openrouteservice',
@@ -132,6 +146,17 @@ export const providers: Record<ProviderId, ProviderConfig> = {
     dailyLimit: 2_000,
     officialQuota: 'Max 1 request / s, User-Agent required, no bulk use',
     defaultTtlSeconds: 30 * DAY,
+  },
+  transitous: {
+    id: 'transitous',
+    name: 'Transitous (public transport)',
+    homepage: 'https://transitous.org/',
+    attribution: 'Public transport routing by Transitous (transitous.org/sources), map data © OpenStreetMap contributors',
+    ratePerSecond: 1,
+    // Their guidance: above ~720 routing requests a day, talk to the maintainers first.
+    dailyLimit: 500,
+    officialQuota: 'No hard limit; > 720 routing requests / day needs coordination. Non-commercial, open-source apps only.',
+    defaultTtlSeconds: DAY,
   },
   groq: {
     id: 'groq',

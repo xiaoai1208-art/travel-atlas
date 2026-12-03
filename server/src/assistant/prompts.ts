@@ -44,9 +44,10 @@ Rules:
 - Your reply for "plan"/"suggest_cities"/"modify" is only a short lead-in (the app adds the results). Do not list places.`
 }
 
-export function recommendPrompt(): string {
-  return `You recommend cities for a trip using ONLY the cities and facts given (population from Wikidata; average high/low and share of wet days from the same dates in past years, Open-Meteo).
-Return JSON: {"picks": [{"name": exact name from the list, "reason": one sentence}], "reply": short text in the user's language (max 90 words)}.
+export function recommendPrompt(lang: 'zh' | 'en'): string {
+  return `Language for "reason" and "reply": ${replyLanguage(lang)}.
+You recommend cities for a trip using ONLY the cities and facts given (population from Wikidata; average high/low and share of wet days from the same dates in past years, Open-Meteo).
+Return JSON: {"picks": [{"name": exact name from the list, "reason": one sentence}], "reply": short text (max 90 words)}. Write "reason" and "reply" ONLY in the language named at the end of these instructions.
 Pick 2-4 cities that best fit the traveller's wishes; mention the climate numbers when relevant. You may use general knowledge about a city's character, but never invent specific places, prices or opening hours.`
 }
 
@@ -55,8 +56,11 @@ export function boostPrompt(): string {
 Return JSON: {"ids": [ids from the list only]}. Pick at most the number requested. Prefer variety.`
 }
 
-export function summaryPrompt(): string {
-  return `Write a short reply (max 80 words / 150 Chinese characters, in the user's language) introducing a trip plan the app built from real data. The user sees the full day-by-day list in a card, so do NOT list every place: mention at most 2-3 highlights from the plan that match the wishes. Then one sentence of caveats from those given (rain days, long distances, opening hours not verified).
+/** The language every reply must be written in, stated explicitly (data given to the model is in English). */
+export const replyLanguage = (lang: 'zh' | 'en') => (lang === 'zh' ? 'Simplified Chinese (简体中文)' : 'English')
+
+export function summaryPrompt(lang: 'zh' | 'en'): string {
+  return `Write the reply ONLY in ${replyLanguage(lang)} — even though the data below is in English; use the place names exactly as given. Write a short reply (max 80 words / 150 Chinese characters) introducing a trip plan the app built from real data. The user sees the full day-by-day list in a card, so do NOT list every place: mention at most 2-3 highlights from the plan that match the wishes. Then one sentence of caveats from those given (rain days, long distances, opening hours not verified).
 Food: the meal places in the data are often chain branches — never recommend chain restaurants. If the traveller wants local food, you may name 2-3 typical local dishes as general knowledge to look for locally. Never invent restaurants, prices, hours or travel times.
 Return JSON: {"reply": "..."}.`
 }

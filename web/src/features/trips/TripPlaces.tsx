@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Check, Landmark, MapPin, Plus } from 'lucide-react'
 import { Card, CardTitle } from '../../components/ui/Card'
 import { EmptyState, ErrorState, LoadingState } from '../../components/ui/States'
@@ -11,7 +12,7 @@ import { haversineKm } from '../../lib/geo'
 import { NearbyPanel } from '../places/NearbyPanel'
 import { AttractionCard, descOf, nameOf } from '../places/PlaceCards'
 import { cuisineLabel, poiType, readableHours } from '../places/poiLabels'
-import { areaTarget, useAreaPlaces } from '../places/queries'
+import { areaPlacesQuery, areaTarget, poisQuery, useAreaPlaces } from '../places/queries'
 import type { PlaceTarget } from '../places/queries'
 import type { Poi } from '../places/types'
 import type { Place } from '../planner/types'
@@ -48,6 +49,22 @@ function useAreas(trip: TripDetail): { areas: Area[]; loading: boolean } {
     return { key: i === 0 ? 'main' : `area${i}`, label, target: areaTarget({ latlng: g.centre, radiusKm: 5, name: i === 0 ? name : trip.destinationName, countryCode: trip.countryCode }) }
   })
   return { areas, loading: false }
+}
+
+/**
+ * Start the slow first lookups for the trip's main area as soon as the trip is opened, so the
+ * sights / food tabs (and the handbook cover) are usually ready by the time they are clicked.
+ */
+export function usePrefetchTripArea(trip: TripDetail | undefined) {
+  const qc = useQueryClient()
+  const { lang } = useI18n()
+  useEffect(() => {
+    if (!trip?.latlng) return
+    const name = (trip.cityName ?? trip.destinationName).split(' · ')[0]
+    const target = areaTarget({ latlng: trip.latlng, radiusKm: 5, name, countryCode: trip.countryCode })
+    void qc.prefetchQuery(areaPlacesQuery(target))
+    void qc.prefetchQuery(poisQuery(target, 'food', lang))
+  }, [qc, lang, trip?.id, trip?.latlng, trip?.cityName, trip?.destinationName, trip?.countryCode])
 }
 
 function addedOn(trip: TripDetail, externalId: string): number | null {
@@ -181,7 +198,7 @@ function WikidataSights({ trip, target }: { trip: TripDetail; target: PlaceTarge
     <Card className="p-5">
       <CardTitle icon={<Landmark />}>{t('place.attractions')}</CardTitle>
       {q.isPending ? (
-        <LoadingState label={t('place.attractionsLoading')} />
+        <LoadingState slow label={t('place.attractionsLoading')} />
       ) : q.isError ? (
         <ErrorState message={q.error.message} onRetry={() => q.refetch()} />
       ) : q.data.attractions.length === 0 ? (

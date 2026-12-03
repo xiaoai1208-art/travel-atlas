@@ -144,6 +144,17 @@
 }
 @page :first {
   margin: 0;
+  @bottom-right {
+    content: none;
+  }
+}
+/* Page numbers in the printed handbook (Chrome 131+, other browsers just omit them). */
+@page {
+  @bottom-right {
+    content: counter(page) ' / ' counter(pages);
+    font-size: 8pt;
+    color: #8f9792;
+  }
 }
 
 @media print {
@@ -183,4 +194,45 @@
     color: inherit !important;
     text-decoration: none !important;
   }
+}
+
+/* Map pins (Leaflet divIcon) */
+.ta-pin-wrap {
+  background: none;
+  border: none;
+}
+.ta-pin {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  background: var(--color-sage-500);
+  color: #fff;
+  font: 700 12px/1 var(--font-sans);
+  border: 2px solid #fff;
+  box-shadow: 0 2px 6px rgb(29 43 35 / 0.25);
+  transition: transform 0.15s;
+}
+.ta-pin--soft {
+  background: #fff;
+  color: var(--color-forest-700);
+  border-color: var(--color-sage-300);
+  font-size: 13px;
+}
+.ta-pin--faded {
+  opacity: 0.3;
+  transform: scale(0.75);
+}
+.ta-pin--focus {
+  transform: scale(1.25);
+  background: var(--color-forest-700);
+  color: #fff;
+}
+.leaflet-container {
+  font-family: var(--font-sans);
+}
+.leaflet-popup-content {
+  margin: 10px 12px;
 }

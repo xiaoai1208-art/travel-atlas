@@ -22,6 +22,7 @@ Legend: ✅ done & tested · 🟡 implemented, not fully tested · 🟠 partiall
 - ✅ Vite + React + TypeScript project, Tailwind design tokens sampled from the original screenshots
 - ✅ Layout: top bar with "更多" menu, mobile menu, footer, page header pattern, 404 page
 - ✅ 中文 / EN switching; missing translation keys fail the TypeScript build
+- ✅ Saved trips follow the switch: app-written titles (午餐 / Lunch, 住宿 / Stay), planner notes, Wikidata place names and generated trip names / destinations are shown in the chosen language; text the user typed stays as typed
 - ✅ Backend: Hono + SQLite, versioned migrations (v1 full schema, v2 landmark profiles)
 - ✅ Data-provider layer: cache, rate limiting, daily quota guard, retries, stale-cache fallback, duplicate-request merging (unit-tested)
 - ✅ Provider status endpoint (`/api/system/providers`)
@@ -121,7 +122,7 @@ Legend: ✅ done & tested · 🟡 implemented, not fully tested · 🟠 partiall
 - ✅ Done 2026-12-01 (see Budget and Checklist sections above)
 
 ### PDF travel guide
-- ✅ Designed handbook `/trips/:id/handbook` → Save as PDF: full-bleed cover photo (city's landmark from Wikidata, credited), overview page with whole-trip map, one page per day (big day number, route map with numbered stops via Geoapify Static Maps — cached on disk, key stays on server — timeline with photos, opening-hours tags), budget bars + checklist page, sources & photo credits page; repeated disclaimers stated once. + .ics export. ⬜ page numbers
+- ✅ Designed handbook `/trips/:id/handbook` → Save as PDF: full-bleed cover photo (city's landmark from Wikidata, credited), overview page with whole-trip map, one page per day (big day number, route map with numbered stops via Geoapify Static Maps — cached on disk, key stays on server — timeline with photos, opening-hours tags), budget bars + checklist page, sources & photo credits page; repeated disclaimers stated once. + .ics export. ✅ page numbers (Chrome 131+), ✅ 出行须知 page (emergency numbers, money + rate, plugs, driving side, local time, measured climate of the trip months, tips), ✅ per-day 16-day forecast (each day's own location), ✅ print in 中文 or English (`?lang=`), ✅ `/handbook` hub listing every trip's handbook
 
 ### Data persistence
 - ✅ SQLite database survives restarts (server/data)
@@ -148,10 +149,11 @@ Legend: ✅ done & tested · 🟡 implemented, not fully tested · 🟠 partiall
 2. ✅ **Trips core** — done 2026-11-30.
 3. ✅ **Backup & restore** — done 2026-11-30.
 4. ✅ **City search, city page and real places** — done 2026-12-01 (Wikidata + Geoapify instead of OpenTripMap).
-5. **Interactive maps** — Leaflet maps for city and trip days; openrouteservice routes.
+5. ✅ **Interactive maps** — done 2026-12-03 (Leaflet + Geoapify tiles, routed travel times).
 6. ✅ **Budget + checklist** — done 2026-12-01.
 7. ✅ **Intelligent planner** — done 2026-12-01 (done before 4–5 at the owner's request).
-8. 🟡 **PDF handbook** — printable page + .ics done; richer PDF later.
+8. ✅ **PDF handbook** — done 2026-12-03 (hub, essentials page, forecast, page numbers, zh/en).
+8b. ✅ **Destination guides** — done 2026-12-03.
 9. ✅ **Travel archive** — done 2026-12-01.
 10. **Login & collaboration.**
 
@@ -173,6 +175,10 @@ Legend: ✅ done & tested · 🟡 implemented, not fully tested · 🟠 partiall
 
 ## Change log
 
+- 2026-12-03 — Destination guides: `/guides` (your upcoming destinations by city + months, country search, any city via Nominatim) and `/guides/:code?place&lat&lng&months` — essentials from Wikidata (emergency numbers with their use, plug types by IEC letter, voltage/Hz, driving side with historical statements dropped, calling code), currency + Frankfurter rate, local time from Open-Meteo's IANA zone; "when to go" chart from 3 years of ERA5 daily observations (high/low, rainy days, daylight per month); tips derived only from those numbers, one-click into a trip checklist; city guides; intro, sights, dishes, weather, your trips. Trip 目的地指南 tab uses the same sections. Endpoints `/api/countries/:code/essentials`, `/api/climate`, `/api/weather?days=`. Tested IS / MY / JP / IE / US / TH, desktop + 375 px; server tests +3.
+- 2026-12-03 — Handbook: `/handbook` hub, 出行须知 page, per-day forecast, page numbers, print language toggle. Tested on the George Town (zh) and Reykjavík (en) handbooks.
+- 2026-12-03 — Language switch covers saved trips: `/api/geo/names` (Wikidata labels) and `/api/geo/place-name` (city name in the other language, must match exactly and lie in the trip's country — 赫本 → Höfn, never Bern). Applied to trip header, overview, itinerary, map, transport, trip cards, picker, archive and handbook. Tested on the Reykjavík · Höfn · Akureyri trip in English: no Chinese left. City names unified (Simplified Chinese only, or all English); AI replies in the language the user writes in.
+- 2026-12-03 — Interactive maps (Leaflet; Geoapify "positron" tiles proxied by the server with disk cache — key never in the browser): trip 地图 tab with day chips + stop list, plan page map. Planner uses real road travel (Geoapify Route Matrix per day: reorder stops by travel time, schedule with routed leg times, walk ≤1.5 km else taxi) + cross-day swap balancing; plan page / saved trip / handbook show "步行约 N 分钟 / 打车约 N 分钟". Trip workspace grouped into 计划 / 吃住玩 / 准备 / 回顾. Mobile (375 px) pass across all pages. "查看评价" links (Google Maps) on places. Optional Transitous public transport (off until TRANSITOUS_CONTACT is set — terms: non-commercial, source code published). Slow-lookup progress messages; trip destination data prefetched. Web `typecheck` script added; handbook type errors fixed.
 - 2026-12-01 — Handbook redesigned (cover photo, maps, day pages, credits). Static map endpoint `/api/geo/staticmap` (~10–40 credits per map, cached).
 - 2026-12-01 — My Trips completed: list grouped by phase with countdown and totals; Sights / Food / Stay tabs (Wikidata + Geoapify + AI picks, one-click add to a day, per-day areas for multi-city trips); Transport tab (Geoapify routing per leg, mode saved to the itinerary, Google Maps link for transit); Export tab (printable handbook → PDF, .ics calendar, backup link). Tested on George Town, Reykjavík multi-city and Tokyo trips.
 - 2026-12-01 — Planner meals from real OSM restaurants (Geoapify) near each stop, filtered by opening hours on that date; hours shown in plans and saved trips. Tested: 3-day George Town plan, 6/6 meals filled.

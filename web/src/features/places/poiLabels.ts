@@ -95,3 +95,8 @@ export function readableHours(raw: string, lang: Lang): string {
   if (raw.trim() === '24/7') return '24 小时营业'
   return raw.replace(/\b(Mo|Tu|We|Th|Fr|Sa|Su|PH|off|closed)\b/g, (m) => DAYS_ZH[m]).replace(/;\s*/g, '；')
 }
+
+/** Opens the place in Google Maps, where reviews, photos and current hours can be checked. */
+export function reviewsUrl(name: string, where?: string | null): string {
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([name, where].filter(Boolean).join(', '))}`
+}

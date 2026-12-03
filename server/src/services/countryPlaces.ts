@@ -4,7 +4,7 @@ import type { Candidate, CandidateImage } from '../planner/types.js'
 import { attachImages, describe } from '../planner/wikidataSource.js'
 import { searchIds } from './landmarks.js'
 import { isUsableImageFile } from './landmarks.js'
-import { commonsCredits, fileNameFromWikidataUrl, sparql, toCommonsImage } from './wikimedia.js'
+import { commonsCredits, fileNameFromWikidataUrl, sparql, toCommonsImage, zhSimplifiedTitles } from './wikimedia.js'
 
 const qidOf = (uri: string) => uri.split('/').pop() ?? uri
 
@@ -43,7 +43,7 @@ const DISH_TYPES = ['Q746549', 'Q2095', 'Q19861951', 'Q3075681', 'Q41415', 'Q182
 export async function countryDishes(fetcher: ProviderFetcher, countryQid: string, limit = 12): Promise<Dish[]> {
   const query = `
 SELECT ?d (SAMPLE(?sl) AS ?sitelinks) (SAMPLE(?img) AS ?image)
-       (SAMPLE(?en) AS ?nameEn) (SAMPLE(?zhHans) AS ?nameZhHans) (SAMPLE(?zh) AS ?nameZh)
+       (SAMPLE(?en) AS ?nameEn) (SAMPLE(?zhHans) AS ?nameZhHans) (SAMPLE(?zhCn) AS ?nameZhCn)
        (SAMPLE(?dEn) AS ?descEn) (SAMPLE(?dZh) AS ?descZh) (SAMPLE(?wEn) AS ?wikiEn) (SAMPLE(?wZh) AS ?wikiZh)
 WHERE {
   ?d wdt:P495 wd:${countryQid} ; wikibase:sitelinks ?sl .
@@ -52,9 +52,9 @@ WHERE {
   OPTIONAL { ?d wdt:P18 ?img }
   OPTIONAL { ?d rdfs:label ?en FILTER(LANG(?en) = "en") }
   OPTIONAL { ?d rdfs:label ?zhHans FILTER(LANG(?zhHans) = "zh-hans") }
-  OPTIONAL { ?d rdfs:label ?zh FILTER(LANG(?zh) = "zh") }
+  OPTIONAL { ?d rdfs:label ?zhCn FILTER(LANG(?zhCn) = "zh-cn") }
   OPTIONAL { ?d schema:description ?dEn FILTER(LANG(?dEn) = "en") }
-  OPTIONAL { ?d schema:description ?dZh FILTER(LANG(?dZh) = "zh") }
+  OPTIONAL { ?d schema:description ?dZh FILTER(LANG(?dZh) = "zh-hans" || LANG(?dZh) = "zh-cn") }
   OPTIONAL { ?wEn schema:about ?d ; schema:isPartOf <https://en.wikipedia.org/> }
   OPTIONAL { ?wZh schema:about ?d ; schema:isPartOf <https://zh.wikipedia.org/> }
 }
@@ -67,7 +67,7 @@ LIMIT ${limit}`
   for (const r of rows) {
     const id = qidOf(r.d!.value)
     const nameEn = r.nameEn?.value ?? null
-    const nameZh = r.nameZhHans?.value ?? r.nameZh?.value ?? null
+    const nameZh = r.nameZhHans?.value ?? r.nameZhCn?.value ?? null
     if (!nameEn && !nameZh) continue
     const file = r.image?.value ? fileNameFromWikidataUrl(r.image.value) : null
     const usable = file && isUsableImageFile(file) ? file : null
@@ -81,6 +81,17 @@ LIMIT ${limit}`
       sourceUrl: `https://www.wikidata.org/wiki/${id}`,
       image: usable ? { file: usable, url: '', author: null, licence: null, licenceUrl: null, sourceUrl: '' } : null,
     })
+  }
+  // Dishes with a Chinese Wikipedia article but no Simplified label: use the converted article title.
+  const noZh = dishes.filter((d) => !d.name.zh && d.wikipedia.zh)
+  if (noZh.length) {
+    try {
+      const titleOf = (u: string) => decodeURIComponent(u.split('/wiki/')[1] ?? '').replace(/_/g, ' ')
+      const conv = await zhSimplifiedTitles(fetcher, noZh.map((d) => titleOf(d.wikipedia.zh!)))
+      for (const d of noZh) d.name.zh = conv.get(titleOf(d.wikipedia.zh!)) ?? null
+    } catch {
+      // keep the English name
+    }
   }
   if (files.length) {
     try {

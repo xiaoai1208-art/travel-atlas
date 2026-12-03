@@ -59,7 +59,19 @@ export type Place = {
   phone?: string | null
 }
 
-export type VisitItem = { kind: 'visit'; candidateId: string; start: string; end: string; visitMin: number; legKm: number | null; includesLunch?: boolean }
+export type VisitItem = {
+  kind: 'visit'
+  candidateId: string
+  start: string
+  end: string
+  visitMin: number
+  legKm: number | null
+  includesLunch?: boolean
+  /** Getting here from the previous stop ('routed' = road network via Geoapify, 'estimated' = from distance). */
+  travelMin?: number | null
+  travelMode?: 'walk' | 'drive'
+  travelSource?: 'routed' | 'estimated'
+}
 export type MealItem = { kind: 'meal'; meal: 'lunch' | 'dinner'; start: string; end: string; suggestionId: string | null; suggestionKm: number | null }
 export type RestItem = { kind: 'rest'; start: string; end: string }
 export type PlanItem = VisitItem | MealItem | RestItem

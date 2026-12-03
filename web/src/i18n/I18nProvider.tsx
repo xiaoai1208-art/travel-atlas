@@ -62,3 +62,21 @@ export function useI18n(): I18nValue {
 export function useT(): Translate {
   return useI18n().t
 }
+
+/**
+ * Renders a subtree in another language without changing the app's setting — used for a handbook
+ * printed in English while the app is in Chinese, or the reverse.
+ */
+export function LangOverride({ lang, children }: { lang: Lang; children: ReactNode }) {
+  const outer = useI18n()
+  const t = useCallback<Translate>(
+    (key, vars) => {
+      let s = dictionaries[lang][key]
+      if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, String(v))
+      return s
+    },
+    [lang],
+  )
+  const value = useMemo(() => ({ lang, setLang: outer.setLang, t }), [lang, outer.setLang, t])
+  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>
+}
