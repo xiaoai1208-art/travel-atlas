@@ -107,7 +107,7 @@ function Cities({ code }: { code: string }) {
 export function CountryHero({ countryCode, countryName, landmark }: { countryCode: string; countryName: string; landmark: LandmarkProfile | null }) {
   const { t, lang } = useI18n()
   if (landmark?.image) {
-    const label = landmark.primary ? landmarkName(landmark.primary, lang) : countryName
+    const label = (landmark.primary ? landmarkName(landmark.primary, lang) : null) ?? countryName
     return (
       <SmartImage
         variant="hero"
@@ -204,7 +204,7 @@ export function CountryPage() {
                             }
                           >
                             <MapPin className="size-3" aria-hidden />
-                            {landmarkName(l, lang)}
+                            {landmarkName(l, lang) ?? t('country.landmarkUnnamed')}
                           </a>
                         </li>
                       ))}

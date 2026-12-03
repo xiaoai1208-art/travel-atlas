@@ -12,6 +12,7 @@ import { useCountries, useCountryMedia } from '../features/explore/queries'
 import type { Country } from '../features/explore/types'
 import { foldText } from '../features/places/normalize'
 import { usePlaceSearch } from '../features/places/queries'
+import { PlaceResultList } from '../features/places/PlaceResultList'
 import { tripMonths } from '../features/guides/tips'
 import { tripPhase } from '../features/trips/phase'
 import { useTrips } from '../features/trips/queries'
@@ -72,22 +73,7 @@ function CityResults({ q }: { q: string }) {
       ) : search.data.filter((p) => p.countryCode).length === 0 ? (
         <p className="text-sm text-muted">{t('explore.placesNone')}</p>
       ) : (
-        <ul className="divide-y divide-line">
-          {search.data
-            .filter((p) => p.countryCode)
-            .map((p) => (
-              <li key={`${p.osmType}${p.osmId}`}>
-                <Link to={guideUrl(p.countryCode!, { name: p.name, latlng: p.latlng })} className="group flex items-center gap-3 py-2.5 hover:bg-sage-50">
-                  <Flag code={p.countryCode!} className="!h-4 !w-6 shrink-0" />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-medium text-ink">{p.name}</div>
-                    <div className="truncate text-[11px] text-muted">{p.displayName}</div>
-                  </div>
-                  <ChevronRight className="size-4 shrink-0 text-muted group-hover:text-ink" aria-hidden />
-                </Link>
-              </li>
-            ))}
-        </ul>
+        <PlaceResultList results={search.data.filter((p) => p.countryCode)} linkFor={(p) => guideUrl(p.countryCode!, { name: p.name, latlng: p.latlng })} />
       )}
     </div>
   )

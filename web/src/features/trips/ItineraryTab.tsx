@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { ArrowDown, ArrowUp, Clock, ExternalLink, MapPin, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, Clock, ExternalLink, ListOrdered, MapPin, Pencil, Plus, Sunset, Trash2, TriangleAlert, X } from 'lucide-react'
 import { Button, IconButton } from '../../components/ui/Button'
 import { Card, CardTitle } from '../../components/ui/Card'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
@@ -13,13 +13,21 @@ import { cn } from '../../lib/cn'
 import { formatDate, formatMoney } from '../../lib/format'
 import { ActivityEditor, ActivityFields, draftErrors, emptyDraft, inputFromDraft, transportLabel } from './ActivityEditor'
 import type { ActivityDraft } from './ActivityEditor'
-import { patchDayNotes, patchTripNotes, useAddActivity, useDeleteActivity, useMoveActivity } from './queries'
+import { patchActivity, patchDayNotes, patchTripNotes, useAddActivity, useDeleteActivity, useMoveActivity } from './queries'
 import { SaveIndicator } from './SaveIndicator'
 import type { Activity, TripDay, TripDetail } from './types'
 import { useActivityLocalizer } from './useLocalized'
+import { useClimate } from '../guides/queries'
+import { dayIssues, hhmm, retimeDay, sunTimes, toMin } from './timing'
 
 export function dayLabel(day: Pick<TripDay, 'dayIndex' | 'date'>, lang: 'zh' | 'en', t: ReturnType<typeof useI18n>['t']) {
   return `${t('trip.dayN', { n: day.dayIndex + 1 })} · ${formatDate(day.date, lang, { month: 'long', day: 'numeric', weekday: 'short' })}`
+}
+
+/** Display name of a data source ("wikidata" → "Wikidata"). */
+export function sourceName(provider: string): string {
+  const known: Record<string, string> = { wikidata: 'Wikidata', geoapify: 'OpenStreetMap', nominatim: 'OpenStreetMap', openmeteo: 'Open-Meteo' }
+  return known[provider] ?? provider
 }
 
 function ActivityRow({ trip, day, activity, index }: { trip: TripDetail; day: TripDay; activity: Activity; index: number }) {
@@ -30,7 +38,7 @@ function ActivityRow({ trip, day, activity, index }: { trip: TripDetail; day: Tr
   const [editing, setEditing] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const count = day.activities.length
-  const loc = useActivityLocalizer(trip.days)
+  const loc = useActivityLocalizer(trip.days, trip.countryCode)
 
   const meta = [
     activity.transportMode ? t(transportLabel[activity.transportMode]) : null,
@@ -54,13 +62,28 @@ function ActivityRow({ trip, day, activity, index }: { trip: TripDetail; day: Tr
           {activity.description && <p className="mt-1 text-xs whitespace-pre-line text-ink-soft">{activity.description}</p>}
           {activity.notes && <p className="mt-1 text-xs whitespace-pre-line text-ink">{loc.notes(activity.notes)}</p>}
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            {activity.sourceProvider ? <ProvenanceBadge kind="verified" source={activity.sourceProvider} /> : <ProvenanceBadge kind="user" />}
-            {activity.durationMin !== null && activity.durationProvenance === 'estimated' && <ProvenanceBadge kind="estimated" />}
-            {activity.sourceUrl && (
-              <a href={activity.sourceUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-[11px] text-ink-soft underline">
-                {t('activity.source')} <ExternalLink className="size-3" />
-              </a>
+            {activity.sourceProvider === 'planner' ? (
+              <ProvenanceBadge kind="planner" />
+            ) : activity.sourceProvider ? (
+              activity.sourceUrl ? (
+                <a
+                  href={activity.sourceUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 rounded-full bg-sage-100 px-2 py-0.5 text-[10px] font-bold text-forest-700 hover:bg-sage-200"
+                  title={t('activity.sourceTitle')}
+                >
+                  {t('activity.sourceFrom', { source: sourceName(activity.sourceProvider) })} <ExternalLink className="size-3" aria-hidden />
+                </a>
+              ) : (
+                <span className="inline-flex items-center rounded-full bg-sage-100 px-2 py-0.5 text-[10px] font-bold text-forest-700">
+                  {t('activity.sourceFrom', { source: sourceName(activity.sourceProvider) })}
+                </span>
+              )
+            ) : (
+              <ProvenanceBadge kind="user" />
             )}
+            {activity.durationMin !== null && activity.durationProvenance === 'estimated' && <ProvenanceBadge kind="estimated" />}
           </div>
         </div>
         <div className="flex shrink-0 flex-wrap items-start justify-end gap-1.5">
@@ -132,17 +155,104 @@ function DayNotes({ tripId, day }: { tripId: string; day: TripDay }) {
   )
 }
 
+/**
+ * Where the day is spent: the middle of its located activities. A day without any (e.g. a travel day)
+ * takes the next day's place — where the traveller is heading — else the previous day's, else the trip's.
+ */
+export function dayCentre(day: TripDay, trip: Pick<TripDetail, 'latlng' | 'days'>): [number, number] | null {
+  const centreOf = (d: TripDay): [number, number] | null => {
+    const pts = d.activities.flatMap((a) => (a.latlng ? [a.latlng] : []))
+    return pts.length ? [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length] : null
+  }
+  const own = centreOf(day)
+  if (own) return own
+  const i = trip.days.findIndex((d) => d.id === day.id)
+  for (let k = i + 1; k < trip.days.length; k++) {
+    const c = centreOf(trip.days[k]!)
+    if (c) return c
+  }
+  for (let k = i - 1; k >= 0; k--) {
+    const c = centreOf(trip.days[k]!)
+    if (c) return c
+  }
+  return trip.latlng
+}
+
+/** Out-of-order or overlapping times, untimed stops, late finishes and outdoor stops after dark — with a fix. */
+function DayTiming({ trip, day, daylight }: { trip: TripDetail; day: TripDay; daylight: { rise: number; set: number } | null }) {
+  const { t, lang } = useI18n()
+  const qc = useQueryClient()
+  const loc = useActivityLocalizer(trip.days, trip.countryCode)
+  const [busy, setBusy] = useState(false)
+  const issues = dayIssues(day.activities, daylight)
+  const changes = retimeDay(day.activities)
+  const late = issues.endsAt !== null && issues.endsAt > 22 * 60
+  const lines: string[] = []
+  if (issues.outOfOrder) lines.push(t('trip.timing.outOfOrder'))
+  if (issues.overlaps) lines.push(t('trip.timing.overlaps', { n: issues.overlaps }))
+  if (issues.untimed) lines.push(t('trip.timing.untimed', { n: issues.untimed }))
+  if (late) lines.push(t('trip.timing.late', { time: hhmm(issues.endsAt!) }))
+  if (issues.inDark.length && daylight)
+    lines.push(
+      t('trip.timing.inDark', { rise: hhmm(daylight.rise), set: hhmm(daylight.set), names: issues.inDark.map((a) => loc.title(a)).join(lang === 'zh' ? '、' : ', ') }),
+    )
+  if (!lines.length) return null
+  const fixable = changes.size > 0 && (issues.outOfOrder || issues.overlaps > 0 || issues.untimed > 0)
+  return (
+    <div className="mb-2.5 rounded-xl bg-amber-50 px-3 py-2 text-xs text-warning">
+      <ul className="space-y-0.5">
+        {lines.map((l) => (
+          <li key={l} className="flex items-start gap-1.5">
+            <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden /> {l}
+          </li>
+        ))}
+      </ul>
+      {fixable && (
+        <Button
+          variant="secondary"
+          size="sm"
+          className="mt-2"
+          icon={<ListOrdered className="size-3.5" />}
+          loading={busy}
+          onClick={async () => {
+            setBusy(true)
+            try {
+              for (const [id, startTime] of changes) await patchActivity(trip.id, id, { startTime })
+            } finally {
+              setBusy(false)
+              await qc.invalidateQueries({ queryKey: ['trip', trip.id] })
+            }
+          }}
+        >
+          {t('trip.timing.retime', { n: changes.size })}
+        </Button>
+      )}
+      {fixable && <p className="mt-1 text-[11px] text-ink-soft">{t('trip.timing.retimeHint')}</p>}
+    </div>
+  )
+}
+
 function DaySection({ trip, day }: { trip: TripDetail; day: TripDay }) {
   const { t, lang } = useI18n()
   const [showNotes, setShowNotes] = useState(!!day.notes)
   const total = day.activities.reduce((s, a) => s + (a.cost !== null && (a.costCurrency ?? trip.currency) === trip.currency ? a.cost : 0), 0)
+  const climate = useClimate(trip.latlng)
+  const centre = dayCentre(day, trip)
+  const sun = climate.data?.timezone && centre ? sunTimes(day.date, centre, climate.data.timezone) : null
+  const daylight = sun && typeof sun === 'object' ? { rise: toMin(sun.rise)!, set: toMin(sun.set)! } : null
   return (
     <section className="border-l-2 border-sage-300 pl-4" aria-labelledby={`day-${day.id}`}>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h3 id={`day-${day.id}`} className="text-[15px] font-medium text-ink">
           {dayLabel(day, lang, t)}
         </h3>
-        <div className="flex items-center gap-3 text-xs text-ink-soft">
+        <div className="flex flex-wrap items-center gap-3 text-xs text-ink-soft">
+          {sun && (
+            <span className="inline-flex items-center gap-1" title={t('planner.plan.sunSource')}>
+              <Sunset className="size-3.5 text-sage-500" aria-hidden />
+              {sun === 'polar_night' ? t('planner.plan.polarNight') : sun === 'midnight_sun' ? t('planner.plan.midnightSun') : t('planner.plan.sun', { rise: sun.rise, set: sun.set })}
+            </span>
+          )}
           {total > 0 && <span>{t('trip.dayCost', { amount: formatMoney(total, trip.currency, lang) })}</span>}
           {!showNotes && (
             <button type="button" className="font-bold text-ink-soft hover:text-ink" onClick={() => setShowNotes(true)}>
@@ -151,6 +261,7 @@ function DaySection({ trip, day }: { trip: TripDetail; day: TripDay }) {
           )}
         </div>
       </div>
+      <DayTiming trip={trip} day={day} daylight={daylight} />
       {day.activities.length === 0 ? (
         <p className="rounded-xl border border-dashed border-line px-4 py-3 text-xs text-muted">{t('trip.dayEmpty')}</p>
       ) : (

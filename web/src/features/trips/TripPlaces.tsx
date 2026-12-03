@@ -16,7 +16,9 @@ import { areaPlacesQuery, areaTarget, poisQuery, useAreaPlaces } from '../places
 import type { PlaceTarget } from '../places/queries'
 import type { Poi } from '../places/types'
 import type { Place } from '../planner/types'
-import { useAddActivity } from './queries'
+import { useAddActivity, useMoveActivity } from './queries'
+import { slotForNew } from './timing'
+import { useLocalizedTripText } from './useLocalized'
 import type { ActivityInput, TripDetail } from './types'
 
 type Area = { key: string; label: string; target: PlaceTarget }
@@ -28,12 +30,15 @@ type Area = { key: string; label: string; target: PlaceTarget }
 function useAreas(trip: TripDetail): { areas: Area[]; loading: boolean } {
   const { t, lang } = useI18n()
   const country = useCountry(trip.countryCode ?? '')
+  const shown = useLocalizedTripText(trip.name, trip.destinationName, trip.countryCode)
   const capital = country.data?.media?.capital
   const centre = trip.latlng ?? capital?.latlng ?? null
   if (!centre) return { areas: [], loading: !!trip.countryCode && country.isPending }
   // Multi-city trips made by the planner are named "A · B · C": the stored point is the first city.
   const first = (trip.cityName ?? trip.destinationName).split(' · ')[0]
   const name = trip.latlng ? first : ((lang === 'zh' ? capital?.nameZh : capital?.nameEn) ?? first)
+  // Shown in the reader's language; the lookup keeps the stored name.
+  const label0 = trip.latlng ? (shown.destination.split(' · ')[0] ?? first) : name
   const groups: Array<{ centre: [number, number]; days: number[] }> = [{ centre, days: [] }]
   for (const day of trip.days) {
     const pts = day.activities.map((a) => a.latlng).filter((p): p is [number, number] => !!p)
@@ -45,7 +50,7 @@ function useAreas(trip: TripDetail): { areas: Area[]; loading: boolean } {
   }
   const areas = groups.map((g, i): Area => {
     const span = g.days.length > 1 ? `${g.days[0]}–${g.days[g.days.length - 1]}` : String(g.days[0] ?? '')
-    const label = i === 0 ? name : t('trip.places.dayArea', { n: span })
+    const label = i === 0 ? label0 : t('trip.places.dayArea', { n: span })
     return { key: i === 0 ? 'main' : `area${i}`, label, target: areaTarget({ latlng: g.centre, radiusKm: 5, name: i === 0 ? name : trip.destinationName, countryCode: trip.countryCode }) }
   })
   return { areas, loading: false }
@@ -76,6 +81,7 @@ function addedOn(trip: TripDetail, externalId: string): number | null {
 function AddToDay({ trip, externalId, build }: { trip: TripDetail; externalId: string; build: () => ActivityInput }) {
   const { t, lang } = useI18n()
   const add = useAddActivity(trip.id)
+  const move = useMoveActivity(trip.id)
   const [dayId, setDayId] = useState(trip.days[0]?.id ?? '')
   const already = addedOn(trip, externalId)
   if (already !== null) {
@@ -102,7 +108,21 @@ function AddToDay({ trip, externalId, build }: { trip: TripDetail; externalId: s
       <button
         type="button"
         disabled={add.isPending || !dayId}
-        onClick={() => add.mutate({ dayId, input: build() })}
+        onClick={() => {
+          // Slot it in before dinner when it fits (else at the end), with a start time, so the day stays in order.
+          const day = trip.days.find((d) => d.id === dayId)
+          const input = build()
+          // A stay (no duration) is not a timed stop.
+          const slot = day && input.durationMin != null ? slotForNew(day.activities, input.durationMin) : null
+          add.mutate(
+            { dayId, input: slot ? { ...input, startTime: slot.startTime } : input },
+            {
+              onSuccess: (created) => {
+                if (slot && day && slot.index < day.activities.length) move.mutate({ activityId: created.id, dayId, index: slot.index })
+              },
+            },
+          )
+        }}
         className="inline-flex h-8 items-center gap-1 rounded-full bg-sage-500 px-3 text-[11px] font-bold text-white hover:bg-sage-600 disabled:opacity-55"
       >
         <Plus className="size-3.5" aria-hidden /> {t('trip.places.add')}

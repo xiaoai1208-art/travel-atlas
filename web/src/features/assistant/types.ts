@@ -12,7 +12,15 @@ export type CitySuggestion = {
   reason: string | null
 }
 
-export type PlanCardDay = { date: string; city: string | null; places: string[]; meals: string[]; rainy: boolean }
+export type PlanCardDay = {
+  date: string
+  city: string | null
+  places: string[]
+  meals: string[]
+  rainy: boolean
+  transfer?: { from: string; to: string; mode: 'drive' | 'flight'; minutes: number; km: number } | null
+  daylight?: { hours: number } | 'polar_night' | 'midnight_sun' | null
+}
 
 export type Card =
   | { type: 'cities'; cities: CitySuggestion[]; dates: { start: string; end: string } | null }

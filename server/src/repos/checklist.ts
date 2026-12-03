@@ -101,38 +101,39 @@ export function moveChecklistItem(db: DB, tripId: string, id: string, dir: -1 | 
  * A starter list of common preparation tasks (written by the app, not data about the destination).
  * Items whose title already exists are skipped, so adding it twice does not duplicate anything.
  */
-const TEMPLATE: Record<'zh' | 'en', Array<[ChecklistCategory, string]>> = {
+/** Items marked `true` only matter when leaving the country (skipped for a domestic trip). */
+const TEMPLATE: Record<'zh' | 'en', Array<[ChecklistCategory, string, boolean?]>> = {
   zh: [
-    ['documents', '护照（检查有效期是否超过 6 个月）'],
-    ['documents', '签证或入境许可'],
+    ['documents', '护照（检查有效期是否超过 6 个月）', true],
+    ['documents', '签证或入境许可', true],
     ['documents', '证件复印件 / 照片备份'],
     ['bookings', '机票确认单'],
     ['bookings', '住宿预订确认'],
     ['bookings', '旅行保险'],
-    ['money', '当地货币或可用的银行卡'],
-    ['money', '告知银行出境刷卡'],
+    ['money', '当地货币或可用的银行卡', true],
+    ['money', '告知银行出境刷卡', true],
     ['health', '常用药品'],
     ['electronics', '手机充电器和充电宝'],
-    ['electronics', '转换插头'],
-    ['electronics', '当地 SIM 卡或漫游 / eSIM'],
+    ['electronics', '转换插头', true],
+    ['electronics', '当地 SIM 卡或漫游 / eSIM', true],
     ['packing', '换洗衣物（按天气准备）'],
     ['packing', '洗漱用品'],
     ['todo', '查看目的地天气预报'],
     ['todo', '离线地图和行程下载到手机'],
   ],
   en: [
-    ['documents', 'Passport (valid for 6+ months)'],
-    ['documents', 'Visa or entry permit'],
+    ['documents', 'Passport (valid for 6+ months)', true],
+    ['documents', 'Visa or entry permit', true],
     ['documents', 'Copies / photos of documents'],
     ['bookings', 'Flight confirmation'],
     ['bookings', 'Accommodation booking'],
     ['bookings', 'Travel insurance'],
-    ['money', 'Local cash or a card that works abroad'],
-    ['money', 'Tell your bank you are travelling'],
+    ['money', 'Local cash or a card that works abroad', true],
+    ['money', 'Tell your bank you are travelling', true],
     ['health', 'Personal medicines'],
     ['electronics', 'Phone charger and power bank'],
-    ['electronics', 'Plug adapter'],
-    ['electronics', 'Local SIM, roaming or eSIM'],
+    ['electronics', 'Plug adapter', true],
+    ['electronics', 'Local SIM, roaming or eSIM', true],
     ['packing', 'Clothes for the forecast weather'],
     ['packing', 'Toiletries'],
     ['todo', 'Check the weather forecast'],
@@ -140,12 +141,15 @@ const TEMPLATE: Record<'zh' | 'en', Array<[ChecklistCategory, string]>> = {
   ],
 }
 
-export function addChecklistTemplate(db: DB, tripId: string, lang: 'zh' | 'en'): { added: number; items: ChecklistItem[] } {
+export function addChecklistTemplate(db: DB, tripId: string, lang: 'zh' | 'en', opts: { domestic?: boolean } = {}): { added: number; items: ChecklistItem[] } {
   const existing = new Set(listChecklist(db, tripId).map((x) => x.title.trim().toLowerCase()))
+  // The same item in the other language counts as already there.
+  const other = TEMPLATE[lang === 'zh' ? 'en' : 'zh']
   let added = 0
   db.transaction(() => {
-    for (const [category, title] of TEMPLATE[lang]) {
-      if (existing.has(title.toLowerCase())) continue
+    for (const [i, [category, title, abroad]] of TEMPLATE[lang].entries()) {
+      if (abroad && opts.domestic) continue
+      if (existing.has(title.toLowerCase()) || existing.has((other[i]?.[1] ?? '').toLowerCase())) continue
       createChecklistItem(db, tripId, { title, category })
       added++
     }

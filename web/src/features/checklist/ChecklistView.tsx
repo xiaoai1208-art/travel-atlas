@@ -11,6 +11,9 @@ import type { MessageKey } from '../../i18n/zh'
 import { cn } from '../../lib/cn'
 import { useChecklist, useChecklistMutations } from './queries'
 import { CHECKLIST_CATEGORIES } from './types'
+import { checklistTitle } from './templateText'
+import { useTrip } from '../trips/queries'
+import { useCountry } from '../explore/queries'
 import type { ChecklistCategory, ChecklistItem } from './types'
 
 export const checklistCategoryLabel: Record<ChecklistCategory, MessageKey> = {
@@ -60,7 +63,7 @@ function ItemRow({
   onDelete: () => void
   reorder: boolean
 }) {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   const [editing, setEditing] = useState(false)
   const [title, setTitle] = useState(item.title)
   const [category, setCategory] = useState(item.category)
@@ -106,7 +109,7 @@ function ItemRow({
         aria-label={t(item.done ? 'checklist.markUndone' : 'checklist.markDone', { title: item.title })}
       />
       <div className="min-w-0 flex-1">
-        <div className={cn('font-bold', item.done ? 'text-muted line-through' : 'text-ink')}>{item.title}</div>
+        <div className={cn('font-bold', item.done ? 'text-muted line-through' : 'text-ink')}>{checklistTitle(item.title, lang)}</div>
         <div className="text-[11px] text-ink-soft">
           {t(checklistCategoryLabel[item.category])}
           {item.assignee && ` · ${item.assignee}`}
@@ -147,6 +150,12 @@ export function ChecklistView({ tripId }: { tripId: string }) {
   const [cat, setCat] = useState<ChecklistCategory | ''>('')
   const [deleting, setDeleting] = useState<ChecklistItem | null>(null)
   const [templateMsg, setTemplateMsg] = useState<string | null>(null)
+  // Budgeting in the destination's own currency usually means a trip at home: no passport / visa / adapter.
+  const trip = useTrip(tripId)
+  const country = useCountry(trip.data?.countryCode ?? '', !!trip.data?.countryCode)
+  const looksDomestic = !!trip.data && !!country.data?.country.currencies.some((c) => c.code === trip.data!.currency)
+  const [domestic, setDomestic] = useState<boolean | null>(null)
+  const isDomestic = domestic ?? looksDomestic
 
   if (q.isPending) return <LoadingState />
   if (q.isError) return <ErrorState message={q.error.message} onRetry={() => void q.refetch()} />
@@ -197,10 +206,16 @@ export function ChecklistView({ tripId }: { tripId: string }) {
               variant="secondary"
               icon={<ListPlus className="size-4" />}
               loading={m.template.isPending}
-              onClick={() => m.template.mutate(lang, { onSuccess: (r) => setTemplateMsg(r.added ? t('checklist.templateAdded', { n: r.added }) : t('checklist.templateNone')) })}
+              onClick={() =>
+                m.template.mutate({ lang, domestic: isDomestic }, { onSuccess: (r) => setTemplateMsg(r.added ? t('checklist.templateAdded', { n: r.added }) : t('checklist.templateNone')) })
+              }
             >
               {t('checklist.template')}
             </Button>
+            <label className="inline-flex items-center gap-1.5 text-xs text-ink-soft">
+              <input type="checkbox" checked={isDomestic} onChange={(e) => setDomestic(e.target.checked)} className="size-3.5 accent-sage-500" />
+              {t('checklist.domestic')}
+            </label>
             {templateMsg && <span className="text-xs text-ink-soft" role="status">{templateMsg}</span>}
           </div>
         </form>
@@ -261,7 +276,7 @@ export function ChecklistView({ tripId }: { tripId: string }) {
 
 /** Compact card for the trip workspace tab (matches the design: progress, items, link to the full page). */
 export function ChecklistTabCard({ tripId }: { tripId: string }) {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   const q = useChecklist(tripId)
   const m = useChecklistMutations(tripId)
   return (
@@ -288,7 +303,7 @@ export function ChecklistTabCard({ tripId }: { tripId: string }) {
                     aria-label={t(item.done ? 'checklist.markUndone' : 'checklist.markDone', { title: item.title })}
                   />
                   <div className="min-w-0">
-                    <div className={cn('text-sm font-bold', item.done ? 'text-muted line-through' : 'text-ink')}>{item.title}</div>
+                    <div className={cn('text-sm font-bold', item.done ? 'text-muted line-through' : 'text-ink')}>{checklistTitle(item.title, lang)}</div>
                     <div className="text-[11px] text-ink-soft">
                       {t(checklistCategoryLabel[item.category])}
                       {item.assignee && ` · ${item.assignee}`}

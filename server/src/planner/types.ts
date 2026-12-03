@@ -86,6 +86,8 @@ export type PlanInput = {
   boostIds?: string[]
   /** Multi-city trips: consecutive date ranges, one destination each. */
   segments?: Array<{ destination: PlanInput['destination']; startDate: string; endDate: string }>
+  /** Set by the service for one city's sub-plan: the transfer that opens its first day. */
+  transferIn?: Transfer | null
 }
 
 export type VisitItem = {
@@ -113,9 +115,33 @@ export type MealItem = {
   suggestionKm: number | null
 }
 export type RestItem = { kind: 'rest'; start: string; end: string }
-export type PlanItem = VisitItem | MealItem | RestItem
+/** Getting from the previous city to this one, at the start of the first day there. */
+export type Transfer = {
+  fromName: string
+  toName: string
+  minutes: number
+  km: number
+  /** 'flight' when the cities are too far apart to drive (or no road exists): no time is guessed. */
+  mode: 'drive' | 'flight'
+  /** 'routed' = Geoapify road route; 'estimated' = from straight-line distance. */
+  source: 'routed' | 'estimated'
+}
+export type TransferItem = Transfer & { kind: 'transfer'; start: string; end: string }
+export type PlanItem = VisitItem | MealItem | RestItem | TransferItem
 
-export type DayWarning = 'long_distance' | 'rain_outdoor' | 'trimmed' | 'museum_late' | 'few_places' | 'late_finish' | 'city_transfer'
+/** Sunrise / sunset in local time ("HH:MM"), or a polar day / night. */
+export type DaySun = { rise: string; set: string } | 'polar_night' | 'midnight_sun'
+
+export type DayWarning =
+  | 'long_distance'
+  | 'rain_outdoor'
+  | 'trimmed'
+  | 'museum_late'
+  | 'few_places'
+  | 'late_finish'
+  | 'city_transfer'
+  | 'after_dark'
+  | 'empty_city'
 
 export type PlanDay = {
   date: string
@@ -126,6 +152,10 @@ export type PlanDay = {
   warnings: DayWarning[]
   /** Index into input.segments for multi-city trips. */
   segment?: number
+  /** Daylight for this date at the destination (computed, not forecast); null when the time zone is unknown. */
+  sun?: DaySun | null
+  /** The drive / flight from the previous city, on the first day in a new city. */
+  transfer?: Transfer | null
 }
 
 export type PlanWarning = 'forecast_partial' | 'forecast_none' | 'few_candidates' | 'no_candidates'
@@ -138,7 +168,7 @@ export type Plan = {
   bufferMin: number
 }
 
-export type Weather = { byDate: Record<string, DayWeather>; forecastUntil: string | null }
+export type Weather = { byDate: Record<string, DayWeather>; forecastUntil: string | null; utcOffsetSec?: number | null }
 
 export interface PlanningEngine {
   readonly id: string

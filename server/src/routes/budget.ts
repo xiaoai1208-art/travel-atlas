@@ -15,9 +15,10 @@ import {
 import { budgetSummary, createExpense, deleteExpense, EXPENSE_CATEGORIES, getExpense, listExpenses, updateExpense } from '../repos/expenses.js'
 import { getTrip } from '../repos/trips.js'
 import { convert, getRate, listCurrencies } from '../services/fx.js'
+import { isoDate } from '../lib/validators.js'
 import type { FxRate } from '../services/fx.js'
 
-const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
+const date = isoDate
 const currency = z.string().regex(/^[A-Z]{3}$/, 'Use a 3-letter ISO currency code')
 const amount = z.number().min(0).max(1e10).nullable()
 
@@ -128,8 +129,8 @@ export function budgetRoutes(ctx: AppContext) {
   r.post('/:id/checklist', async (c) => c.json(createChecklistItem(ctx.db, c.req.param('id'), await parse(c, checklistInput)), 201))
 
   r.post('/:id/checklist/template', async (c) => {
-    const { lang } = await parse(c, z.object({ lang: z.enum(['zh', 'en']) }))
-    return c.json(addChecklistTemplate(ctx.db, c.req.param('id'), lang))
+    const { lang, domestic } = await parse(c, z.object({ lang: z.enum(['zh', 'en']), domestic: z.boolean().optional() }))
+    return c.json(addChecklistTemplate(ctx.db, c.req.param('id'), lang, { domestic }))
   })
 
   r.patch('/:id/checklist/:iid', async (c) => {

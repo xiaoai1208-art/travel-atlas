@@ -1,15 +1,16 @@
-import { BadgeCheck, Calculator, PencilLine, CircleSlash } from 'lucide-react'
+import { BadgeCheck, Calculator, PencilLine, CircleSlash, Sparkles } from 'lucide-react'
 import { cn } from '../../lib/cn'
 import { useT } from '../../i18n/I18nProvider'
 
 /** Where a piece of information came from. Shown next to any data that is not plainly user-typed. */
-export type Provenance = 'verified' | 'estimated' | 'user' | 'unavailable'
+export type Provenance = 'verified' | 'estimated' | 'user' | 'unavailable' | 'planner'
 
 const styles: Record<Provenance, string> = {
   verified: 'bg-sage-100 text-forest-700',
   estimated: 'bg-amber-50 text-warning',
   user: 'bg-sky-50 text-sky-800',
   unavailable: 'bg-page text-muted',
+  planner: 'bg-sage-50 text-ink-soft',
 }
 
 const icons = {
@@ -17,6 +18,7 @@ const icons = {
   estimated: Calculator,
   user: PencilLine,
   unavailable: CircleSlash,
+  planner: Sparkles,
 } as const
 
 export function ProvenanceBadge({ kind, source, className }: { kind: Provenance; source?: string; className?: string }) {

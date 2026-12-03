@@ -1,18 +1,17 @@
 import { useDeferredValue, useMemo, useState } from 'react'
 import { Link } from 'react-router'
-import { ChevronRight, Earth, MapPin, Search } from 'lucide-react'
+import { Earth, MapPin, Search } from 'lucide-react'
 import { Container } from '../components/layout/Container'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
 import { PageHeader } from '../components/ui/PageHeader'
 import { EmptyState, ErrorState, LoadingState } from '../components/ui/States'
-import { Flag } from '../components/ui/Flag'
 import { Tabs } from '../components/ui/Tabs'
 import { CountryCard } from '../features/explore/CountryCard'
 import { continentLabel, continents } from '../features/explore/labels'
 import { useCountries, useCountryMedia } from '../features/explore/queries'
 import type { Continent, Country } from '../features/explore/types'
-import { placeTypeLabel } from '../features/places/labels'
+import { PlaceResultList } from '../features/places/PlaceResultList'
 import { foldText } from '../features/places/normalize'
 import { placeUrl, usePlaceSearch } from '../features/places/queries'
 import { useI18n } from '../i18n/I18nProvider'
@@ -43,22 +42,7 @@ function PlaceResults({ q }: { q: string }) {
       ) : search.data.length === 0 ? (
         <p className="text-sm text-muted">{t('explore.placesNone')}</p>
       ) : (
-        <ul className="divide-y divide-line">
-          {search.data.map((p) => (
-            <li key={`${p.osmType}${p.osmId}`}>
-              <Link to={placeUrl(p)} className="group flex items-center gap-3 py-2.5 hover:bg-sage-50">
-                {p.countryCode ? <Flag code={p.countryCode} className="!h-4 !w-6 shrink-0" /> : <MapPin className="size-4 shrink-0 text-muted" />}
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm font-medium text-ink">
-                    {p.name} <span className="ml-1 rounded-full bg-sage-100 px-2 py-0.5 text-[10px] font-bold text-forest-700">{placeTypeLabel(p.placeType, t)}</span>
-                  </div>
-                  <div className="truncate text-[11px] text-muted">{p.displayName}</div>
-                </div>
-                <ChevronRight className="size-4 shrink-0 text-muted group-hover:text-ink" aria-hidden />
-              </Link>
-            </li>
-          ))}
-        </ul>
+        <PlaceResultList results={search.data} linkFor={placeUrl} />
       )}
       <p className="mt-3 text-[11px] text-muted">{t('explore.placesSource')}</p>
     </Card>

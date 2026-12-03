@@ -8,6 +8,7 @@ import { formatDate } from '../../lib/format'
 import type { TripSummary } from '../trips/types'
 import { PhotoPicker, Stars, checkFiles } from './PhotoPicker'
 import { useMemoryMutations } from './queries'
+import { TripOption } from '../trips/TripPicker'
 import type { Memory, Photo } from './types'
 
 /** Full-screen photo viewer: arrows / swipe-free keyboard navigation, Esc to close. */
@@ -105,9 +106,7 @@ export function MemoryDetail({ memory, trips, onClose }: { memory: Memory; trips
             <SelectField label={t('memories.form.trip')} value={tripId} onChange={(e) => setTripId(e.target.value)}>
               <option value="">{t('memories.noTrip')}</option>
               {trips.map((tr) => (
-                <option key={tr.id} value={tr.id}>
-                  {tr.name}
-                </option>
+                <TripOption key={tr.id} trip={tr} />
               ))}
             </SelectField>
             <div>

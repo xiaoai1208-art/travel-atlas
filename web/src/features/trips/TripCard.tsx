@@ -6,7 +6,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { Flag } from '../../components/ui/Flag'
 import { SmartImage } from '../../components/ui/SmartImage'
 import { useI18n } from '../../i18n/I18nProvider'
-import { formatMoney } from '../../lib/format'
+import { formatDateRange, formatMoney } from '../../lib/format'
 import type { LandmarkProfile } from '../explore/types'
 import { useDeleteTrip } from './queries'
 import { tripCountdown, tripPhase, phaseLabel } from './phase'
@@ -51,7 +51,7 @@ export function TripCard({ trip, landmark }: { trip: TripSummary; landmark: Land
           <MapPin className="size-3.5" aria-hidden /> {text.destination}
         </p>
         <p className="mt-0.5 flex items-center gap-1 text-xs text-ink-soft">
-          <CalendarDays className="size-3.5" aria-hidden /> {trip.startDate} → {trip.endDate}
+          <CalendarDays className="size-3.5" aria-hidden /> {formatDateRange(trip.startDate, trip.endDate, lang)}
         </p>
         <p className="mt-0.5 flex items-center gap-1 text-xs text-ink-soft">
           <ListChecks className="size-3.5" aria-hidden /> {t('trip.activities', { n: trip.activityCount })}

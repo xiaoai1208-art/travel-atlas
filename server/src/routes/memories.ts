@@ -7,9 +7,10 @@ import type { AppContext } from '../context.js'
 import { AppError } from '../lib/errors.js'
 import { addPhotos, createMemory, deleteMemory, deletePhoto, getMemory, getPhotoByFile, listMemories, updateMemory, updatePhoto } from '../repos/memories.js'
 import type { UploadedFile } from '../repos/memories.js'
+import { isoDate } from '../lib/validators.js'
 import { buildArchive, manualCountries, setManualCountries } from '../services/archive.js'
 
-const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
+const date = isoDate
 const memoryInput = z.object({
   tripId: z.string().min(1).nullable(),
   title: z.string().trim().min(1, 'Title is required').max(160),

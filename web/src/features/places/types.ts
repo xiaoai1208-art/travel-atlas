@@ -4,6 +4,8 @@ import type { Place } from '../planner/types'
 /** A city, town, region or island from OpenStreetMap (Nominatim). */
 export type GeoPlace = {
   name: string
+  /** English name when the shown name is another language ("蒲种" → "Puchong"). */
+  nameEn?: string | null
   displayName: string
   countryCode: string | null
   latlng: [number, number]

@@ -20,6 +20,7 @@ import { ExportTab } from '../features/trips/ExportTab'
 import { TripMapTab } from '../features/trips/TripMapTab'
 import { phaseLabel, tripPhase } from '../features/trips/phase'
 import { useTrip } from '../features/trips/queries'
+import { useBudget } from '../features/budget/queries'
 import { ClimateCard } from '../features/guides/ClimateCard'
 import { EssentialsCard } from '../features/guides/EssentialsCard'
 import { TipsCard } from '../features/guides/TipsCard'
@@ -33,7 +34,7 @@ import { useI18n } from '../i18n/I18nProvider'
 import type { MessageKey } from '../i18n/zh'
 import { ApiError } from '../lib/api'
 import { cn } from '../lib/cn'
-import { formatMoney } from '../lib/format'
+import { formatDateRange, formatMoney } from '../lib/format'
 import { NotFoundPage } from './NotFoundPage'
 
 const tabs = ['overview', 'itinerary', 'map', 'places', 'food', 'stay', 'transport', 'budget', 'checklist', 'guide', 'memories', 'notes', 'export'] as const
@@ -99,13 +100,13 @@ function GroupNav({ tab, onChange }: { tab: Tab; onChange: (t: Tab) => void }) {
 }
 
 function TripHeading({ trip }: { trip: TripDetail }) {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   const text = useLocalizedTripText(trip.name, trip.destinationName, trip.countryCode)
   return (
     <>
       <h1 className="text-3xl font-normal text-ink">{text.name}</h1>
       <p className="mt-1 text-sm text-ink-soft">
-        {text.destination} · {trip.startDate} → {trip.endDate} · {t('trip.people', { n: trip.travellers })}
+        {text.destination} · {formatDateRange(trip.startDate, trip.endDate, lang)} · {t('trip.people', { n: trip.travellers })}
       </p>
     </>
   )
@@ -114,6 +115,7 @@ function TripHeading({ trip }: { trip: TripDetail }) {
 function Overview({ trip }: { trip: TripDetail }) {
   const { t, lang } = useI18n()
   const text = useLocalizedTripText(trip.name, trip.destinationName, trip.countryCode)
+  const budget = useBudget(trip.id)
   const activities = trip.days.reduce((s, d) => s + d.activities.length, 0)
   const planned = trip.days.reduce(
     (s, d) => s + d.activities.reduce((x, a) => x + (a.cost !== null && (a.costCurrency ?? trip.currency) === trip.currency ? a.cost : 0), 0),
@@ -124,12 +126,22 @@ function Overview({ trip }: { trip: TripDetail }) {
       <CardTitle icon={<Compass />}>{t('trip.overviewTitle')}</CardTitle>
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
         <StatTile label={t('trip.destination')} value={text.destination} />
-        <StatTile label={t('trip.dates')} value={`${trip.startDate} → ${trip.endDate}`} />
+        <StatTile label={t('trip.dates')} value={formatDateRange(trip.startDate, trip.endDate, lang)} />
         <StatTile label={t('trip.length')} value={t('trip.days', { n: trip.days.length })} />
         <StatTile label={t('trip.travellers')} value={trip.travellers} />
         <StatTile label={t('trip.activityCount')} value={activities} />
         <StatTile label={t('trip.budget')} value={trip.budget !== null ? formatMoney(trip.budget, trip.currency, lang) : t('trip.noBudget')} />
-        <StatTile label={t('trip.plannedActivityCost')} value={formatMoney(planned, trip.currency, lang)} hint={t('trip.plannedActivityCostHint')} />
+        <StatTile
+          label={t('trip.spent')}
+          value={budget.data ? formatMoney(budget.data.actualTotal, trip.currency, lang) : '…'}
+          hint={
+            budget.data?.remaining != null
+              ? t('trip.remainingHint', { amount: formatMoney(budget.data.remaining, trip.currency, lang) })
+              : planned > 0
+                ? t('trip.plannedActivityCostShort', { amount: formatMoney(planned, trip.currency, lang) })
+                : undefined
+          }
+        />
         <StatTile label={t('trip.perPerson')} value={trip.budget !== null ? formatMoney(trip.budget / trip.travellers, trip.currency, lang) : '—'} />
       </div>
       {trip.notes && (

@@ -233,7 +233,7 @@ export async function itemNames(fetcher: ProviderFetcher, qids: string[]): Promi
   for (let i = 0; i < unique.length; i += 50) {
     const chunk = unique.slice(i, i + 50)
     const url =
-      'https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=labels%7Csitelinks&sitefilter=zhwiki&languages=zh-hans%7Czh-cn%7Cen&ids=' +
+      'https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&props=labels%7Csitelinks&sitefilter=zhwiki&languages=zh-hans%7Czh-cn%7Cen%7Cmul&ids=' +
       chunk.join('%7C')
     const res = await fetcher.fetchJson<{
       entities?: Record<string, { labels?: Record<string, { value: string }>; sitelinks?: Record<string, { title: string }> }>
@@ -241,7 +241,11 @@ export async function itemNames(fetcher: ProviderFetcher, qids: string[]): Promi
     for (const qid of chunk) {
       const e = res.data.entities?.[qid]
       const zh = e?.labels?.['zh-hans']?.value ?? e?.labels?.['zh-cn']?.value ?? null
-      out.set(qid, { zh, en: e?.labels?.en?.value ?? null })
+      // Many items now keep their name only as a "mul" (default for all languages) label; use it as the
+      // English name when it is written in Latin script (e.g. "Atomium").
+      const mul = e?.labels?.mul?.value
+      const en = e?.labels?.en?.value ?? (mul && /^[\p{Script=Latin}\d\s\p{P}\p{S}]+$/u.test(mul) ? mul : null)
+      out.set(qid, { zh, en })
       const wiki = e?.sitelinks?.zhwiki?.title
       if (!zh && wiki) needWiki.set(qid, wiki)
     }

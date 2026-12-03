@@ -15,15 +15,24 @@ const qidOf = (uri: string) => uri.split('/').pop() ?? uri
  * query for names, descriptions, types, coordinates, photos, websites and addresses.
  * Places that no longer exist are dropped.
  */
+const WIDEN_BELOW = 8
+const WIDE_KM = 50
+
 export async function fetchCandidates(fetcher: ProviderFetcher, input: PlanInput): Promise<Candidate[]> {
   const [lat, lng] = input.destination.latlng
   const radius = Math.max(3, Math.min(20, Math.round(input.destination.radiusKm)))
   const ids = new Set<string>()
-  for (const g of groupsFor(input.preferences)) {
-    const { types, limit } = SEARCH_GROUPS[g]
-    const q = `nearcoord:${radius}km,${lat},${lng} haswbstatement:${types.map((t) => `P31=${t}`).join('|')}`
-    for (const id of await searchIds(fetcher, q, limit)) ids.add(id)
+  const search = async (km: number) => {
+    for (const g of groupsFor(input.preferences)) {
+      const { types, limit } = SEARCH_GROUPS[g]
+      const q = `nearcoord:${km}km,${lat},${lng} haswbstatement:${types.map((t) => `P31=${t}`).join('|')}`
+      for (const id of await searchIds(fetcher, q, limit)) ids.add(id)
+    }
   }
+  await search(radius)
+  // Small towns (Höfn, Iceland) have few sights in town but notable ones in the surroundings:
+  // look further out before giving up, rather than leaving the days empty.
+  if (ids.size < WIDEN_BELOW && radius < WIDE_KM) await search(WIDE_KM)
   if (ids.size === 0) return []
   return describe(fetcher, [...ids], input.destination.latlng)
 }

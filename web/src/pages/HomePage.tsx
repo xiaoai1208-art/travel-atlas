@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Camera, Earth, Map as MapIcon, MapPin, Users, Wallet, WandSparkles, Sparkles, Compass } from 'lucide-react'
+import { BookOpen, CalendarDays, Camera, ChevronRight, Earth, FileText, Map as MapIcon, MapPin, Wallet, WandSparkles, Sparkles, Compass } from 'lucide-react'
 import { CreditLine } from '../components/ui/CommonsImage'
 import { heroImage } from '../content/media'
 import { CountryCard } from '../features/explore/CountryCard'
@@ -8,7 +8,12 @@ import { Container } from '../components/layout/Container'
 import { ButtonLink } from '../components/ui/Button'
 import { Card, IconTile } from '../components/ui/Card'
 import { Eyebrow, SectionHeading } from '../components/ui/PageHeader'
-import { useT } from '../i18n/I18nProvider'
+import { useI18n, useT } from '../i18n/I18nProvider'
+import { Link } from 'react-router'
+import { tripCountdown, tripPhase } from '../features/trips/phase'
+import { useTrips } from '../features/trips/queries'
+import { useLocalizedTripText } from '../features/trips/useLocalized'
+import { formatDateRange } from '../lib/format'
 import type { MessageKey } from '../i18n/zh'
 
 
@@ -76,7 +81,7 @@ const features: Array<{ icon: ReactNode; title: MessageKey; body: MessageKey }> 
   { icon: <Earth />, title: 'home.feature.explore.title', body: 'home.feature.explore.body' },
   { icon: <WandSparkles />, title: 'home.feature.planner.title', body: 'home.feature.planner.body' },
   { icon: <MapIcon />, title: 'home.feature.map.title', body: 'home.feature.map.body' },
-  { icon: <Users />, title: 'home.feature.collab.title', body: 'home.feature.collab.body' },
+  { icon: <BookOpen />, title: 'home.feature.guides.title', body: 'home.feature.guides.body' },
   { icon: <Wallet />, title: 'home.feature.budget.title', body: 'home.feature.budget.body' },
   { icon: <Camera />, title: 'home.feature.memories.title', body: 'home.feature.memories.body' },
 ]
@@ -138,10 +143,50 @@ function Steps() {
   )
 }
 
+/** For someone with trips: the next (or current) one, one tap away. */
+function NextTrip() {
+  const { t, lang } = useI18n()
+  const trips = useTrips()
+  const next = [...(trips.data ?? [])].filter((x) => tripPhase(x) !== 'completed').sort((a, b) => a.startDate.localeCompare(b.startDate))[0]
+  const text = useLocalizedTripText(next?.name ?? '', next?.destinationName ?? '', next?.countryCode ?? null)
+  if (!next) return null
+  const cd = tripCountdown(next)
+  return (
+    <Container className="-mt-10 relative z-10">
+      <Card className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <div className="text-[11px] font-bold tracking-wide text-sage-500 uppercase">{t(tripPhase(next) === 'ongoing' ? 'home.next.ongoing' : 'home.next.title')}</div>
+          <Link to={`/trips/${next.id}`} className="mt-1 block truncate text-xl font-medium text-ink hover:underline">
+            {text.name}
+          </Link>
+          <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-soft">
+            <span className="inline-flex items-center gap-1">
+              <CalendarDays className="size-3.5" aria-hidden /> {formatDateRange(next.startDate, next.endDate, lang)}
+            </span>
+            <span className="font-bold text-forest-700">{t(cd.key, { n: cd.n, total: cd.total ?? 0 })}</span>
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <ButtonLink to={`/trips/${next.id}`} size="sm" icon={<ChevronRight className="size-4" />}>
+            {t('home.next.open')}
+          </ButtonLink>
+          <ButtonLink to={`/trips/${next.id}?tab=guide`} size="sm" variant="secondary" icon={<BookOpen className="size-4" />}>
+            {t('nav.guides')}
+          </ButtonLink>
+          <ButtonLink to={`/trips/${next.id}/handbook`} size="sm" variant="secondary" icon={<FileText className="size-4" />}>
+            {t('nav.handbook')}
+          </ButtonLink>
+        </div>
+      </Card>
+    </Container>
+  )
+}
+
 export function HomePage() {
   return (
     <>
       <Hero />
+      <NextTrip />
       <Features />
       <FeaturedDestinations />
       <Steps />

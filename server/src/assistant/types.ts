@@ -57,7 +57,17 @@ export type CitySuggestion = {
   reason: string | null
 }
 
-export type PlanCardDay = { date: string; city: string | null; places: string[]; meals: string[]; rainy: boolean }
+export type PlanCardDay = {
+  date: string
+  city: string | null
+  places: string[]
+  meals: string[]
+  rainy: boolean
+  /** Arriving from the previous city: "drive" with minutes (routed or estimated), or "flight" (no time guessed). */
+  transfer?: { from: string; to: string; mode: 'drive' | 'flight'; minutes: number; km: number } | null
+  /** Hours between sunrise and sunset when shorter than 10 h, or a polar day / night. */
+  daylight?: { hours: number } | 'polar_night' | 'midnight_sun' | null
+}
 
 export type Card =
   | { type: 'cities'; cities: CitySuggestion[]; dates: { start: string; end: string } | null }

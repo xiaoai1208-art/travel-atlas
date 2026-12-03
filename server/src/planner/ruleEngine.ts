@@ -3,7 +3,8 @@ import { classify, TYPE_RULES } from './categories.js'
 const TYPE_WEIGHT_KEYS = TYPE_RULES
 import { isOpenDuring } from './openingHours.js'
 import { haversineKm } from './geo.js'
-import type { Candidate, DayWarning, MealItem, Pace, PlanDay, PlanInput, PlanItem, PlanningEngine, PlanWarning, VisitItem, Weather, TravelLookup } from './types.js'
+import type { Candidate, DaySun, DayWarning, MealItem, Pace, PlanDay, PlanInput, PlanItem, PlanningEngine, PlanWarning, Transfer, VisitItem, Weather, TravelLookup } from './types.js'
+import { localSun } from './sun.js'
 import { isWet } from './weather.js'
 
 /**
@@ -40,6 +41,64 @@ const RESTAURANT = 'Q11707'
 const LOCAL_FOOD = new Set(['Q863425', 'Q18355750', 'Q1192284', 'Q330284', 'Q2080521'])
 
 export const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(Math.round(m % 60)).padStart(2, '0')}`
+const minutesOf = (s: string) => {
+  const [h, m] = s.split(':').map(Number)
+  return (h ?? 0) * 60 + (m ?? 0)
+}
+
+/** What bounds a day besides the pace: arriving from another city, and daylight for outdoor places. */
+export type DayLimits = { transfer?: Transfer | null; sun?: DaySun | null }
+
+/** Outdoor visits may finish this long after sunset (dusk is still usable). */
+const DUSK_MIN = 20
+
+export function sunFor(date: string, latlng: [number, number], weather: Weather): DaySun | null {
+  const s = localSun(date, latlng, weather.utcOffsetSec)
+  if (s === null) return null
+  if (typeof s === 'string') return s
+  return { rise: hhmm(Math.max(0, s.rise)), set: hhmm(Math.min(24 * 60 - 1, s.set)) }
+}
+/** Parks, nature, zoos, viewpoints and open-air ruins need daylight; buildings (churches, museums) do not. */
+const DAYLIGHT_TYPES = new Set(['Q43501', 'Q22698', 'Q1107656', 'Q167346', 'Q6017969', 'Q40080', 'Q2143825', 'Q839954', 'Q109607'])
+export function needsDaylight(c: Pick<Candidate, 'indoor' | 'categories' | 'typeIds'>): boolean {
+  return !c.indoor && (c.categories.includes('nature') || c.typeIds.some((t) => DAYLIGHT_TYPES.has(t)))
+}
+
+/**
+ * When daylight is short, put buildings (museums, churches) before sunrise and after sunset and
+ * keep parks / nature in between. Unchanged when every daylight place already fits in daylight.
+ */
+export function daylightOrder<T extends Pick<Candidate, 'indoor' | 'categories' | 'typeIds' | 'visitMin'>>(visits: T[], startMin: number, bufferMin: number, sun: DaySun | null | undefined): T[] {
+  if (!sun || typeof sun !== 'object') return visits
+  const rise = minutesOf(sun.rise) - DUSK_MIN
+  const set = minutesOf(sun.set) + DUSK_MIN
+  let t = startMin
+  let fits = true
+  for (const c of visits) {
+    if (needsDaylight(c) && (t < rise || t + c.visitMin > set)) fits = false
+    t += c.visitMin + bufferMin
+  }
+  if (fits) return visits
+  const outdoor = visits.filter(needsDaylight)
+  const indoor = visits.filter((c) => !needsDaylight(c))
+  const morning: T[] = []
+  let m = startMin
+  while (indoor.length && outdoor.length && m + indoor[0]!.visitMin <= rise + 30) {
+    const c = indoor.shift()!
+    morning.push(c)
+    m += c.visitMin + bufferMin
+  }
+  return [...morning, ...outdoor, ...indoor]
+}
+
+/** When the first visit of a day can start: the pace's start, or after the journey from the previous city. */
+export function dayStartMin(pace: Pace, transfer: Transfer | null | undefined): number {
+  const rule = PACE_RULES[pace]
+  if (!transfer) return rule.start
+  return rule.start + (transfer.mode === 'flight' ? FLIGHT_DAY_MIN : transfer.minutes) + rule.buffer
+}
+
+const limitsOf = (day: Pick<PlanDay, 'sun' | 'transfer'>): DayLimits => ({ sun: day.sun ?? null, transfer: day.transfer ?? null })
 
 export function datesBetween(start: string, end: string): string[] {
   const out: string[] = []
@@ -276,13 +335,31 @@ export function scheduleDay(
   trim: boolean,
   date?: string,
   travel?: TravelLookup,
+  limits: DayLimits = {},
 ): ScheduleResult {
   const rule = PACE_RULES[pace]
   const items: PlanItem[] = []
   const trimmed: Candidate[] = []
   const warnings = new Set<DayWarning>()
   let t = rule.start
-  let lunchDone = false
+
+  // Arriving from another city: the journey opens the day and the sights start after it.
+  if (limits.transfer) {
+    const tr = limits.transfer
+    const minutes = tr.mode === 'flight' ? FLIGHT_DAY_MIN : tr.minutes
+    items.push({ kind: 'transfer', ...tr, start: hhmm(t), end: hhmm(t + minutes) })
+    t += minutes + rule.buffer
+  }
+  // A journey through lunchtime means eating on the way.
+  const lunchOnTheWay = !!limits.transfer && t > 13 * 60 + 30
+
+  // Daylight: with a sunset, outdoor places go first when the day would otherwise run past it.
+  const sun = limits.sun ?? null
+  const darkAll = sun === 'polar_night'
+  const sunset = sun && typeof sun === 'object' ? minutesOf(sun.set) : null
+  const sunrise = sun && typeof sun === 'object' ? minutesOf(sun.rise) : null
+  if (trim) visits = daylightOrder(visits, t, rule.buffer, sun)
+  let lunchDone = lunchOnTheWay
   let sinceBreak = 0
   let prev: Candidate | null = null
   let totalKm = 0
@@ -307,8 +384,19 @@ export function scheduleDay(
     // The gap after each visit (pace buffer) covers short trips; a longer trip pushes the start back.
     const leg = prev ? legTravel(prev, c, travel) : null
     if (leg && leg.min > rule.buffer && items[items.length - 1]?.kind === 'visit') t += leg.min - rule.buffer
+    // A park or nature stop before sunrise waits for first light (with only buildings left, the wait is short).
+    if (needsDaylight(c) && sunrise !== null && t < sunrise - DUSK_MIN) t = sunrise - DUSK_MIN
     const end = t + c.visitMin
     const hasVisit = items.some((i) => i.kind === 'visit')
+    if (needsDaylight(c) && (darkAll || (sunset !== null && end > sunset + DUSK_MIN))) {
+      // Outdoors in the dark: an automatic plan leaves it for another day; a user's own order is kept with a warning.
+      if (trim && !darkAll) {
+        trimmed.push(c)
+        warnings.add('after_dark')
+        continue
+      }
+      warnings.add('after_dark')
+    }
     if (end > rule.latestEnd && hasVisit) {
       if (trim) {
         trimmed.push(c)
@@ -340,7 +428,7 @@ export function scheduleDay(
   }
 
   const visitsDone = items.filter((i): i is VisitItem => i.kind === 'visit')
-  if (visitsDone.length > 0) {
+  if (visitsDone.length > 0 || limits.transfer) {
     if (!lunchDone) t = addLunch(Math.max(t - rule.buffer, 12 * 60), prev?.latlng ?? null)
     const at = Math.max(t - rule.buffer, DINNER_FROM)
     const s = mealSuggestion(food, prev?.latlng ?? null, 'dinner', usedFood, date ? { date, from: at, to: at + Math.min(rule.dinner, 60) } : undefined)
@@ -351,12 +439,15 @@ export function scheduleDay(
   return { items, trimmed, warnings: [...warnings], totalKm: Math.round(totalKm * 10) / 10 }
 }
 
-function dayShell(date: string, weather: Weather): Pick<PlanDay, 'date' | 'weather' | 'rainy'> {
-  const w = weather.byDate[date] ?? null
-  return { date, weather: w, rainy: w ? isWet(w.weatherCode, w.precipitationProbability) : false }
-}
+type Shell = Pick<PlanDay, 'date' | 'weather' | 'rainy' | 'sun' | 'transfer'>
 
-function finishDay(shell: Pick<PlanDay, 'date' | 'weather' | 'rainy'>, visits: Candidate[], r: ScheduleResult, perDay: number): PlanDay {
+function dayShell(date: string, weather: Weather, latlng: [number, number], transfer: PlanDay['transfer'] = null): Shell {
+  const w = weather.byDate[date] ?? null
+  return { date, weather: w, rainy: w ? isWet(w.weatherCode, w.precipitationProbability) : false, sun: sunFor(date, latlng, weather), transfer }
+}
+const shellOf = (day: PlanDay): Shell => ({ date: day.date, weather: day.weather, rainy: day.rainy, sun: day.sun ?? null, transfer: day.transfer ?? null })
+
+function finishDay(shell: Shell, visits: Candidate[], r: ScheduleResult, perDay: number): PlanDay {
   const warnings = [...r.warnings]
   const kept = visits.filter((v) => !r.trimmed.includes(v))
   if (shell.rainy && kept.length > 0) {
@@ -364,8 +455,10 @@ function finishDay(shell: Pick<PlanDay, 'date' | 'weather' | 'rainy'>, visits: C
     const allMin = kept.reduce((s, v) => s + v.visitMin, 0)
     if (indoorMin / allMin < 0.5) warnings.push('rain_outdoor')
   }
-  if (kept.length < Math.min(2, perDay)) warnings.push('few_places')
-  return { ...shell, items: r.items, totalKm: r.totalKm, warnings }
+  if (kept.length < Math.min(2, perDay) && !(shell.transfer && kept.length > 0)) warnings.push('few_places')
+  const out: PlanDay = { ...shell, items: r.items, totalKm: r.totalKm, warnings }
+  if (!out.transfer) delete out.transfer
+  return out
 }
 
 function visitIds(day: PlanDay): string[] {
@@ -382,6 +475,8 @@ function forecastWarning(dates: string[], weather: Weather): PlanWarning[] {
 
 
 const FILL_RADIUS_KM = 3
+/** A flight between cities: half a day, without guessing the exact time. */
+const FLIGHT_DAY_MIN = 4 * 60
 
 /**
  * Top up a day that finishes early with the best unused places close to the day's route,
@@ -395,12 +490,13 @@ function fillDay(
   food: Candidate[],
   usedFood: Set<string>,
   preferIndoor: boolean,
+  limits: DayLimits = {},
 ): Candidate[] {
   const rule = PACE_RULES[input.pace]
   let day = [...visits]
   if (day.length === 0) return day
   for (let guard = 0; guard < rule.perDay + 2; guard++) {
-    const trial = scheduleDay(day, input.pace, food, new Set(usedFood), true)
+    const trial = scheduleDay(day, input.pace, food, new Set(usedFood), true, undefined, undefined, limits)
     const lastVisit = [...trial.items].reverse().find((i) => i.kind === 'visit') as VisitItem | undefined
     if (!lastVisit) break
     const [h, m] = lastVisit.end.split(':').map(Number)
@@ -463,7 +559,7 @@ export const ruleEngine: PlanningEngine = {
     const groupScore = (g: Candidate[]) => g.reduce((s, c) => s + scoreCandidate(c, input), 0)
     const indoorShare = (g: Candidate[]) => g.filter((c) => c.indoor).length / g.length
     const remaining = [...groups].sort((a, b) => groupScore(b) - groupScore(a))
-    const shells = dates.map((d) => dayShell(d, weather))
+    const shells = dates.map((d, i) => dayShell(d, weather, input.destination.latlng, i === 0 ? (input.transferIn ?? null) : null))
     const assigned: Candidate[][] = shells.map(() => [])
     // Rainy days first get the most indoor groups…
     shells.forEach((s, i) => {
@@ -480,8 +576,8 @@ export const ruleEngine: PlanningEngine = {
     const usedFood = new Set<string>()
     const taken = new Set(chosen.map((c) => c.id))
     const days = shells.map((shell, i) => {
-      const ordered = fillDay(orderDay(assigned[i], input.destination.latlng), pool, taken, input, food, usedFood, shell.rainy)
-      const r = scheduleDay(ordered, input.pace, food, usedFood, true, shell.date)
+      const ordered = fillDay(orderDay(assigned[i], input.destination.latlng), pool, taken, input, food, usedFood, shell.rainy, limitsOf(shell))
+      const r = scheduleDay(ordered, input.pace, food, usedFood, true, shell.date, undefined, limitsOf(shell))
       for (const c of r.trimmed) taken.delete(c.id)
       return finishDay(shell, ordered, r, rule.perDay)
     })
@@ -531,10 +627,10 @@ export const ruleEngine: PlanningEngine = {
       load += slots(c, rule.perDay)
     }
     const taken = new Set([...others, ...picked.map((c) => c.id)])
-    const ordered = fillDay(orderDay(picked, input.destination.latlng), free, taken, input, food, usedFood, day.rainy)
-    const shell = { date: day.date, weather: day.weather, rainy: day.rainy }
+    const shell = shellOf(day)
+    const ordered = fillDay(orderDay(picked, input.destination.latlng), free, taken, input, food, usedFood, day.rainy, limitsOf(shell))
     const days = [...plan.days]
-    days[dayIndex] = finishDay(shell, ordered, scheduleDay(ordered, input.pace, food, usedFood, true, shell.date), rule.perDay)
+    days[dayIndex] = finishDay(shell, ordered, scheduleDay(ordered, input.pace, food, usedFood, true, shell.date, undefined, limitsOf(shell)), rule.perDay)
     return { ...plan, days }
   },
 
@@ -552,9 +648,9 @@ export const ruleEngine: PlanningEngine = {
         seen.add(id)
         visits.push(c)
       }
-      const shell = { date: day.date, weather: day.weather, rainy: day.rainy }
-      // The user chose this order and these places: keep them all, warn if the day runs late.
-      return finishDay(shell, visits, scheduleDay(visits, input.pace, food, usedFood, false, shell.date, travel), rule.perDay)
+      const shell = shellOf(day)
+      // The user chose this order and these places: keep them all, warn if the day runs late or into the dark.
+      return finishDay(shell, visits, scheduleDay(visits, input.pace, food, usedFood, false, shell.date, travel, limitsOf(shell)), rule.perDay)
     })
     return { ...plan, days }
   },

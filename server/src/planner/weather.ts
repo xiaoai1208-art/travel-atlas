@@ -2,6 +2,7 @@ import type { ProviderFetcher } from '../providers/fetcher.js'
 import type { Weather } from './types.js'
 
 type OpenMeteoDaily = {
+  utc_offset_seconds?: number
   daily?: {
     time: string[]
     weather_code: number[]
@@ -33,7 +34,7 @@ export async function forecastFor(fetcher: ProviderFetcher, latlng: [number, num
     }
   }
   const dates = Object.keys(byDate).sort()
-  return { byDate, forecastUntil: dates.at(-1) ?? null }
+  return { byDate, forecastUntil: dates.at(-1) ?? null, utcOffsetSec: typeof data.utc_offset_seconds === 'number' ? data.utc_offset_seconds : null }
 }
 
 /** WMO codes for rain, showers, snow and thunderstorms (drizzle alone does not count). */

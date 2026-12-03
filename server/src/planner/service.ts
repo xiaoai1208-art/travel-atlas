@@ -2,14 +2,15 @@ import { randomUUID } from 'node:crypto'
 import type { DB } from '../db/index.js'
 import { AppError, ProviderError } from '../lib/errors.js'
 import type { ProviderFetcher } from '../providers/fetcher.js'
-import { createActivity, createTrip, deleteTrip, MAX_TRIP_DAYS } from '../repos/trips.js'
+import { createActivity, createTrip, deleteTrip, MAX_TRIP_DAYS, updateDayNotes } from '../repos/trips.js'
 import type { ActivityInput } from '../repos/trips.js'
-import { datesBetween, engines, ruleEngine, scoreCandidate } from './ruleEngine.js'
-import type { Candidate, DayWarning, MealItem, Plan, PlanInput, PlanItem, TravelLookup, VisitItem, Weather } from './types.js'
+import { datesBetween, dayStartMin, daylightOrder, engines, ruleEngine, scoreCandidate } from './ruleEngine.js'
+import type { Candidate, DayWarning, MealItem, Plan, PlanDay, PlanInput, PlanItem, Transfer, TravelLookup, VisitItem, Weather } from './types.js'
+import { haversineKm } from './geo.js'
 import { forecastFor } from './weather.js'
 import { attachImages, fetchCandidates } from './wikidataSource.js'
 import { fetchFoodCandidates, fetchFoodNearDays } from './geoapifyFood.js'
-import { routeMatrix } from '../services/routing.js'
+import { routeBetween, routeMatrix } from '../services/routing.js'
 import { orderDay } from './ruleEngine.js'
 
 type Row = { id: string; engine: string; input: string; candidates: string; plan: string; trip_id: string | null; created_at: string; updated_at: string }
@@ -141,9 +142,10 @@ async function withLocalFood(fetcher: ProviderFetcher, input: PlanInput, candida
   const days = [...plan.days]
   idx.forEach((orig, k) => {
     const before = plan.days[orig]
-    const keep: DayWarning[] = before.warnings.filter((w) => w === 'trimmed' || w === 'city_transfer')
+    const keep: DayWarning[] = before.warnings.filter((w) => w === 'trimmed' || w === 'city_transfer' || w === 'after_dark' || w === 'empty_city')
     const d = redone.days[k]
     days[orig] = { ...d, segment: before.segment, warnings: [...keep, ...d.warnings.filter((w) => !keep.includes(w))] }
+    if (!days[orig].transfer) delete days[orig].transfer
   })
   return { ...plan, days }
 }
@@ -181,7 +183,8 @@ async function withRealTravel(
       const centre = input.destination.latlng
       const seg = plan.days[i].segment
       const start = seg !== undefined && input.segments?.[seg] ? input.segments[seg].destination.latlng : centre
-      order[i] = orderDay(stops, start, cost).map((c) => c.id)
+      const day = plan.days[i]
+      order[i] = daylightOrder(orderDay(stops, start, cost), dayStartMin(input.pace, day.transfer), plan.bufferMin, day.sun).map((c) => c.id)
     }
   }
   if (table.size === 0) return plan
@@ -191,11 +194,33 @@ async function withRealTravel(
   const days = [...plan.days]
   idx.forEach((orig, k) => {
     const before = plan.days[orig]
-    const keep: DayWarning[] = before.warnings.filter((w) => w === 'trimmed' || w === 'city_transfer')
+    const keep: DayWarning[] = before.warnings.filter((w) => w === 'trimmed' || w === 'city_transfer' || w === 'after_dark' || w === 'empty_city')
     const d = redone.days[k]
     days[orig] = { ...d, segment: before.segment, warnings: [...keep, ...d.warnings.filter((w) => !keep.includes(w))] }
+    if (!days[orig].transfer) delete days[orig].transfer
   })
   return { ...plan, days }
+}
+
+const FLIGHT_KM = 900
+
+/**
+ * The journey between two consecutive cities: a Geoapify road route when one exists, else a
+ * distance-based estimate; very far apart (or no road, e.g. an island) counts as a flight.
+ */
+export async function transferBetween(fetcher: ProviderFetcher, from: PlanInput['destination'], to: PlanInput['destination']): Promise<Transfer> {
+  const straight = haversineKm(from.latlng, to.latlng)
+  const base = { fromName: from.name, toName: to.name }
+  if (straight > FLIGHT_KM) return { ...base, mode: 'flight', minutes: 0, km: Math.round(straight), source: 'estimated' }
+  try {
+    const r = await routeBetween(fetcher, from.latlng, to.latlng, 'drive')
+    if (!('unavailable' in r)) return { ...base, mode: 'drive', minutes: Math.round(r.timeS / 60), km: r.distanceM !== null ? Math.round(r.distanceM / 1000) : Math.round(straight * 1.3), source: 'routed' }
+    throw new Error('no road route')
+  } catch {
+    if (straight > 300) return { ...base, mode: 'flight', minutes: 0, km: Math.round(straight), source: 'estimated' }
+    const km = straight * 1.3
+    return { ...base, mode: 'drive', minutes: Math.round((km / 60) * 60), km: Math.round(km), source: 'estimated' }
+  }
 }
 
 export async function createPlan(db: DB, fetcher: ProviderFetcher, input: PlanInput, opts: CreateOptions = {}): Promise<PlanView> {
@@ -214,6 +239,7 @@ export async function createPlan(db: DB, fetcher: ProviderFetcher, input: PlanIn
   let bufferMin = 0
   for (const [i, seg] of segs.entries()) {
     const sub = subInput(input, seg)
+    if (i > 0) sub.transferIn = await transferBetween(fetcher, segs[i - 1]!.destination, seg.destination)
     const candidates = [...(await candidatesFor(fetcher, sub)), ...(await fetchFoodCandidates(fetcher, sub))].filter((c) => !pool.has(c.id))
     if (opts.selectBoost && candidates.length) {
       try {
@@ -232,9 +258,12 @@ export async function createPlan(db: DB, fetcher: ProviderFetcher, input: PlanIn
     const plan = ruleEngine.plan(sub, candidates, weather)
     bufferMin = plan.bufferMin
     plan.warnings.forEach((w) => warnings.add(w))
+    // A city where no sights were found keeps its days empty, and says so (multi-city trips).
+    const noSights = segs.length > 1 && !candidates.some((c) => !c.mealOnly && !c.categories.includes('food'))
     plan.days.forEach((d, j) => {
       if (segs.length > 1) d.segment = i
       if (i > 0 && j === 0) d.warnings.unshift('city_transfer')
+      if (noSights) d.warnings.push('empty_city')
       days.push(d)
     })
     for (const c of candidates) {
@@ -338,6 +367,16 @@ const TEXT = {
     km: (km: number) => `距离上一站直线约 ${km} km（不是交通时间）。`,
     travel: (mode: 'walk' | 'drive', min: number, routed: boolean) =>
       `从上一站${mode === 'walk' ? '步行' : '打车 / 开车'}约 ${min} 分钟（${routed ? '按路网估算' : '按距离粗估'}，不含等车与拥堵）。`,
+    transferTitle: (to: string) => `前往${to}`,
+    transferDrive: (from: string, h: string, km: number, routed: boolean) =>
+      `从${from}开车约 ${h}，约 ${km} km（${routed ? 'Geoapify 路线' : '按直线距离粗估'}，不含休息、加油和路况）。`,
+    transferFlight: (from: string, km: number) =>
+      `与${from}相距约 ${km} km，通常要搭飞机或渡轮。这里先预留半天，请按你的机票 / 船票调整时间。`,
+    duration: (min: number) => (min >= 60 ? `${Math.floor(min / 60)} 小时${min % 60 ? ` ${min % 60} 分钟` : ''}` : `${min} 分钟`),
+    sun: (rise: string, set: string) => `日出 ${rise} · 日落 ${set}（按天文公式计算），户外景点已尽量排在白天。`,
+    polarNight: '极夜：这一天太阳不会升起（按天文公式计算），户外活动请注意照明与安全。',
+    midnightSun: '极昼：这一天太阳整天不落（按天文公式计算）。',
+    emptyCity: (city: string) => `${city}附近没有找到可靠的景点数据（Wikidata / OpenStreetMap），这一天先留空：可以在「景点」里自己添加，或当作休息 / 机动日。`,
   },
   en: {
     trip: (d: string) => `${d} trip`,
@@ -354,6 +393,16 @@ const TEXT = {
     km: (km: number) => `About ${km} km in a straight line from the previous stop (not a travel time).`,
     travel: (mode: 'walk' | 'drive', min: number, routed: boolean) =>
       `About ${min} min ${mode === 'walk' ? 'on foot' : 'by taxi / car'} from the previous stop (${routed ? 'road-network estimate' : 'rough estimate from distance'}, no waiting or traffic).`,
+    transferTitle: (to: string) => `To ${to}`,
+    transferDrive: (from: string, h: string, km: number, routed: boolean) =>
+      `About ${h} by car from ${from}, about ${km} km (${routed ? 'Geoapify route' : 'rough estimate from distance'}; no stops, fuel or traffic).`,
+    transferFlight: (from: string, km: number) =>
+      `About ${km} km from ${from} — usually a flight or ferry. Half a day is set aside; adjust it to your tickets.`,
+    duration: (min: number) => (min >= 60 ? `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}` : `${min} min`),
+    sun: (rise: string, set: string) => `Sunrise ${rise} · sunset ${set} (astronomical calculation); outdoor sights are kept in daylight where possible.`,
+    polarNight: 'Polar night: the sun does not rise on this day (astronomical calculation). Plan outdoor time with care.',
+    midnightSun: 'Midnight sun: the sun does not set on this day (astronomical calculation).',
+    emptyCity: (city: string) => `No reliable sights were found around ${city} (Wikidata / OpenStreetMap), so this day is left open — add places from Sights, or keep it as a rest / flexible day.`,
   },
 }
 
@@ -406,9 +455,36 @@ function activityFor(item: PlanItem, byId: Map<string, Candidate>, lang: 'zh' | 
       durationProvenance: 'estimated',
       costProvenance: 'unavailable',
       notes: c ? (c.openingHours ? tx.mealOsm(c.openingHours) : tx.mealHours) : tx.noMeal,
+      ...(c ? {} : { sourceProvider: 'planner' }),
     }
   }
-  return { startTime: item.start, title: tx.rest, durationMin: minutesBetween(item.start, item.end), durationProvenance: 'estimated', notes: tx.restNote }
+  if (item.kind === 'transfer') {
+    const routed = item.source === 'routed'
+    return {
+      startTime: item.start,
+      title: tx.transferTitle(item.toName),
+      durationMin: minutesBetween(item.start, item.end),
+      durationProvenance: 'estimated',
+      transportMode: item.mode === 'flight' ? 'flight' : 'drive',
+      notes: item.mode === 'flight' ? tx.transferFlight(item.fromName, item.km) : tx.transferDrive(item.fromName, tx.duration(item.minutes), item.km, routed),
+      sourceProvider: routed ? 'geoapify' : 'planner',
+    }
+  }
+  return { startTime: item.start, title: tx.rest, durationMin: minutesBetween(item.start, item.end), durationProvenance: 'estimated', notes: tx.restNote, sourceProvider: 'planner' }
+}
+
+/** Short daylight, polar days and cities without sights get a note on that day of the saved trip. */
+export function dayNotes(d: PlanDay, input: PlanInput, tx: (typeof TEXT)['zh']): string {
+  const lines: string[] = []
+  const sun = d.sun
+  if (sun === 'polar_night') lines.push(tx.polarNight)
+  else if (sun === 'midnight_sun') lines.push(tx.midnightSun)
+  else if (sun && minutesBetween(sun.rise, sun.set) < 10 * 60) lines.push(tx.sun(sun.rise, sun.set))
+  if (d.warnings.includes('empty_city')) {
+    const seg = d.segment !== undefined ? input.segments?.[d.segment] : undefined
+    lines.push(tx.emptyCity((seg?.destination ?? input.destination).name))
+  }
+  return lines.join('\n')
 }
 
 /** Turn the plan into a normal trip (fully editable in My Trips). */
@@ -433,6 +509,8 @@ export function applyPlan(db: DB, id: string, opts: { lang: 'zh' | 'en'; name?: 
     plan.days.forEach((d, i) => {
       const day = trip.days[i]
       for (const item of d.items) createActivity(db, trip.id, day.id, activityFor(item, byId, opts.lang))
+      const notes = dayNotes(d, input, tx)
+      if (notes) updateDayNotes(db, trip.id, day.id, notes)
     })
   } catch (e) {
     deleteTrip(db, trip.id)

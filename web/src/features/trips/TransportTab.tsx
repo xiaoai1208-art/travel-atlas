@@ -74,7 +74,7 @@ function RouteResult({ from, to, mode }: { from: [number, number]; to: [number, 
 function Leg({ trip, from, to }: { trip: TripDetail; from: Activity; to: Activity }) {
   const { t, lang } = useI18n()
   const qc = useQueryClient()
-  const loc = useActivityLocalizer(trip.days)
+  const loc = useActivityLocalizer(trip.days, trip.countryCode)
   const straight = haversineKm(from.latlng!, to.latlng!)
   const suggested: RouteMode = straight <= 1.5 ? 'walk' : 'drive'
   const [mode, setMode] = useState<RouteMode>((to.transportMode && fromSaved[to.transportMode]) || suggested)

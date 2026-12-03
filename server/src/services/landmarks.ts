@@ -1,7 +1,7 @@
 import type { DB } from '../db/index.js'
 import type { ProviderFetcher } from '../providers/fetcher.js'
 import type { LandmarkMapping } from '../data/landmarkMap.js'
-import { commonsCredits, fileNameFromWikidataUrl, sparql, toCommonsImage } from './wikimedia.js'
+import { commonsCredits, fileNameFromWikidataUrl, itemNames, sparql, toCommonsImage } from './wikimedia.js'
 import type { CommonsImage } from './wikimedia.js'
 
 /**
@@ -61,6 +61,9 @@ const HARD_DENY = new Set([
   'Q3917681', 'Q40357', // embassy, prison
   'Q159719', 'Q83405', 'Q190107', // power station, factory, weather station
   'Q21745157', 'Q26883973', // destroyed artwork, lost sculpture
+  'Q27686', 'Q63099748', // hotel, hotel building
+  'Q165', 'Q1322134', 'Q37901', // sea, gulf, strait
+  'Q67179750', 'Q2143825', // trail system, walking path (long routes cross many places)
 ])
 
 const OK_EXT = /\.(jpe?g|png|webp)$/i
@@ -379,6 +382,33 @@ function fromRow(r: Row): LandmarkProfile {
     image,
     updatedAt: r.updated_at,
   }
+}
+
+/**
+ * Landmark names as shown today: Simplified Chinese (zh-hans / zh-cn label, else the Chinese
+ * Wikipedia title converted) and English, looked up fresh (cached) so older profiles that stored a
+ * Traditional or missing name are corrected without a rebuild. Stored names are kept as fallback.
+ */
+export async function withCurrentNames<T extends { primary: LandmarkRef | null; secondary?: LandmarkRef[] }>(
+  fetcher: ProviderFetcher,
+  profiles: T[],
+  opts: { secondary?: boolean } = {},
+): Promise<T[]> {
+  const qids = profiles.flatMap((p) => [p.primary?.qid, ...(opts.secondary ? (p.secondary ?? []).map((s) => s.qid) : [])]).filter((q): q is string => !!q)
+  if (!qids.length) return profiles
+  let names: Map<string, { zh: string | null; en: string | null }>
+  try {
+    names = await itemNames(fetcher, qids)
+  } catch {
+    return profiles
+  }
+  const fix = (r: LandmarkRef): LandmarkRef => {
+    const n = names.get(r.qid)
+    // Only a verified Simplified name counts; with none, the app shows the English name instead
+    // (a stored name may be Traditional).
+    return n ? { qid: r.qid, nameEn: n.en ?? r.nameEn, nameZh: n.zh } : r
+  }
+  return profiles.map((p) => ({ ...p, primary: p.primary ? fix(p.primary) : null, ...(p.secondary ? { secondary: p.secondary.map(fix) } : {}) }))
 }
 
 export function getProfile(db: DB, type: 'country' | 'city', key: string): LandmarkProfile | null {

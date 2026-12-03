@@ -266,4 +266,20 @@ CREATE INDEX checklist_items_trip ON checklist_items (trip_id, position);
 CREATE INDEX expenses_trip_date ON expenses (trip_id, spent_on);
 `,
   },
+  {
+    version: 6,
+    name: 'planner placeholders are marked as planner-made',
+    sql: `
+-- Meal and break placeholders the planner wrote used to carry no source, so they showed as
+-- "entered by you". Mark them as written by the planner.
+UPDATE activities SET source_provider = 'planner'
+WHERE source_provider IS NULL
+  AND notes IN (
+    '附近没有可靠的餐厅数据，请自行选择用餐地点。',
+    'No reliable restaurant data nearby — choose a place yourself.',
+    '规划器安排的休息时间。',
+    'Break scheduled by the planner.'
+  );
+`,
+  },
 ]

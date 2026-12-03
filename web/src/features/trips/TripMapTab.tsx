@@ -16,9 +16,9 @@ export function tripStops(trip: TripDetail, loc?: { title: (a: Activity) => stri
   return trip.days.flatMap((d) => {
     let n = 0
     return d.activities
-      .filter((a) => a.latlng)
+      .filter((a) => a.latlng && activityKind(a) !== 'transfer')
       .map((a): MapStop => {
-        const kind = activityKind(a)
+        const kind = activityKind(a) as MapStop['kind']
         if (kind === 'visit') n++
         return {
           id: a.id,
@@ -43,7 +43,7 @@ function subtitle(a: Activity, loc?: { title: (a: Activity) => string; placeName
 /** The trip's 地图 tab: every located stop on one map, by day, with the day's list beside it. */
 export function TripMapTab({ trip }: { trip: TripDetail }) {
   const { t, lang } = useI18n()
-  const loc = useActivityLocalizer(trip.days)
+  const loc = useActivityLocalizer(trip.days, trip.countryCode)
   const stops = tripStops(trip, loc)
   const days = [...new Set(stops.map((s) => s.day))]
   const [day, setDay] = useState<number | null>(days[0] ?? null)

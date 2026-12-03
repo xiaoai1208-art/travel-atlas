@@ -24,6 +24,8 @@ export const dayWarningLabel: Record<DayWarning, MessageKey> = {
   few_places: 'planner.warn.few_places',
   late_finish: 'planner.warn.late_finish',
   city_transfer: 'planner.warn.city_transfer',
+  after_dark: 'planner.warn.after_dark',
+  empty_city: 'planner.warn.empty_city',
 }
 
 export const planWarningLabel: Record<PlanWarning, MessageKey> = {

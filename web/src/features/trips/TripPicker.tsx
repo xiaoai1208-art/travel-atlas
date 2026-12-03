@@ -29,7 +29,8 @@ export function useSelectedTrip() {
   return { trips, selected, select: (id: string) => setParams({ trip: id }, { replace: true }) }
 }
 
-function TripOption({ trip }: { trip: TripSummary }) {
+/** A trip in a <select>, its name in the reader's language. */
+export function TripOption({ trip }: { trip: Pick<TripSummary, 'id' | 'name' | 'destinationName' | 'countryCode'> }) {
   const text = useLocalizedTripText(trip.name, trip.destinationName, trip.countryCode)
   return <option value={trip.id}>{text.name}</option>
 }

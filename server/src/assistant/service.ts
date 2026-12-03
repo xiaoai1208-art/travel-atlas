@@ -155,6 +155,15 @@ function placeName(c: Candidate, lang: Lang) {
   return (lang === 'zh' ? (c.name.zh ?? c.name.en) : (c.name.en ?? c.name.zh)) ?? c.id
 }
 
+function daylightOf(sun: PlanView['plan']['days'][number]['sun']): PlanCardDay['daylight'] {
+  if (!sun) return null
+  if (typeof sun === 'string') return sun
+  const [rh, rm] = sun.rise.split(':').map(Number)
+  const [sh, sm] = sun.set.split(':').map(Number)
+  const hours = Math.round(((sh! * 60 + sm!) - (rh! * 60 + rm!)) / 6) / 10
+  return hours < 10 ? { hours } : null
+}
+
 export function planCard(view: PlanView, lang: Lang): Card {
   const segs = view.input.segments
   const nm = (id: string | null) => (id && view.places[id] ? placeName(view.places[id], lang) : null)
@@ -164,6 +173,8 @@ export function planCard(view: PlanView, lang: Lang): Card {
     places: d.items.filter((i) => i.kind === 'visit').map((i) => nm((i as { candidateId: string }).candidateId) ?? ''),
     meals: d.items.filter((i) => i.kind === 'meal').map((i) => nm((i as { suggestionId: string | null }).suggestionId)).filter((x): x is string => Boolean(x)),
     rainy: d.rainy,
+    transfer: d.transfer ? { from: d.transfer.fromName, to: d.transfer.toName, mode: d.transfer.mode, minutes: d.transfer.minutes, km: d.transfer.km } : null,
+    daylight: daylightOf(d.sun),
   }))
   return { type: 'plan', planId: view.id, title: T[lang].planTitle(view.input.destination.name, days.length), days, warnings: [...view.plan.warnings] }
 }
@@ -359,11 +370,19 @@ async function buildPlan(ctx: AppContext, state: ConversationState, chosen: stri
   state.planId = view.id
   const card = planCard(view, lang)
   const compact = (card as Extract<Card, { type: 'plan' }>).days
-    .map((d, i) => `Day ${i + 1} ${d.date}${d.city ? ` ${d.city}` : ''}${d.rainy ? ' (rain forecast)' : ''}: ${d.places.join(', ') || '-'}${d.meals.length ? `; meals near: ${d.meals.join(', ')}` : ''}`)
+    .map((d, i) => {
+      const tr = d.transfer
+        ? ` [travel day: ${d.transfer.from} → ${d.transfer.to}, ${d.transfer.mode === 'flight' ? `about ${d.transfer.km} km, flight or ferry` : `about ${Math.round(d.transfer.minutes / 6) / 10} h by car, ${d.transfer.km} km`}]`
+        : ''
+      const light = d.daylight === 'polar_night' ? ' (polar night)' : d.daylight && typeof d.daylight === 'object' ? ` (only ${d.daylight.hours} h of daylight)` : ''
+      return `Day ${i + 1} ${d.date}${d.city ? ` ${d.city}` : ''}${tr}${light}${d.rainy ? ' (rain forecast)' : ''}: ${d.places.join(', ') || '-'}${d.meals.length ? `; meals near: ${d.meals.join(', ')}` : ''}`
+    })
     .join('\n')
+  // No prices are known, so the plan cannot be checked against a budget: the reply must say so.
+  const budgetNote = view.input.budget ? [`budget ${view.input.budget} ${view.input.currency} given, but no price data exists, so the plan was not checked against it — say this in one short sentence`] : []
   const msgs: LlmMessage[] = [
     { role: 'system', content: summaryPrompt(lang) },
-    { role: 'user', content: `Wishes: ${JSON.stringify(b)}\nPlan:\n${compact}\nCaveats: ${[...view.plan.warnings, 'opening hours not verified', 'visit lengths are estimates'].join('; ')}` },
+    { role: 'user', content: `Wishes: ${JSON.stringify(b)}\nPlan:\n${compact}\nCaveats: ${[...view.plan.warnings, ...budgetNote, 'opening hours not verified', 'visit lengths are estimates'].join('; ')}` },
   ]
   let reply = (await completeJson<{ reply?: string }>(ctx.fetcher, ctx.env, msgs, 500, summarySchema)).reply ?? ''
   if (!inLanguage(reply, lang)) {

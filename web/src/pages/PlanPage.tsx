@@ -4,15 +4,18 @@ import {
   ArrowDown,
   ArrowUp,
   CalendarRange,
+  Car,
   Coffee,
   Database,
   ExternalLink,
   Info,
   Map as MapIcon,
   MapPin,
+  Plane,
   Plus,
   RefreshCw,
   Save,
+  Sunset,
   Trash2,
   TriangleAlert,
   Utensils,
@@ -266,6 +269,16 @@ function DaySection({ view, day, index, edits }: { view: PlanView; day: PlanDay;
             )}
             {day.rainy && <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-800">{t('planner.plan.rainyDay')}</span>}
             {visits.length > 1 && <span>· {t('planner.plan.dayKm', { km: formatNumber(day.totalKm, lang, 1) })}</span>}
+            {day.sun && (
+              <span className="inline-flex items-center gap-1" title={t('planner.plan.sunSource')}>
+                <Sunset className="size-3.5 text-sage-500" aria-hidden />
+                {day.sun === 'polar_night'
+                  ? t('planner.plan.polarNight')
+                  : day.sun === 'midnight_sun'
+                    ? t('planner.plan.midnightSun')
+                    : t('planner.plan.sun', { rise: day.sun.rise, set: day.sun.set })}
+              </span>
+            )}
           </div>
         </div>
         <Button
@@ -302,6 +315,26 @@ function DaySection({ view, day, index, edits }: { view: PlanView; day: PlanDay;
               return <VisitRow key={`${item.candidateId}-${i}`} view={view} dayIndex={index} item={item} index={vi} count={visits.length} edits={edits} />
             }
             if (item.kind === 'meal') return <MealRow key={`meal-${i}`} view={view} item={item} />
+            if (item.kind === 'transfer')
+              return (
+                <li key={`transfer-${i}`} className="flex gap-4 rounded-xl bg-sage-50 px-4 py-3 text-sm text-ink">
+                  <div className="w-12 shrink-0 font-bold">{item.start}</div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 font-bold">
+                      {item.mode === 'flight' ? <Plane className="size-4 text-sage-500" aria-hidden /> : <Car className="size-4 text-sage-500" aria-hidden />}
+                      {t('planner.plan.transferTitle', { from: item.fromName, to: item.toName })}
+                    </div>
+                    <p className="mt-0.5 text-xs text-ink-soft">
+                      {item.mode === 'flight'
+                        ? t('planner.plan.transferFlight', { km: item.km })
+                        : t(item.source === 'routed' ? 'planner.plan.transferRouted' : 'planner.plan.transferRough', {
+                            h: formatNumber(Math.round(item.minutes / 6) / 10, lang, 1),
+                            km: item.km,
+                          })}
+                    </p>
+                  </div>
+                </li>
+              )
             return (
               <li key={`rest-${i}`} className="flex gap-4 px-4 py-1.5 text-xs text-ink-soft">
                 <div className="w-12 shrink-0 font-bold">{item.start}</div>

@@ -68,15 +68,30 @@ function continentOf(region: string, subregion: string): Continent {
 const require = createRequire(import.meta.url)
 const raw = require('world-countries/countries.json') as RawCountry[]
 
+/**
+ * Corrections to the dataset's Chinese names: a few are in Traditional characters, Dominica and the
+ * Dominican Republic are swapped from standard usage, and the two Saint Martins share one name.
+ */
+export const ZH_FIX: Record<string, { zh: string; officialZh: string }> = {
+  BQ: { zh: '荷兰加勒比区', officialZh: '荷兰加勒比区' },
+  DM: { zh: '多米尼克', officialZh: '多米尼克国' },
+  DO: { zh: '多米尼加', officialZh: '多米尼加共和国' },
+  MK: { zh: '北马其顿', officialZh: '北马其顿共和国' },
+  TW: { zh: '台湾', officialZh: '中华民国' },
+  MF: { zh: '法属圣马丁', officialZh: '法属圣马丁' },
+  SX: { zh: '荷属圣马丁', officialZh: '荷属圣马丁' },
+  CC: { zh: '科科斯（基林）群岛', officialZh: '科科斯（基林）群岛' },
+}
+
 export const countries: Country[] = raw
   .map((c) => ({
     code: c.cca2,
     cca3: c.cca3,
     name: {
       en: c.name.common,
-      zh: c.translations.zho?.common ?? c.name.common,
+      zh: ZH_FIX[c.cca2]?.zh ?? c.translations.zho?.common ?? c.name.common,
       officialEn: c.name.official,
-      officialZh: c.translations.zho?.official ?? c.name.official,
+      officialZh: ZH_FIX[c.cca2]?.officialZh ?? c.translations.zho?.official ?? c.name.official,
     },
     continent: continentOf(c.region, c.subregion),
     region: c.region,

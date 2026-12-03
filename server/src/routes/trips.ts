@@ -3,6 +3,7 @@ import type { Context } from 'hono'
 import { z } from 'zod'
 import type { AppContext } from '../context.js'
 import { AppError } from '../lib/errors.js'
+import { clockTime, isoDate } from '../lib/validators.js'
 import {
   createActivity,
   createTrip,
@@ -16,7 +17,7 @@ import {
   updateTrip,
 } from '../repos/trips.js'
 
-const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
+const date = isoDate
 const currency = z.string().regex(/^[A-Z]{3}$/, 'Use a 3-letter ISO currency code')
 const latlng = z.tuple([z.number().min(-90).max(90), z.number().min(-180).max(180)]).nullable()
 const money = z.number().min(0).max(1e10).nullable()
@@ -38,7 +39,7 @@ const tripInput = z.object({
 })
 
 const activityInput = z.object({
-  startTime: z.string().regex(/^\d{2}:\d{2}$/, 'Use HH:MM').nullable().optional(),
+  startTime: clockTime.nullable().optional(),
   title: z.string().trim().min(1, 'Title is required').max(200),
   placeId: z.string().nullable().optional(),
   placeName: z.string().trim().max(200).nullable().optional(),

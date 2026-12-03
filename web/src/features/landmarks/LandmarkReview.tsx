@@ -162,10 +162,10 @@ export function LandmarkReview() {
                   sizes="96px"
                   image={
                     r.heroImage
-                      ? { ...r.heroImage, largeUrl: r.heroImage.url, sourceUrl: r.heroImage.sourcePage, title: r.primaryLandmark ? landmarkName(r.primaryLandmark, lang) : undefined }
+                      ? { ...r.heroImage, largeUrl: r.heroImage.url, sourceUrl: r.heroImage.sourcePage, title: (r.primaryLandmark ? landmarkName(r.primaryLandmark, lang) : null) ?? undefined }
                       : null
                   }
-                  alt={r.primaryLandmark ? landmarkName(r.primaryLandmark, lang) : lang === 'zh' ? r.nameZh : r.nameEn}
+                  alt={(r.primaryLandmark ? landmarkName(r.primaryLandmark, lang) : null) ?? (lang === 'zh' ? r.nameZh : r.nameEn)}
                   fallback={<Flag code={r.code} className="!h-5 !w-7" />}
                 />
               </div>

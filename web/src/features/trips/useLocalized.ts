@@ -45,9 +45,37 @@ export function useLocalizedTripText(name: string, destination: string, country:
   }
 }
 
+/** App-written lines that name a city: the journey to the next city and "no sights near X". */
+const CITY_LINES = [
+  /^(?:前往|To )(.+)$/,
+  /^从(.+?)开车约 /,
+  /^About .+? by car from (.+?), about /,
+  /^与(.+?)相距约 /,
+  /^About \d+ km from (.+?) — /,
+  /^(.+?)附近没有找到可靠的景点数据/,
+  /^No reliable sights were found around (.+?) \(/,
+]
+function citiesIn(text: string): string[] {
+  return text.split('\n').flatMap((l) => CITY_LINES.map((r) => r.exec(l.trim())?.[1]).filter((x): x is string => !!x))
+}
+
 /** Activities the app wrote (titles, notes, Wikidata place names) in the reader's language. */
-export function useActivityLocalizer(days: TripDay[] | undefined) {
+export function useActivityLocalizer(days: TripDay[] | undefined, country: string | null = null) {
   const { lang } = useI18n()
+  const cityNames = usePartNames(
+    (days ?? []).flatMap((d) => [...citiesIn(d.notes), ...d.activities.flatMap((a) => [...citiesIn(a.title), ...citiesIn(a.notes)])]),
+    country,
+  )
+  /** Swap city names, but only inside the app's own lines (never in text the user typed). */
+  const cities = (text: string) =>
+    text
+      .split('\n')
+      .map((l) => {
+        const city = CITY_LINES.map((r) => r.exec(l.trim())?.[1]).find((x): x is string => !!x)
+        const to = city ? cityNames.get(city) : null
+        return city && to ? l.split(city).join(to) : l
+      })
+      .join('\n')
   const qids = [...new Set((days ?? []).flatMap((d) => d.activities.filter((a) => a.sourceProvider === 'wikidata').map((a) => a.externalId)).filter(isQid))].sort()
   const names = useQuery({
     queryKey: ['item-names', lang, qids.join(',')],
@@ -63,9 +91,9 @@ export function useActivityLocalizer(days: TripDay[] | undefined) {
     return names.data?.[a.externalId] ?? null
   }
   return {
-    title: (a: Activity) => localizeTitle(a.title, lang, placeFor(a)),
+    title: (a: Activity) => cities(localizeTitle(a.title, lang, placeFor(a))),
     placeName: (a: Activity) => placeFor(a) ?? a.placeName,
-    notes: (text: string) => localizeNotes(text, lang),
+    notes: (text: string) => cities(localizeNotes(text, lang)),
   }
 }
 
@@ -73,7 +101,7 @@ export function useActivityLocalizer(days: TripDay[] | undefined) {
 export function useLocalizedTrip(trip: TripDetail | undefined): TripDetail | undefined {
   const { lang } = useI18n()
   const text = useLocalizedTripText(trip?.name ?? '', trip?.destinationName ?? '', trip?.countryCode ?? null)
-  const loc = useActivityLocalizer(trip?.days)
+  const loc = useActivityLocalizer(trip?.days, trip?.countryCode ?? null)
   if (!trip) return trip
   return {
     ...trip,
@@ -82,7 +110,7 @@ export function useLocalizedTrip(trip: TripDetail | undefined): TripDetail | und
     notes: trip.notes ? localizeNotes(trip.notes, lang) : trip.notes,
     days: trip.days.map((d) => ({
       ...d,
-      notes: d.notes ? localizeNotes(d.notes, lang) : d.notes,
+      notes: d.notes ? loc.notes(d.notes) : d.notes,
       activities: d.activities.map((a) => ({ ...a, title: loc.title(a), placeName: loc.placeName(a), notes: a.notes ? loc.notes(a.notes) : a.notes })),
     })),
   }

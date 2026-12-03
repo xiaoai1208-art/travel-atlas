@@ -14,6 +14,7 @@ import { MemoryCard } from '../features/memories/MemoryGrid'
 import { useMemories } from '../features/memories/queries'
 import { useTrips } from '../features/trips/queries'
 import { useI18n } from '../i18n/I18nProvider'
+import { TripOption } from '../features/trips/TripPicker'
 import { todayIso } from '../lib/format'
 
 const NONE = 'none'
@@ -69,9 +70,7 @@ export function MemoriesPage() {
             wrapperClassName="max-w-xs"
           >
             {list.map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.name}
-              </option>
+              <TripOption key={x.id} trip={x} />
             ))}
             <option value={NONE}>{t('memories.noTripOption', { n: unassigned.length })}</option>
           </SelectField>

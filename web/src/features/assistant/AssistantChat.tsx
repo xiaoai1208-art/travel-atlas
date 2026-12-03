@@ -95,8 +95,20 @@ function PlanCard({ card }: { card: Extract<Card, { type: 'plan' }> }) {
               {d.city && ` · ${d.city}`}
             </span>
             {d.rainy && <CloudRain className="ml-1 inline size-3.5 text-sky-700" aria-label={t('planner.plan.rainyDay')} />}
+            {d.transfer && (
+              <div className="text-[11px] font-bold text-forest-700">
+                {d.transfer.mode === 'flight'
+                  ? t('assistant.transferFlight', { from: d.transfer.from, to: d.transfer.to, km: d.transfer.km })
+                  : t('assistant.transferDrive', { from: d.transfer.from, to: d.transfer.to, h: Math.round(d.transfer.minutes / 6) / 10 })}
+              </div>
+            )}
             <div className="text-ink-soft">{d.places.length ? d.places.join(' → ') : t('assistant.emptyDay')}</div>
-            {d.meals.length > 0 && <div className="text-[11px] text-muted">{t('assistant.meals', { names: d.meals.join('、') })}</div>}
+            {d.meals.length > 0 && <div className="text-[11px] text-muted">{t('assistant.meals', { names: d.meals.join(lang === 'zh' ? '、' : ', ') })}</div>}
+            {d.daylight && (
+              <div className="text-[11px] text-muted">
+                {d.daylight === 'polar_night' ? t('planner.plan.polarNight') : d.daylight === 'midnight_sun' ? t('planner.plan.midnightSun') : t('assistant.daylight', { h: d.daylight.hours })}
+              </div>
+            )}
           </li>
         ))}
       </ol>
@@ -198,10 +210,10 @@ export function AssistantChat({ model, provider }: { model: string; provider: st
     <div>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-ink-soft">{t('assistant.intro', { model, provider })}</p>
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 max-w-full items-center gap-2">
           {list.data && list.data.length > 0 && (
             <select
-              className="field-control !min-h-8 !w-auto max-w-48 !py-1 !text-xs"
+              className="field-control !min-h-8 !w-auto min-w-0 max-w-48 !py-1 !text-xs"
               aria-label={t('assistant.history')}
               value={activeId ?? ''}
               disabled={busy}
@@ -215,11 +227,11 @@ export function AssistantChat({ model, provider }: { model: string; provider: st
               ))}
             </select>
           )}
-          <Button variant="secondary" size="sm" icon={<MessageSquarePlus className="size-3.5" />} disabled={busy} onClick={() => choose(null)}>
+          <Button variant="secondary" size="sm" className="shrink-0" icon={<MessageSquarePlus className="size-3.5" />} disabled={busy} onClick={() => choose(null)}>
             {t('assistant.newChat')}
           </Button>
           {activeId && (
-            <Button variant="danger" size="sm" icon={<Trash2 className="size-3.5" />} disabled={busy} onClick={() => setConfirmDelete(true)} aria-label={t('assistant.delete')}>
+            <Button variant="danger" size="sm" className="shrink-0" icon={<Trash2 className="size-3.5" />} disabled={busy} onClick={() => setConfirmDelete(true)} aria-label={t('assistant.delete')}>
               <span className="sr-only">{t('assistant.delete')}</span>
             </Button>
           )}

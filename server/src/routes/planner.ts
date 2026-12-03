@@ -20,9 +20,10 @@ import path from 'node:path'
 import { ProviderError } from '../lib/errors.js'
 import { aiTarget } from '../assistant/llm.js'
 import { providerKey, providers } from '../providers/registry.js'
+import { isoDate } from '../lib/validators.js'
 import { getCountry } from '../data/countries.js'
 
-const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
+const date = isoDate
 const latlng = z.tuple([z.number().min(-90).max(90), z.number().min(-180).max(180)])
 
 const destination = z.object({

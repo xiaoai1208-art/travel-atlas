@@ -35,7 +35,8 @@ export function useChecklistMutations(tripId: string) {
     }),
     remove: useMutation({ mutationFn: (id: string) => api<void>(`/trips/${tripId}/checklist/${id}`, { method: 'DELETE' }), onSuccess: refresh }),
     template: useMutation({
-      mutationFn: (lang: 'zh' | 'en') => api<{ added: number; items: ChecklistItem[] }>(`/trips/${tripId}/checklist/template`, { method: 'POST', body: { lang } }),
+      mutationFn: ({ lang, domestic }: { lang: 'zh' | 'en'; domestic: boolean }) =>
+        api<{ added: number; items: ChecklistItem[] }>(`/trips/${tripId}/checklist/template`, { method: 'POST', body: { lang, domestic } }),
       onSuccess: (r) => setItems(r.items),
     }),
   }

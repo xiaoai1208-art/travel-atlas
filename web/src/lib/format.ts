@@ -17,6 +17,22 @@ export function formatDate(iso: string, lang: Lang, opts: Intl.DateTimeFormatOpt
   return new Intl.DateTimeFormat(locale(lang), opts).format(d)
 }
 
+/** "2026年12月8日–9日" / "8–9 Dec 2026": a trip's dates, readable, with the year once. */
+export function formatDateRange(start: string, end: string, lang: Lang) {
+  if (lang === 'zh') {
+    const [y1, m1, d1] = start.split('-').map(Number)
+    const [y2, m2, d2] = end.split('-').map(Number)
+    if (start === end) return `${y1}年${m1}月${d1}日`
+    if (y1 === y2 && m1 === m2) return `${y1}年${m1}月${d1}日–${d2}日`
+    if (y1 === y2) return `${y1}年${m1}月${d1}日–${m2}月${d2}日`
+    return `${y1}年${m1}月${d1}日–${y2}年${m2}月${d2}日`
+  }
+  const f = new Intl.DateTimeFormat(locale(lang), { year: 'numeric', month: 'short', day: 'numeric' })
+  const a = new Date(`${start}T12:00:00`)
+  const b = new Date(`${end}T12:00:00`)
+  return start === end ? f.format(a) : f.formatRange(a, b)
+}
+
 export function formatTime(iso: string, lang: Lang) {
   return new Intl.DateTimeFormat(locale(lang), { hour: '2-digit', minute: '2-digit' }).format(new Date(iso))
 }

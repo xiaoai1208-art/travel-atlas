@@ -15,6 +15,8 @@ const CATEGORIES: Record<PoiKind, string> = {
 export type Poi = {
   id: string
   name: string
+  /** The sign's own name when `name` is a readable (Latin / Chinese) alternative, e.g. Thai script. */
+  localName?: string | null
   kind: PoiKind
   categories: string[]
   latlng: [number, number]
@@ -54,11 +56,21 @@ type Feature = {
 const OSM_TYPES: Record<string, string> = { n: 'node', w: 'way', r: 'relation', node: 'node', way: 'way', relation: 'relation' }
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null)
 
+/** Latin or Chinese script (plus digits and punctuation): what this app's readers can read. */
+const READABLE = /^[\p{Script=Latin}\p{Script=Han}\d\s\p{P}\p{S}\p{M}]+$/u
+
 function toPoi(f: Feature, kind: PoiKind): Poi | null {
   const p = f.properties
   const raw = p.datasource?.raw ?? {}
-  const name = str(p.name) ?? str(raw.name)
-  if (!name) return null
+  const signName = str(p.name) ?? str(raw.name)
+  if (!signName) return null
+  // "ร้านขจร" means nothing to most readers: use OpenStreetMap's English / international name when
+  // there is one, and keep the original next to it.
+  let name = signName
+  if (!READABLE.test(signName)) {
+    const alt = [raw['name:en'], raw['int_name'], raw['name:latin']].map(str).find((x): x is string => !!x && READABLE.test(x))
+    if (alt) name = alt
+  }
   const osmType = OSM_TYPES[String(raw.osm_type ?? '')]
   const osmId = raw.osm_id
   const starsRaw = p.accommodation?.stars ?? Number(raw.stars)
@@ -69,6 +81,7 @@ function toPoi(f: Feature, kind: PoiKind): Poi | null {
   return {
     id: p.place_id,
     name,
+    localName: name !== signName ? signName : null,
     kind,
     categories: p.categories ?? [],
     latlng: [p.lat, p.lon],

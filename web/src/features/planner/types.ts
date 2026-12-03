@@ -74,9 +74,21 @@ export type VisitItem = {
 }
 export type MealItem = { kind: 'meal'; meal: 'lunch' | 'dinner'; start: string; end: string; suggestionId: string | null; suggestionKm: number | null }
 export type RestItem = { kind: 'rest'; start: string; end: string }
-export type PlanItem = VisitItem | MealItem | RestItem
+export type Transfer = { fromName: string; toName: string; minutes: number; km: number; mode: 'drive' | 'flight'; source: 'routed' | 'estimated' }
+export type TransferItem = Transfer & { kind: 'transfer'; start: string; end: string }
+export type PlanItem = VisitItem | MealItem | RestItem | TransferItem
+export type DaySun = { rise: string; set: string } | 'polar_night' | 'midnight_sun'
 
-export type DayWarning = 'long_distance' | 'rain_outdoor' | 'trimmed' | 'museum_late' | 'few_places' | 'late_finish' | 'city_transfer'
+export type DayWarning =
+  | 'long_distance'
+  | 'rain_outdoor'
+  | 'trimmed'
+  | 'museum_late'
+  | 'few_places'
+  | 'late_finish'
+  | 'city_transfer'
+  | 'after_dark'
+  | 'empty_city'
 export type PlanWarning = 'forecast_partial' | 'forecast_none' | 'few_candidates' | 'no_candidates'
 
 export type PlanDay = {
@@ -87,6 +99,8 @@ export type PlanDay = {
   totalKm: number
   warnings: DayWarning[]
   segment?: number
+  sun?: DaySun | null
+  transfer?: Transfer | null
 }
 
 export type PlanView = {

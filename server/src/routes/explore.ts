@@ -8,7 +8,7 @@ import { getWeather } from '../services/weather.js'
 import { countryEssentials, monthlyClimate } from '../services/essentials.js'
 import { countryAttractions, countryDishes } from '../services/countryPlaces.js'
 import { wikipediaSummary } from '../services/wikimedia.js'
-import { getProfile, listProfiles } from '../services/landmarks.js'
+import { getProfile, listProfiles, withCurrentNames } from '../services/landmarks.js'
 
 function requireCountry(code: string) {
   const c = getCountry(code)
@@ -25,7 +25,7 @@ export function exploreRoutes(ctx: AppContext) {
   /** Banner images + capitals for all countries (Wikidata + Commons). Slow only on the first call. */
   r.get('/countries/media', async (c) => {
     const media = await getCountryMedia(ctx.fetcher)
-    const landmarks = Object.fromEntries(listProfiles(ctx.db, 'country').map((p) => [p.subjectKey, p]))
+    const landmarks = Object.fromEntries((await withCurrentNames(ctx.fetcher, listProfiles(ctx.db, 'country'))).map((p) => [p.subjectKey, p]))
     return c.json({ media: Object.fromEntries(media), landmarks, job: ctx.landmarkJob.status() })
   })
 
@@ -38,7 +38,8 @@ export function exploreRoutes(ctx: AppContext) {
     } catch (e) {
       mediaError = e instanceof Error ? e.message : 'Wikidata unavailable'
     }
-    const landmark = getProfile(ctx.db, 'country', country.code)
+    const stored = getProfile(ctx.db, 'country', country.code)
+    const landmark = stored ? (await withCurrentNames(ctx.fetcher, [stored], { secondary: true }))[0]! : null
     if (!landmark && media) ctx.landmarkJob.enqueue([{ type: 'country', code: country.code }], true)
     return c.json({ source: COUNTRY_DATA_SOURCE, country, media, mediaError, landmark })
   })
@@ -63,8 +64,12 @@ export function exploreRoutes(ctx: AppContext) {
     const country = requireCountry(c.req.param('code'))
     const result = await getPopularCities(ctx.fetcher, country.code)
     const missing: Array<{ type: 'city'; qid: string; latlng: [number, number]; population: number }> = []
+    const profiles = await withCurrentNames(
+      ctx.fetcher,
+      result.cities.map((city) => getProfile(ctx.db, 'city', city.wikidataId)).filter((p): p is NonNullable<typeof p> => !!p),
+    )
     const cities = result.cities.map((city) => {
-      const profile = getProfile(ctx.db, 'city', city.wikidataId)
+      const profile = profiles.find((p) => p.subjectKey === city.wikidataId) ?? null
       const retry = profile?.method === 'error' && Date.now() - Date.parse(profile.updatedAt) > 3_600_000
       if (!profile || retry) missing.push({ type: 'city', qid: city.wikidataId, latlng: city.latlng, population: city.population })
       return { ...city, landmark: profile && profile.image ? { primary: profile.primary, image: profile.image, status: profile.status } : null }
