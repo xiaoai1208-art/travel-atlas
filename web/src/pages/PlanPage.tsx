@@ -37,7 +37,7 @@ import { iconFor } from '../features/explore/WeatherCard'
 import { categoryLabel, dayWarningLabel, paceLabel, planWarningLabel } from '../features/planner/labels'
 import { useApplyPlan, useDeletePlan, useEditPlan, usePlan, useRegenerateDay } from '../features/planner/queries'
 import { visitIds } from '../features/planner/types'
-import { cuisineLabel, readableHours } from '../features/places/poiLabels'
+import { cuisinesOf, readableHours } from '../features/places/poiLabels'
 import { DayChips, TravelMap } from '../features/map/TravelMap'
 import type { MapStop } from '../features/map/TravelMap'
 import type { MealItem, Place, PlanDay, PlanView, VisitItem } from '../features/planner/types'
@@ -46,7 +46,7 @@ import type { Lang } from '../i18n/I18nProvider'
 import { formatDate, formatMoney, formatNumber } from '../lib/format'
 
 const nameOf = (p: Place, lang: Lang) => (lang === 'zh' ? (p.name.zh ?? p.name.en) : (p.name.en ?? p.name.zh)) ?? p.id
-const descOf = (p: Place, lang: Lang) => (lang === 'zh' ? (p.description.zh ?? p.description.en) : (p.description.en ?? p.description.zh)) ?? null
+const descOf = (p: Place, lang: Lang) => (lang === 'zh' ? p.description.zh : p.description.en) ?? null
 
 /** Editing helpers: every change sends the full list of visits per day; the server re-times the days. */
 function useEdits(view: PlanView) {
@@ -121,6 +121,8 @@ function VisitRow({ view, dayIndex, item, index, count, edits }: { view: PlanVie
           <RemoteImage src={place.image?.url} alt={nameOf(place, lang)} className="aspect-[4/3] w-24 rounded-lg" />
         </div>
         <div className="min-w-0 flex-1">
+          {/* Phones: the photo goes on top of the text instead of a side thumbnail. */}
+          {place.image?.url && <RemoteImage src={place.image.url} alt={nameOf(place, lang)} className="mb-2 aspect-[16/9] w-full rounded-lg sm:hidden" />}
           <div className="font-bold text-ink">
             {nameOf(place, lang)}
             {item.includesLunch && <span className="ml-1 text-xs font-normal text-ink-soft">{t('planner.plan.lunchInside')}</span>}
@@ -154,7 +156,7 @@ function VisitRow({ view, dayIndex, item, index, count, edits }: { view: PlanVie
             )}
             <div className="flex flex-wrap items-center gap-1.5">
               <dt>{t('planner.plan.hours')}</dt>
-              <dd>{t('data.unavailable')}</dd>
+              {/* The badge already says "unavailable"; no need to repeat it in words. */}
               <ProvenanceBadge kind="unavailable" />
             </div>
             {place.address && (
@@ -224,9 +226,7 @@ function MealRow({ view, item }: { view: PlanView; item: MealItem }) {
               <ProvenanceBadge kind="verified" source={place.source === 'geoapify' ? 'OpenStreetMap' : 'Wikidata'} />
               <PlaceLinks place={place} />
             </span>
-            {place.cuisine && place.cuisine.length > 0 && (
-              <div className="text-[11px] text-ink-soft">{place.cuisine.slice(0, 4).map((c) => cuisineLabel(c, lang)).join(' · ')}</div>
-            )}
+            {cuisinesOf(place.cuisine, lang) && <div className="text-[11px] text-ink-soft">{cuisinesOf(place.cuisine, lang)}</div>}
             <div className="text-[11px] text-muted">
               {place.openingHours
                 ? t('planner.plan.mealHoursOsm', { hours: readableHours(place.openingHours, lang) })

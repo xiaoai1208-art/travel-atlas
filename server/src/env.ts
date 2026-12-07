@@ -30,6 +30,23 @@ const schema = z.object({
   GEMINI_API_KEY: optionalKey,
   GROQ_API_KEY: optionalKey,
   OLLAMA_URL: z.string().url().default('http://localhost:11434'),
+  /**
+   * The public address of this Travel Atlas (e.g. https://xxxx.ngrok-free.app). Invite links use it,
+   * so they work for friends even when you open the app as http://localhost:8787 yourself.
+   */
+  APP_URL: z
+    .string()
+    .url()
+    .optional()
+    .catch(undefined)
+    .transform((v) => (v ? v.replace(/\/+$/, '') : undefined)),
+  /** The built web app (npm run build in web/). When it exists, this server also serves the pages. */
+  WEB_DIST: z.string().default('../web/dist'),
+  /**
+   * Optional sign-up code. Once the app is online anyone who finds the address could make an
+   * account; with a code set, only people you give it to can.
+   */
+  SIGNUP_CODE: optionalKey,
 })
 
 const parsed = schema.safeParse(process.env)

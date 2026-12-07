@@ -58,7 +58,9 @@ export type Activity = {
   updatedAt: string
 }
 
-export type TripSummary = Trip & { dayCount: number; activityCount: number }
+export type TripRole = 'owner' | 'editor' | 'viewer'
+/** role: the signed-in person's role on the trip; memberCount: how many people share it. */
+export type TripSummary = Trip & { dayCount: number; activityCount: number; memberCount: number; role?: TripRole }
 export type TripDetail = Trip & { days: Array<TripDay & { activities: Activity[] }> }
 
 const now = () => new Date().toISOString()
@@ -162,16 +164,32 @@ function checkDates(start: string, end: string) {
   if (datesBetween(start, end).length > MAX_TRIP_DAYS) throw new AppError(400, 'trip_too_long', `A trip can be at most ${MAX_TRIP_DAYS} days.`)
 }
 
-export function listTrips(db: DB): TripSummary[] {
-  const rows = db
-    .prepare(
-      `SELECT t.*,
-        (SELECT COUNT(*) FROM trip_days d WHERE d.trip_id = t.id) AS day_count,
-        (SELECT COUNT(*) FROM activities a JOIN trip_days d ON d.id = a.trip_day_id WHERE d.trip_id = t.id) AS activity_count
-       FROM trips t ORDER BY t.start_date DESC, t.created_at DESC`,
-    )
-    .all() as Array<TripRow & { day_count: number; activity_count: number }>
-  return rows.map((r) => ({ ...tripFromRow(r), dayCount: r.day_count, activityCount: r.activity_count }))
+/**
+ * Trips, newest first. With a userId: only the trips that person is a member of, with their role
+ * and how many people share the trip.
+ */
+export function listTrips(db: DB, userId?: string): TripSummary[] {
+  const counts = `(SELECT COUNT(*) FROM trip_days d WHERE d.trip_id = t.id) AS day_count,
+        (SELECT COUNT(*) FROM activities a JOIN trip_days d ON d.id = a.trip_day_id WHERE d.trip_id = t.id) AS activity_count,
+        (SELECT COUNT(*) FROM trip_members x WHERE x.trip_id = t.id) AS member_count`
+  const rows = (
+    userId
+      ? db
+          .prepare(
+            `SELECT t.*, m.role AS my_role, ${counts}
+             FROM trips t JOIN trip_members m ON m.trip_id = t.id AND m.user_id = ?
+             ORDER BY t.start_date DESC, t.created_at DESC`,
+          )
+          .all(userId)
+      : db.prepare(`SELECT t.*, NULL AS my_role, ${counts} FROM trips t ORDER BY t.start_date DESC, t.created_at DESC`).all()
+  ) as Array<TripRow & { day_count: number; activity_count: number; member_count: number; my_role: TripRole | null }>
+  return rows.map((r) => ({
+    ...tripFromRow(r),
+    dayCount: r.day_count,
+    activityCount: r.activity_count,
+    memberCount: r.member_count,
+    ...(r.my_role ? { role: r.my_role } : {}),
+  }))
 }
 
 export function getTrip(db: DB, id: string): Trip {
@@ -200,7 +218,8 @@ export function getTripDetail(db: DB, id: string): TripDetail {
   }
 }
 
-export function createTrip(db: DB, input: TripInput): TripDetail {
+/** Create a trip; ownerId (the person creating it) becomes its owner. */
+export function createTrip(db: DB, input: TripInput, ownerId?: string): TripDetail {
   checkDates(input.startDate, input.endDate)
   const id = randomUUID()
   const t = now()
@@ -228,6 +247,7 @@ export function createTrip(db: DB, input: TripInput): TripDetail {
     )
     const insertDay = db.prepare('INSERT INTO trip_days (id, trip_id, day_index, date, notes) VALUES (?, ?, ?, ?, ?)')
     datesBetween(input.startDate, input.endDate).forEach((date, i) => insertDay.run(randomUUID(), id, i, date, ''))
+    if (ownerId) db.prepare("INSERT INTO trip_members (trip_id, user_id, role, added_at) VALUES (?, ?, 'owner', ?)").run(id, ownerId, t)
   })()
   return getTripDetail(db, id)
 }

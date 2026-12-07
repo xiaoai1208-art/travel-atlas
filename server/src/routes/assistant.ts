@@ -1,7 +1,8 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { aiTarget } from '../assistant/llm.js'
-import { createConversation, deleteConversation, getConversation, listConversations, sendMessage } from '../assistant/service.js'
+import { createConversation, deleteConversation, getConversation, listConversations, requireConversationOwner, sendMessage } from '../assistant/service.js'
+import { userOf } from '../lib/session.js'
 import type { AppContext } from '../context.js'
 import { AppError } from '../lib/errors.js'
 
@@ -17,11 +18,21 @@ export function assistantRoutes(ctx: AppContext) {
     return c.json({ configured: t !== null, provider: t?.label ?? null, model: t?.model ?? null, usageToday: t ? ctx.fetcher.usageToday(t.provider) : null })
   })
 
-  r.get('/conversations', (c) => c.json({ conversations: listConversations(ctx) }))
+  // Conversations are personal: someone else's is "not found".
+  r.use('/conversations/:id/*', async (c, next) => {
+    requireConversationOwner(ctx, c.req.param('id')!, userOf(c).id)
+    await next()
+  })
+  r.use('/conversations/:id', async (c, next) => {
+    requireConversationOwner(ctx, c.req.param('id')!, userOf(c).id)
+    await next()
+  })
+
+  r.get('/conversations', (c) => c.json({ conversations: listConversations(ctx, userOf(c).id) }))
 
   r.post('/conversations', async (c) => {
     const body = lang.safeParse((await c.req.json().catch(() => ({})) as { lang?: string }).lang)
-    return c.json(createConversation(ctx, body.success ? body.data : 'zh'), 201)
+    return c.json(createConversation(ctx, body.success ? body.data : 'zh', userOf(c).id), 201)
   })
 
   r.get('/conversations/:id', (c) => c.json(getConversation(ctx, c.req.param('id'))))

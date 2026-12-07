@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
-import { ArrowRight, CalendarDays, ListChecks, MapPin, Trash2 } from 'lucide-react'
+import { ArrowRight, CalendarDays, ListChecks, MapPin, Trash2, Users } from 'lucide-react'
+import { roleLabel } from './SharePanel'
 import { buttonClasses, IconButton } from '../../components/ui/Button'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { Flag } from '../../components/ui/Flag'
@@ -29,9 +30,11 @@ export function TripCard({ trip, landmark }: { trip: TripSummary; landmark: Land
         alt={text.destination}
         fallback={trip.countryCode ? <Flag code={trip.countryCode} className="!h-10 !w-14" /> : <MapPin className="size-6" />}
       />
-      <IconButton label={t('action.delete')} tone="danger" className="absolute top-2 right-2" onClick={() => setConfirm(true)}>
-        <Trash2 className="size-4" />
-      </IconButton>
+      {(trip.role ?? 'owner') === 'owner' && (
+        <IconButton label={t('action.delete')} tone="danger" className="absolute top-2 right-2" onClick={() => setConfirm(true)}>
+          <Trash2 className="size-4" />
+        </IconButton>
+      )}
       <div className="p-4">
         <div className="flex items-center justify-between gap-2">
           <span className={phase === 'ongoing' ? 'rounded-full bg-sage-500 px-2.5 py-0.5 text-[11px] font-bold text-white' : 'rounded-full bg-sage-100 px-2.5 py-0.5 text-[11px] font-bold text-forest-700'}>
@@ -56,6 +59,13 @@ export function TripCard({ trip, landmark }: { trip: TripSummary; landmark: Land
         <p className="mt-0.5 flex items-center gap-1 text-xs text-ink-soft">
           <ListChecks className="size-3.5" aria-hidden /> {t('trip.activities', { n: trip.activityCount })}
         </p>
+        {trip.memberCount > 1 && (
+          <p className="mt-0.5 flex items-center gap-1 text-xs text-ink-soft">
+            <Users className="size-3.5" aria-hidden /> {t('share.cardShared', { n: trip.memberCount })}
+            {trip.role && trip.role !== 'owner' && <> · {t(roleLabel[trip.role])}</>}
+          </p>
+        )}
+
         <div className="mt-4 flex items-center justify-between">
           <span className="text-[15px] font-bold text-forest-700">{trip.budget !== null ? formatMoney(trip.budget, trip.currency, lang) : t('trip.noBudget')}</span>
           <Link to={`/trips/${trip.id}`} className={buttonClasses('primary', 'sm')}>

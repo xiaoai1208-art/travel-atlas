@@ -4,6 +4,7 @@ import { z } from 'zod'
 import type { AppContext } from '../context.js'
 import { AppError } from '../lib/errors.js'
 import { clockTime, isoDate } from '../lib/validators.js'
+import { userOf } from '../lib/session.js'
 import {
   createActivity,
   createTrip,
@@ -76,8 +77,9 @@ export function tripRoutes(ctx: AppContext) {
   const r = new Hono()
   const { db } = ctx
 
-  r.get('/', (c) => c.json({ trips: listTrips(db) }))
-  r.post('/', async (c) => c.json({ trip: createTrip(db, await parse(c, tripInput)) }, 201))
+  // Access to /:id/… is checked for every request in app.ts (members only, role by method).
+  r.get('/', (c) => c.json({ trips: listTrips(db, userOf(c).id) }))
+  r.post('/', async (c) => c.json({ trip: createTrip(db, await parse(c, tripInput), userOf(c).id) }, 201))
   r.get('/:id', (c) => c.json({ trip: getTripDetail(db, c.req.param('id')) }))
   r.patch('/:id', async (c) => c.json(updateTrip(db, c.req.param('id'), await parse(c, tripInput.partial()))))
   r.delete('/:id', (c) => {

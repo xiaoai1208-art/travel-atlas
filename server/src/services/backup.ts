@@ -114,13 +114,17 @@ export function previewBackup(db: DB, backup: Backup): BackupPreview {
 export function restoreBackup(db: DB, backup: Backup, mode: 'replace' | 'merge', uploadDir: string): { inserted: Record<UserTable, number>; skipped: Record<UserTable, number> } {
   const inserted = {} as Record<UserTable, number>
   const skipped = {} as Record<UserTable, number>
+  // Accounts are not part of a backup. Owners that do not exist here are dropped; the route
+  // then gives those rows to the administrator who restores.
+  const userIds = new Set((db.prepare('SELECT id FROM users').all() as Array<{ id: string }>).map((u) => u.id))
   const run = db.transaction(() => {
     if (mode === 'replace') for (const t of [...USER_TABLES].reverse()) db.prepare(`DELETE FROM ${t}`).run()
     for (const t of USER_TABLES) {
       const cols = columns(db, t)
       inserted[t] = 0
       skipped[t] = 0
-      for (const row of backup.tables[t]) {
+      for (const original of backup.tables[t]) {
+        const row = 'user_id' in original && !userIds.has(original.user_id as string) ? { ...original, user_id: null } : original
         const keys = cols.filter((c) => c in row)
         const sql = `INSERT ${mode === 'merge' ? 'OR IGNORE ' : ''}INTO ${t} (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`
         const res = db.prepare(sql).run(...keys.map((k) => row[k] as never))

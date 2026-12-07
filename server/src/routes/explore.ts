@@ -71,7 +71,11 @@ export function exploreRoutes(ctx: AppContext) {
     const cities = result.cities.map((city) => {
       const profile = profiles.find((p) => p.subjectKey === city.wikidataId) ?? null
       const retry = profile?.method === 'error' && Date.now() - Date.parse(profile.updatedAt) > 3_600_000
-      if (!profile || retry) missing.push({ type: 'city', qid: city.wikidataId, latlng: city.latlng, population: city.population })
+      // Built before profiles fell back to an area photo (2026-12-07): build again so the card gets a photo.
+      const noPhoto = !!profile && !profile.image && profile.updatedAt < '2026-12-07T04:47:00.000Z'
+      // Portrait photos built before landmarks preferred card-shaped photos: look again for a landscape one.
+      const portrait = !!profile?.image && (profile.image.width ?? 1) < (profile.image.height ?? 0) && profile.updatedAt < '2026-12-07T08:25:00.000Z'
+      if (!profile || retry || noPhoto || portrait) missing.push({ type: 'city', qid: city.wikidataId, latlng: city.latlng, population: city.population })
       return { ...city, landmark: profile && profile.image ? { primary: profile.primary, image: profile.image, status: profile.status } : null }
     })
     if (missing.length) ctx.landmarkJob.enqueue(missing)

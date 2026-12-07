@@ -20,22 +20,22 @@ export type TypeRule = {
 }
 
 export const TYPE_RULES: Record<string, TypeRule> = {
-  // History, religion and heritage
+  // History, religion and heritage. Churches, mosques and temple halls count as indoor: you visit them under a roof.
   Q839954: { label: 'archaeological site', categories: ['history'], visitMin: 75 },
   Q23413: { label: 'castle', categories: ['history', 'architecture'], visitMin: 90 },
   Q16560: { label: 'palace', categories: ['history', 'architecture'], visitMin: 90 },
   Q4989906: { label: 'monument', categories: ['history'], visitMin: 30, weight: 0.8 },
-  Q44539: { label: 'temple', categories: ['history', 'architecture'], visitMin: 60 },
-  Q16970: { label: 'church building', categories: ['history', 'architecture'], visitMin: 45, weight: 0.85 },
-  Q2977: { label: 'cathedral', categories: ['history', 'architecture'], visitMin: 60 },
-  Q163687: { label: 'basilica', categories: ['history', 'architecture'], visitMin: 60 },
-  Q160742: { label: 'abbey', categories: ['history', 'architecture'], visitMin: 60 },
-  Q32815: { label: 'mosque', categories: ['history', 'architecture'], visitMin: 45 },
+  Q44539: { label: 'temple', categories: ['history', 'architecture'], indoor: true, visitMin: 60 },
+  Q16970: { label: 'church building', categories: ['history', 'architecture'], indoor: true, visitMin: 45, weight: 0.85 },
+  Q2977: { label: 'cathedral', categories: ['history', 'architecture'], indoor: true, visitMin: 60 },
+  Q163687: { label: 'basilica', categories: ['history', 'architecture'], indoor: true, visitMin: 60 },
+  Q160742: { label: 'abbey', categories: ['history', 'architecture'], indoor: true, visitMin: 60 },
+  Q32815: { label: 'mosque', categories: ['history', 'architecture'], indoor: true, visitMin: 45 },
   Q845945: { label: 'Shinto shrine', categories: ['history'], visitMin: 60 },
-  Q5393308: { label: 'Buddhist temple', categories: ['history', 'architecture'], visitMin: 60 },
-  Q842402: { label: 'Hindu temple', categories: ['history', 'architecture'], visitMin: 45 },
-  Q2680845: { label: 'Chinese temple', categories: ['history'], visitMin: 45 },
-  Q1151612: { label: 'Taoist temple', categories: ['history'], visitMin: 45 },
+  Q5393308: { label: 'Buddhist temple', categories: ['history', 'architecture'], indoor: true, visitMin: 60 },
+  Q842402: { label: 'Hindu temple', categories: ['history', 'architecture'], indoor: true, visitMin: 45 },
+  Q2680845: { label: 'Chinese temple', categories: ['history'], indoor: true, visitMin: 45 },
+  Q1151612: { label: 'Taoist temple', categories: ['history'], indoor: true, visitMin: 45 },
   Q697295: { label: 'shrine', categories: ['history'], visitMin: 45 },
   Q199451: { label: 'pagoda', categories: ['history', 'architecture'], visitMin: 45 },
   Q180987: { label: 'stupa', categories: ['history'], visitMin: 45 },

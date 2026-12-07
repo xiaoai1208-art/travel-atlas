@@ -10,6 +10,10 @@ export type ImageCredit = {
   licence: string | null
   licenceUrl: string | null
   sourceUrl: string
+  /** Set when the place / dish had no photo of its own and one was found on Commons. */
+  via?: 'depicts' | 'category' | 'search' | 'nearby'
+  /** For via = "nearby": metres from the place where the photo was taken. */
+  distanceM?: number
 }
 
 /** One-line attribution, e.g. "Photo: Jane Doe · CC BY-SA 4.0 · Wikimedia Commons". */
@@ -22,8 +26,11 @@ export function CreditLine({ credit, className, tone = 'muted' }: { credit: Imag
       target="_blank"
       rel="noreferrer"
       className={cn('block truncate text-[11px] hover:underline', tone === 'light' ? 'text-white/80' : 'text-muted', className)}
-      title={[credit.title, ...parts].filter(Boolean).join(' · ')}
+      title={[credit.via === 'nearby' ? t('media.nearbyHint') : null, credit.title, ...parts].filter(Boolean).join(' · ')}
     >
+      {credit.via === 'nearby' && (
+        <span className="font-bold">{credit.distanceM !== undefined ? t('media.nearbyDist', { m: credit.distanceM }) : t('media.nearby')} · </span>
+      )}
       {t('media.photo')}: {parts.join(' · ')} · Wikimedia Commons
     </a>
   )

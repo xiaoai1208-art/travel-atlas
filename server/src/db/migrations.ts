@@ -282,4 +282,85 @@ WHERE source_provider IS NULL
   );
 `,
   },
+  {
+    version: 7,
+    name: 'accounts, sessions and shared trips',
+    sql: `
+-- People who can sign in. email is stored lower-case. password_hash is scrypt (see services/auth.ts).
+CREATE TABLE users (
+  id            TEXT PRIMARY KEY,
+  email         TEXT NOT NULL UNIQUE,
+  name          TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  is_admin      INTEGER NOT NULL DEFAULT 0,
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL
+);
+
+-- Signed-in browsers. Only a SHA-256 of the cookie token is stored.
+CREATE TABLE sessions (
+  token_hash  TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at  TEXT NOT NULL,
+  expires_at  TEXT NOT NULL,
+  user_agent  TEXT
+);
+CREATE INDEX sessions_user ON sessions (user_id);
+
+-- Who can open a trip: owner (everything), editor (change the plan), viewer (read only).
+CREATE TABLE trip_members (
+  trip_id   TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+  user_id   TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role      TEXT NOT NULL CHECK (role IN ('owner', 'editor', 'viewer')),
+  added_at  TEXT NOT NULL,
+  PRIMARY KEY (trip_id, user_id)
+);
+CREATE INDEX trip_members_user ON trip_members (user_id);
+
+-- E-mail invitations to a trip. Only a SHA-256 of the link token is stored.
+CREATE TABLE trip_invites (
+  id           TEXT PRIMARY KEY,
+  trip_id      TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+  email        TEXT NOT NULL,
+  role         TEXT NOT NULL CHECK (role IN ('editor', 'viewer')),
+  token_hash   TEXT NOT NULL UNIQUE,
+  invited_by   TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at   TEXT NOT NULL,
+  expires_at   TEXT NOT NULL,
+  accepted_at  TEXT,
+  accepted_by  TEXT REFERENCES users(id) ON DELETE SET NULL,
+  revoked_at   TEXT
+);
+CREATE INDEX trip_invites_trip ON trip_invites (trip_id);
+
+CREATE TABLE password_resets (
+  token_hash  TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at  TEXT NOT NULL,
+  expires_at  TEXT NOT NULL,
+  used_at     TEXT
+);
+
+-- Personal data belongs to one person. Rows made before accounts existed have no owner yet;
+-- the first account to sign up takes them over.
+ALTER TABLE planner_plans ADD COLUMN user_id TEXT REFERENCES users(id) ON DELETE CASCADE;
+ALTER TABLE assistant_conversations ADD COLUMN user_id TEXT REFERENCES users(id) ON DELETE CASCADE;
+ALTER TABLE memories ADD COLUMN user_id TEXT REFERENCES users(id) ON DELETE CASCADE;
+CREATE INDEX planner_plans_user ON planner_plans (user_id, created_at);
+CREATE INDEX assistant_conversations_user ON assistant_conversations (user_id, updated_at);
+CREATE INDEX memories_user ON memories (user_id);
+`,
+  },
+  {
+    version: 8,
+    name: 'invite links',
+    sql: `
+-- Trips are shared with a link (no e-mail): the link itself is kept so the owner can copy it again,
+-- and the number of people who joined through it is counted.
+ALTER TABLE trip_invites ADD COLUMN link_token TEXT;
+ALTER TABLE trip_invites ADD COLUMN uses INTEGER NOT NULL DEFAULT 0;
+-- E-mail invitations are no longer used.
+UPDATE trip_invites SET revoked_at = COALESCE(revoked_at, CURRENT_TIMESTAMP) WHERE link_token IS NULL;
+`,
+  },
 ]

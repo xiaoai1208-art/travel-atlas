@@ -16,6 +16,7 @@ import type { ActivityDraft } from './ActivityEditor'
 import { patchActivity, patchDayNotes, patchTripNotes, useAddActivity, useDeleteActivity, useMoveActivity } from './queries'
 import { SaveIndicator } from './SaveIndicator'
 import type { Activity, TripDay, TripDetail } from './types'
+import { activityKind } from './activityKind'
 import { useActivityLocalizer } from './useLocalized'
 import { useClimate } from '../guides/queries'
 import { dayIssues, hhmm, retimeDay, sunTimes, toMin } from './timing'
@@ -41,14 +42,17 @@ function ActivityRow({ trip, day, activity, index }: { trip: TripDetail; day: Tr
   const loc = useActivityLocalizer(trip.days, trip.countryCode)
 
   const meta = [
-    activity.transportMode ? t(transportLabel[activity.transportMode]) : null,
-    activity.durationMin ? t('activity.minutes', { n: activity.durationMin }) : null,
+    // "步行前往 · 停留 45 分钟", not "步行 · 45 分钟" (which reads like a 45-minute walk).
+    activity.transportMode && activityKind(activity) !== 'transfer' ? t('activity.getThere', { mode: t(transportLabel[activity.transportMode]) }) : null,
+    activity.transportMode && activityKind(activity) === 'transfer' ? t(transportLabel[activity.transportMode]) : null,
+    activity.durationMin ? t(activityKind(activity) === 'transfer' ? 'activity.minutes' : 'activity.stayFor', { n: activity.durationMin }) : null,
     activity.cost !== null ? formatMoney(activity.cost, activity.costCurrency ?? trip.currency, lang) : null,
   ].filter(Boolean)
 
   return (
     <li className="rounded-card border border-line bg-surface p-4 shadow-card">
-      <div className="flex gap-4">
+      {/* On phones the four buttons get their own row, so the text keeps the full width. */}
+      <div className="flex flex-wrap gap-x-4 gap-y-2 sm:flex-nowrap">
         <div className="w-12 shrink-0 pt-0.5 text-sm font-bold text-ink">{activity.startTime ?? <span className="text-muted">--:--</span>}</div>
         <div className="min-w-0 flex-1">
           <div className="font-bold text-ink">{loc.title(activity)}</div>
@@ -86,7 +90,7 @@ function ActivityRow({ trip, day, activity, index }: { trip: TripDetail; day: Tr
             {activity.durationMin !== null && activity.durationProvenance === 'estimated' && <ProvenanceBadge kind="estimated" />}
           </div>
         </div>
-        <div className="flex shrink-0 flex-wrap items-start justify-end gap-1.5">
+        <div className="flex w-full shrink-0 flex-wrap items-start justify-end gap-1.5 sm:w-auto">
           <IconButton label={t('activity.up')} disabled={index === 0 || move.isPending} onClick={() => move.mutate({ activityId: activity.id, dayId: day.id, index: index - 1 })}>
             <ArrowUp className="size-4" />
           </IconButton>
@@ -128,7 +132,7 @@ function ActivityRow({ trip, day, activity, index }: { trip: TripDetail; day: Tr
       <ConfirmDialog
         open={confirm}
         title={t('activity.deleteTitle')}
-        message={t('activity.deleteMessage', { name: activity.title })}
+        message={t('activity.deleteMessage', { name: loc.title(activity) })}
         confirmLabel={t('action.delete')}
         busy={del.isPending}
         onCancel={() => setConfirm(false)}

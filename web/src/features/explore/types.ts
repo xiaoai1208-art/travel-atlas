@@ -31,6 +31,8 @@ export type CommonsImageData = {
   sourceUrl: string
   width?: number | null
   height?: number | null
+  via?: 'depicts' | 'category' | 'search' | 'nearby'
+  distanceM?: number
 }
 
 export type LandmarkRef = { qid: string; nameEn: string | null; nameZh: string | null }

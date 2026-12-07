@@ -1,6 +1,7 @@
 import { CalendarPlus, Database, FileText } from 'lucide-react'
 import { Button, ButtonLink } from '../../components/ui/Button'
 import { Card, CardTitle } from '../../components/ui/Card'
+import { useMe } from '../auth/queries'
 import { useI18n } from '../../i18n/I18nProvider'
 import { downloadText, tripToIcs } from './ics'
 import type { TripDetail } from './types'
@@ -8,6 +9,8 @@ import type { TripDetail } from './types'
 /** The trip's 导出 tab: printable handbook, calendar file, full backup. */
 export function ExportTab({ trip }: { trip: TripDetail }) {
   const { t } = useI18n()
+  // Backups hold everyone's data: only the administrator manages them.
+  const isAdmin = useMe().data?.user?.isAdmin ?? false
   const timed = trip.days.reduce((s, d) => s + d.activities.filter((a) => a.startTime).length, 0)
   const safeName = trip.name.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'trip'
   return (
@@ -29,6 +32,7 @@ export function ExportTab({ trip }: { trip: TripDetail }) {
           {t('export.icsDownload')}
         </Button>
       </Card>
+      {isAdmin && (
       <Card className="p-5 md:col-span-2">
         <CardTitle icon={<Database />}>{t('export.backupTitle')}</CardTitle>
         <p className="mb-4 text-sm text-ink-soft">{t('export.backupBody')}</p>
@@ -36,6 +40,7 @@ export function ExportTab({ trip }: { trip: TripDetail }) {
           {t('export.backupOpen')}
         </ButtonLink>
       </Card>
+      )}
     </div>
   )
 }

@@ -1,4 +1,5 @@
 import type { ProviderFetcher } from '../providers/fetcher.js'
+import { fillMissingImages } from './photoFill.js'
 import { countries } from '../data/countries.js'
 import { commonsCredits, fileNameFromWikidataUrl, parseWktPoint, sparql, toCommonsImage } from './wikimedia.js'
 import type { CommonsImage } from './wikimedia.js'
@@ -126,8 +127,8 @@ LIMIT 120`
 
   const list = [...byCity.values()]
   const credits = await commonsCredits(fetcher, list.map((c) => c.file).filter((f): f is string => !!f))
-  return {
-    fetchedAt,
-    cities: list.map(({ file, ...c }) => ({ ...c, image: file ? toCommonsImage(file, credits, 960) : null })),
-  }
+  const cities: PopularCity[] = list.map(({ file, ...c }) => ({ ...c, image: file ? toCommonsImage(file, credits, 960) : null }))
+  // Cities without a photo of their own: a real Commons photo of the city, or one taken in its centre.
+  await fillMissingImages(fetcher, cities, (c) => ({ qid: c.wikidataId, names: [c.name.en], coords: c.latlng, nearbyRadius: 1500 }), (img) => img, 960)
+  return { fetchedAt, cities }
 }

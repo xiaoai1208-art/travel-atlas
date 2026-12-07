@@ -64,7 +64,8 @@ test('days have lunch and dinner, increasing times and respect the pace', () => 
   for (const pace of ['relaxed', 'moderate', 'intensive'] as const) {
     const plan = ruleEngine.plan(input({ pace }), [...west, ...east], noWeather)
     for (const d of plan.days) {
-      assert.ok(visits(d).length <= PACE_RULES[pace].perDay)
+      // perDay places, plus up to two short extra ones when the afternoon would otherwise be empty
+      assert.ok(visits(d).length <= PACE_RULES[pace].perDay + 2)
       const meals = d.items.filter((i) => i.kind === 'meal').map((i) => (i as { meal: string }).meal)
       assert.deepEqual(meals, ['lunch', 'dinner'])
       for (let i = 1; i < d.items.length; i++) assert.ok(toMin(d.items[i].start) >= toMin(d.items[i - 1].end), `${pace}: overlap at ${i}`)
@@ -99,7 +100,9 @@ test('a rainy day gets the indoor group', () => {
     },
     forecastUntil: '2027-04-02',
   }
-  const plan = ruleEngine.plan(input(), [...west, ...museums], weather)
+  // Open-air shrines (temple halls count as indoor) against museums.
+  const shrines = [0, 1, 2, 3].map((i) => place(`W${i}`, [35.0 + i * 0.003, 135.69 + i * 0.002], ['Q845945'], 20 - i))
+  const plan = ruleEngine.plan(input(), [...shrines, ...museums], weather)
   assert.equal(plan.days[0].rainy, true)
   assert.ok(visits(plan.days[0]).every((v) => v.candidateId.startsWith('M')), 'rainy day should be the museum day')
   assert.deepEqual(plan.warnings, [])
@@ -180,4 +183,13 @@ test('variety: one type of place does not fill a whole day, and generic parks ra
   const ids = visits(plan.days[0]).map((v) => v.candidateId)
   assert.ok(ids.filter((id) => id.startsWith('P')).length <= 2, `too many parks: ${ids}`)
   assert.ok(ids.some((id) => id.startsWith('S')))
+})
+
+test('two Wikidata items for one building count as one place', async () => {
+  const { dedupeNearby } = await import('../src/planner/wikidataSource.ts')
+  const a = place('A', [5.4189, 100.3369], ['Q32815'], 12)
+  const b = place('B', [5.41905, 100.33695], ['Q32815'], 3)
+  const c = place('C', [5.4189, 100.3372], ['Q33506'], 5) // a museum next door stays
+  const d = place('D', [5.4220, 100.3369], ['Q32815'], 2) // another mosque 340 m away stays
+  assert.deepEqual(dedupeNearby([b, a, c, d]).map((x) => x.id), ['A', 'C', 'D'])
 })

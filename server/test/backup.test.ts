@@ -58,3 +58,22 @@ test('invalid files are rejected without touching data', () => {
   assert.throws(() => restoreBackup(db, bad, 'replace', uploads), /missing records/)
   assert.equal(listTrips(db).length, 1, 'replace was rolled back')
 })
+
+test('restoring into another installation gives ownerless rows to the administrator', async () => {
+  const { createUser, claimOwnerless } = await import('../src/services/auth.ts')
+  const { createMemory, listMemories } = await import('../src/repos/memories.ts')
+  const a = testDb()
+  const ann = await createUser(a, { email: 'ann@x.io', name: 'Ann', password: 'password1' })
+  const t = createTrip(a, trip, ann.id)
+  createMemory(a, { tripId: t.id, title: 'Sakura' }, ann.id)
+  const backup = JSON.parse(JSON.stringify(exportBackup(a, uploads)))
+
+  const b = testDb()
+  const admin = await createUser(b, { email: 'admin@y.io', name: 'Admin', password: 'password1' })
+  const res = restoreBackup(b, parseBackup(b, backup), 'merge', uploads)
+  assert.equal(res.inserted.memories, 1, 'unknown owner does not break the restore')
+  claimOwnerless(b, admin.id)
+  assert.equal(listTrips(b, admin.id).length, 1)
+  assert.equal(listTrips(b, admin.id)[0].role, 'owner')
+  assert.equal(listMemories(b, null, admin.id).length, 1)
+})

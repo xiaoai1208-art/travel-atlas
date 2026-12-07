@@ -20,7 +20,8 @@ export type Trip = {
   updatedAt: string
 }
 
-export type TripSummary = Trip & { dayCount: number; activityCount: number }
+/** role: my role on the trip; memberCount: how many people share it. */
+export type TripSummary = Trip & { dayCount: number; activityCount: number; memberCount: number; role?: 'owner' | 'editor' | 'viewer' }
 
 export type Activity = {
   id: string

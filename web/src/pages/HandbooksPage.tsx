@@ -15,7 +15,7 @@ import type { TripSummary } from '../features/trips/types'
 import { useLocalizedTripText } from '../features/trips/useLocalized'
 import { useI18n } from '../i18n/I18nProvider'
 import type { MessageKey } from '../i18n/zh'
-import { formatDate } from '../lib/format'
+import { formatDateRange } from '../lib/format'
 
 function HandbookCard({ trip, landmark }: { trip: TripSummary; landmark: LandmarkProfile | undefined }) {
   const { t, lang } = useI18n()
@@ -35,7 +35,7 @@ function HandbookCard({ trip, landmark }: { trip: TripSummary; landmark: Landmar
         <span className="rounded-full bg-sage-100 px-2.5 py-0.5 text-[11px] font-bold text-forest-700">{t(phaseLabel[tripPhase(trip)])}</span>
         <h3 className="mt-2 text-lg font-medium text-ink">{text.name}</h3>
         <p className="mt-1 flex items-center gap-1 text-xs text-ink-soft">
-          <CalendarDays className="size-3.5" aria-hidden /> {formatDate(trip.startDate, lang)} – {formatDate(trip.endDate, lang)} · {t('trip.days', { n: trip.dayCount })}
+          <CalendarDays className="size-3.5" aria-hidden /> {formatDateRange(trip.startDate, trip.endDate, lang)} · {t('trip.days', { n: trip.dayCount })}
         </p>
         <p className="mt-0.5 flex items-center gap-1 text-xs text-ink-soft">
           <ListChecks className="size-3.5" aria-hidden /> {t('handbooks.activities', { n: trip.activityCount })}

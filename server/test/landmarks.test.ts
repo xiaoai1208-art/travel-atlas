@@ -179,3 +179,33 @@ test('curated: falls back to a secondary landmark when the primary photo is low 
   assert.equal(p.primary?.qid, 'Q31')
   assert.deepEqual(p.secondary.map((s) => s.qid), ['Q30'])
 })
+
+test('a tall landmark photo is swapped for a landscape photo of the same landmark from Commons', async () => {
+  const { fetcher: base, calls } = fakeFetcher(
+    [{ qid: 'Q12495', sl: 150, types: ['Q11303'], imgs: ['Burj tall.jpg'], en: 'Burj Khalifa', zh: '哈利法塔' }],
+    [],
+    [],
+    { 'Burj tall.jpg': [1500, 4000], 'Dubai skyline with Burj Khalifa.jpg': [3200, 1800], 'Random street.jpg': [3000, 1700] },
+  )
+  const fetcher = {
+    async fetchJson(id: string, req: { url: string }) {
+      if (req.url.includes('generator=search')) {
+        calls.push(req.url)
+        const quality = req.url.includes('QualityImage')
+        const hits = quality
+          ? []
+          : [
+              { title: 'File:Random street.jpg', index: 1, imageinfo: [{ width: 3000, height: 1700 }] },
+              { title: 'File:Dubai skyline with Burj Khalifa.jpg', index: 2, imageinfo: [{ width: 3200, height: 1800 }] },
+              { title: 'File:Burj from below.jpg', index: 3, imageinfo: [{ width: 1500, height: 4000 }] },
+            ]
+        return { data: { query: { pages: Object.fromEntries(hits.map((h, i) => [String(i), h])) } }, provider: 'commons', fetchedAt: '', cached: false, stale: false }
+      }
+      return base.fetchJson(id, req)
+    },
+  } as unknown as ProviderFetcher
+  const p = await buildProfile(fetcher, { type: 'country', key: 'AE', countryQid: 'Q878' }, { primary: 'Q12495' })
+  assert.equal(p.primary?.nameZh, '哈利法塔', 'still the same landmark')
+  assert.equal(p.image?.file, 'Dubai skyline with Burj Khalifa.jpg', 'landscape photo naming the landmark wins')
+  assert.ok(calls.some((u) => u.includes('haswbstatement%3AP180%3DQ12495')))
+})

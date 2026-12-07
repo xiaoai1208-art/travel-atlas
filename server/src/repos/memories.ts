@@ -100,13 +100,14 @@ function withPhotos(db: DB, rows: MemoryRow[]): Memory[] {
   }))
 }
 
-export function listMemories(db: DB, tripId?: string | null): Memory[] {
+/** Memories, newest first; with a userId only that person's own (memories are personal). */
+export function listMemories(db: DB, tripId?: string | null, userId?: string): Memory[] {
   if (tripId) getTrip(db, tripId)
-  const rows = (
-    tripId
-      ? db.prepare("SELECT * FROM memories WHERE trip_id = ? ORDER BY COALESCE(date, '0000') DESC, created_at DESC").all(tripId)
-      : db.prepare("SELECT * FROM memories ORDER BY COALESCE(date, '0000') DESC, created_at DESC").all()
-  ) as MemoryRow[]
+  const where = [tripId ? 'trip_id = ?' : null, userId ? 'user_id = ?' : null].filter(Boolean)
+  const args = [tripId, userId].filter((v): v is string => Boolean(v))
+  const rows = db
+    .prepare(`SELECT * FROM memories ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY COALESCE(date, '0000') DESC, created_at DESC`)
+    .all(...args) as MemoryRow[]
   return withPhotos(
     db,
     rows.map((r) => ({ ...r })),
@@ -121,11 +122,27 @@ export function getMemory(db: DB, id: string): Memory {
 
 export type MemoryInput = { tripId: string | null; title: string; date?: string | null; body?: string; rating?: number | null }
 
-export function createMemory(db: DB, input: MemoryInput): Memory {
+/** Someone else's memory (or photo) is "not found". */
+export function requireMemoryOwner(db: DB, id: string, userId: string) {
+  const r = db.prepare('SELECT user_id FROM memories WHERE id = ?').get(id) as { user_id: string | null } | undefined
+  if (!r || r.user_id !== userId) throw new AppError(404, 'memory_not_found', 'Memory not found')
+}
+
+export function photoOwner(db: DB, photoId: string): string | null {
+  const r = db.prepare('SELECT m.user_id FROM photos p JOIN memories m ON m.id = p.memory_id WHERE p.id = ?').get(photoId) as { user_id: string | null } | undefined
+  return r?.user_id ?? null
+}
+
+export function photoFileOwner(db: DB, fileName: string): string | null {
+  const r = db.prepare('SELECT m.user_id FROM photos p JOIN memories m ON m.id = p.memory_id WHERE p.file_name = ?').get(fileName) as { user_id: string | null } | undefined
+  return r?.user_id ?? null
+}
+
+export function createMemory(db: DB, input: MemoryInput, userId?: string): Memory {
   if (input.tripId) getTrip(db, input.tripId)
   const id = randomUUID()
   const t = new Date().toISOString()
-  db.prepare('INSERT INTO memories (id, trip_id, title, date, body, rating, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+  db.prepare('INSERT INTO memories (id, trip_id, title, date, body, rating, created_at, updated_at, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
     id,
     input.tripId,
     input.title.trim(),
@@ -134,6 +151,7 @@ export function createMemory(db: DB, input: MemoryInput): Memory {
     input.rating ?? null,
     t,
     t,
+    userId ?? null,
   )
   return getMemory(db, id)
 }
@@ -158,7 +176,7 @@ export function updateMemory(db: DB, id: string, patch: Partial<MemoryInput>): M
   return getMemory(db, id)
 }
 
-function removeFile(uploadDir: string, fileName: string) {
+export function removeFile(uploadDir: string, fileName: string) {
   try {
     fs.unlinkSync(path.join(uploadDir, path.basename(fileName)))
   } catch {

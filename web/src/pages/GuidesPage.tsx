@@ -19,7 +19,7 @@ import { useTrips } from '../features/trips/queries'
 import type { TripSummary } from '../features/trips/types'
 import { useLocalizedTripText } from '../features/trips/useLocalized'
 import { useI18n } from '../i18n/I18nProvider'
-import { formatDate } from '../lib/format'
+import { formatDateRange } from '../lib/format'
 import { guideUrl, monthsLabel } from './GuidePage'
 
 function matches(c: Country, q: string, capitalZh: string | null | undefined) {
@@ -49,7 +49,7 @@ function TripGuideCard({ trip }: { trip: TripSummary }) {
           </div>
           <p className="mt-1 truncate text-xs text-ink-soft">{text.name}</p>
           <p className="mt-1 flex items-center gap-1 text-xs text-ink-soft">
-            <CalendarDays className="size-3.5" aria-hidden /> {formatDate(trip.startDate, lang)} – {formatDate(trip.endDate, lang)} · {monthsLabel(months, lang)}
+            <CalendarDays className="size-3.5" aria-hidden /> {formatDateRange(trip.startDate, trip.endDate, lang)} · {monthsLabel(months, lang)}
           </p>
           <span className="mt-3 inline-flex items-center gap-1 text-xs font-bold text-forest-700">
             {t('guides.open')} <ChevronRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden />

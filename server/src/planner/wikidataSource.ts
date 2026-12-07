@@ -1,5 +1,6 @@
 import type { ProviderFetcher } from '../providers/fetcher.js'
 import { searchIds } from '../services/landmarks.js'
+import { fillMissingImages, slimImage } from '../services/photoFill.js'
 import { commonsCredits, fileNameFromWikidataUrl, parseWktPoint, sparql, toCommonsImage, zhSimplifiedTitles } from '../services/wikimedia.js'
 import type { Credit } from '../services/wikimedia.js'
 import { isUsableImageFile } from '../services/landmarks.js'
@@ -34,7 +35,29 @@ export async function fetchCandidates(fetcher: ProviderFetcher, input: PlanInput
   // look further out before giving up, rather than leaving the days empty.
   if (ids.size < WIDEN_BELOW && radius < WIDE_KM) await search(WIDE_KM)
   if (ids.size === 0) return []
-  return describe(fetcher, [...ids], input.destination.latlng)
+  return dedupeNearby(await describe(fetcher, [...ids], input.destination.latlng))
+}
+
+/**
+ * Wikidata sometimes has two items for one building ("Lebuh Aceh Mosque" and "Acheh Mosque", 20 m
+ * apart). Places of the same kind within 80 m count as one; the better-known item stays.
+ */
+export function dedupeNearby(list: Candidate[]): Candidate[] {
+  const sorted = [...list].sort((a, b) => b.sitelinks - a.sitelinks)
+  const kept: Candidate[] = []
+  for (const c of sorted) {
+    const twin = kept.find((k) => !k.mealOnly && !c.mealOnly && haversineKm(k.latlng, c.latlng) <= 0.08 && k.typeIds.some((t) => c.typeIds.includes(t)))
+    if (!twin) kept.push(c)
+  }
+  const keep = new Set(kept)
+  return list.filter((c) => keep.has(c))
+}
+
+/** Branches of international chains, recognised by name (Wikidata often lists them without a brand). */
+const CHAINS = /^(mcdonald|starbucks|kfc\b|kentucky fried|burger king|subway\b|pizza hut|domino'?s|kenny rogers|texas chicken|marrybrown|a&w\b|tim hortons|dunkin|krispy kreme|the coffee bean|coffee bean|baskin|costa coffee|nando'?s|wendy'?s|taco bell|popeyes|carl'?s jr|hard rock cafe|sushi king|secret recipe|old town white coffee|oldtown|tealive|chatime|family ?mart|7-eleven)/i
+
+export function isChainOutlet(name: string | null): boolean {
+  return !!name && (CHAINS.test(name.trim()) || /®/.test(name))
 }
 
 export async function describe(fetcher: ProviderFetcher, qids: string[], centre: [number, number]): Promise<Candidate[]> {
@@ -46,7 +69,7 @@ SELECT ?i (SAMPLE(?sl) AS ?sitelinks) (GROUP_CONCAT(DISTINCT ?t; separator=" ") 
        (SAMPLE(?img) AS ?image) (SAMPLE(?web) AS ?website) (SAMPLE(?addr) AS ?address)
        (SAMPLE(?en) AS ?nameEn) (SAMPLE(?zhHans) AS ?nameZhHans) (SAMPLE(?zhCn) AS ?nameZhCn)
        (SAMPLE(?dEn) AS ?descEn) (SAMPLE(?dZh) AS ?descZh) (SAMPLE(?wEn) AS ?wikiEn) (SAMPLE(?wZh) AS ?wikiZh)
-       (SAMPLE(?whsFlag) AS ?whs) (SAMPLE(?disFlag) AS ?dis)
+       (SAMPLE(?whsFlag) AS ?whs) (SAMPLE(?disFlag) AS ?dis) (SAMPLE(?chainFlag) AS ?chain)
 WHERE {
   VALUES ?i { ${chunk.map((q) => `wd:${q}`).join(' ')} }
   ?i wikibase:sitelinks ?sl .
@@ -64,6 +87,7 @@ WHERE {
   OPTIONAL { ?wZh schema:about ?i ; schema:isPartOf <https://zh.wikipedia.org/> }
   BIND(EXISTS { ?i wdt:P1435 wd:Q9259 } AS ?whsFlag)
   BIND(EXISTS { ?i wdt:P576 [] } || EXISTS { ?i wdt:P5817 wd:Q56556915 } || EXISTS { ?i wdt:P793 wd:Q331483 } AS ?disFlag)
+  BIND(EXISTS { ?i wdt:P1716 [] } || EXISTS { ?i wdt:P749 [] } AS ?chainFlag)
 }
 GROUP BY ?i`
     const { rows } = await sparql(fetcher, query)
@@ -76,6 +100,8 @@ GROUP BY ?i`
       const cls = classify(typeIds)
       if (!cls.known) continue
       const nameEn = r.nameEn?.value ?? null
+      // Chain outlets (a McDonald's or Starbucks branch) are not what a traveller looks for in a city's food.
+      if (cls.mealOnly && (r.chain?.value === 'true' || isChainOutlet(nameEn))) continue
       // Simplified Chinese only: the bare "zh" label is often Traditional; without a Simplified name, English is used.
       const nameZh = r.nameZhHans?.value ?? r.nameZhCn?.value ?? null
       if (!nameEn && !nameZh) continue
@@ -119,23 +145,29 @@ GROUP BY ?i`
 export async function attachImages(fetcher: ProviderFetcher, candidates: Candidate[], ids: Iterable<string>): Promise<void> {
   const want = new Set(ids)
   const pending = candidates.filter((c) => want.has(c.id) && c.image && !c.image.url)
-  if (pending.length === 0) return
-  let credits: Map<string, Credit>
-  try {
-    credits = await commonsCredits(fetcher, pending.map((c) => c.image!.file))
-  } catch {
-    // Without credits we cannot show the attribution the licence requires, so the photo is not shown.
-    for (const c of pending) c.image = null
-    return
-  }
-  for (const c of pending) {
-    const credit = credits.get(c.image!.file)
-    if (!credit) {
-      c.image = null
-      continue
+  if (pending.length) {
+    let credits: Map<string, Credit> | null = null
+    try {
+      credits = await commonsCredits(fetcher, pending.map((c) => c.image!.file))
+    } catch {
+      credits = null
     }
-    const img = toCommonsImage(c.image!.file, credits, 500)
-    const out: CandidateImage = { file: img.file, url: img.url, author: img.author, licence: img.licence, licenceUrl: img.licenceUrl, sourceUrl: img.sourceUrl }
-    c.image = out
+    for (const c of pending) {
+      // Without credits we cannot show the attribution the licence requires, so the photo is not shown.
+      if (!credits || !credits.get(c.image!.file)) {
+        c.image = null
+        continue
+      }
+      const img = toCommonsImage(c.image!.file, credits, 500)
+      c.image = { file: img.file, url: img.url, author: img.author, licence: img.licence, licenceUrl: img.licenceUrl, sourceUrl: img.sourceUrl }
+    }
   }
+  // Places with no photo of their own: a real photo of them on Commons, or one taken right next to them.
+  // (Geoapify restaurants are not looked up here — they have no Wikidata item.)
+  await fillMissingImages(
+    fetcher,
+    candidates.filter((c) => want.has(c.id) && (c.source ?? 'wikidata') === 'wikidata'),
+    (c) => ({ qid: c.id, names: [c.name.en], coords: c.latlng, nearbyRadius: 300 }),
+    slimImage,
+  )
 }

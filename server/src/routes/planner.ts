@@ -3,7 +3,8 @@ import type { Context } from 'hono'
 import { z } from 'zod'
 import type { AppContext } from '../context.js'
 import { AppError } from '../lib/errors.js'
-import { applyPlan, createPlan, deletePlan, editPlan, getPlan, listPlans, regenerateDay } from '../planner/service.js'
+import { applyPlan, createPlan, deletePlan, editPlan, getPlan, listPlans, regenerateDay, requirePlanOwner } from '../planner/service.js'
+import { userOf } from '../lib/session.js'
 import { CATEGORIES } from '../planner/types.js'
 import { lookupPlace, searchCities } from '../services/geocode.js'
 import { itemNames } from '../services/wikimedia.js'
@@ -11,6 +12,7 @@ import { placeNameIn } from '../services/placeName.js'
 import type { CityResult } from '../services/geocode.js'
 import { placeFacts, placePlaces, placeSummary, resolveWikidataPlace } from '../services/placeInfo.js'
 import { placesNear, POI_KINDS } from '../services/geoapify.js'
+import { findPhotos } from '../services/photoFill.js'
 import type { PoiKind } from '../services/geoapify.js'
 import { aiPicks } from '../services/aiPicks.js'
 import { routeBetween, ROUTE_MODES } from '../services/routing.js'
@@ -110,7 +112,17 @@ export function geoRoutes(ctx: AppContext) {
     } catch {
       summary = null
     }
-    return c.json({ place, facts, factsError, summary })
+    // No photo of its own on Wikidata: a real Commons photo of the place, or one taken in its centre.
+    let photo = null
+    if (!facts?.image) {
+      const [p] = await findPhotos(
+        ctx.fetcher,
+        [{ qid: place.wikidataId, names: [place.name], coords: place.latlng, nearbyRadius: Math.min(3000, Math.max(300, (place.radiusKm ?? 2) * 300)) }],
+        960,
+      )
+      photo = p
+    }
+    return c.json({ place, facts, factsError, summary, photo })
   })
 
   /** Best-known real places around it (Wikidata). Slow the first time for a city — the page loads it separately. */
@@ -290,13 +302,23 @@ export function geoRoutes(ctx: AppContext) {
 export function plannerRoutes(ctx: AppContext) {
   const r = new Hono()
 
-  r.get('/plans', (c) => c.json({ plans: listPlans(ctx.db) }))
+  // Plans are personal: someone else's plan is "not found".
+  r.use('/plans/:id/*', async (c, next) => {
+    requirePlanOwner(ctx.db, c.req.param('id')!, userOf(c).id)
+    await next()
+  })
+  r.use('/plans/:id', async (c, next) => {
+    requirePlanOwner(ctx.db, c.req.param('id')!, userOf(c).id)
+    await next()
+  })
+
+  r.get('/plans', (c) => c.json({ plans: listPlans(ctx.db, userOf(c).id) }))
 
   r.post('/plans', async (c) => {
     const input = await parse(c, planInput)
     ctx.landmarkJob.yieldFor(120_000)
     try {
-      return c.json(await createPlan(ctx.db, ctx.fetcher, input), 201)
+      return c.json(await createPlan(ctx.db, ctx.fetcher, input, { userId: userOf(c).id }), 201)
     } finally {
       ctx.landmarkJob.resume()
     }
@@ -322,7 +344,7 @@ export function plannerRoutes(ctx: AppContext) {
 
   r.post('/plans/:id/apply', async (c) => {
     const body = await parse(c, z.object({ lang: z.enum(['zh', 'en']), name: z.string().max(120).optional() }))
-    return c.json(applyPlan(ctx.db, c.req.param('id'), body), 201)
+    return c.json(applyPlan(ctx.db, c.req.param('id'), { ...body, userId: userOf(c).id }), 201)
   })
 
 

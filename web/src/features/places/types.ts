@@ -27,7 +27,8 @@ export type PlaceFacts = {
   image: (CommonsImageData & { title?: string | null }) | null
 }
 
-export type PlaceDetail = { place: GeoPlace; facts: PlaceFacts | null; factsError: boolean; summary: WikiSummary | null }
+/** photo: a found Commons photo when the place has none of its own (facts.image). */
+export type PlaceDetail = { place: GeoPlace; facts: PlaceFacts | null; factsError: boolean; summary: WikiSummary | null; photo?: CommonsImageData | null }
 export type PlacePlaces = { attractions: Place[]; food: Place[]; total: number }
 
 export type PoiKind = 'food' | 'cafe' | 'stay' | 'sights'

@@ -86,7 +86,7 @@ export async function placePlaces(fetcher: ProviderFetcher, place: CityResult): 
   const food = byScore(all.filter((c) => c.mealOnly || c.categories.includes('food')))
     .filter((c) => !attractions.includes(c))
     .slice(0, 12)
-  await attachImages(fetcher, all, attractions.map((c) => c.id))
+  await attachImages(fetcher, all, [...attractions, ...food].map((c) => c.id))
   return { attractions, food, total: all.length }
 }
 

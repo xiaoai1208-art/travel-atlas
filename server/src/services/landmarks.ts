@@ -1,6 +1,7 @@
 import type { DB } from '../db/index.js'
 import type { ProviderFetcher } from '../providers/fetcher.js'
 import type { LandmarkMapping } from '../data/landmarkMap.js'
+import { findPhotos } from './photoFill.js'
 import { commonsCredits, fileNameFromWikidataUrl, itemNames, sparql, toCommonsImage } from './wikimedia.js'
 import type { CommonsImage } from './wikimedia.js'
 
@@ -216,17 +217,92 @@ const longSide = (img: CommonsImage) => Math.max(img.width ?? 0, img.height ?? 0
 
 /**
  * Best photo of an item: usable file type, licence present, at least `minLongSide` px on its long side.
- * Among those, the highest resolution wins (orientation is handled by the adaptive display, not here).
+ * Among those, the highest resolution wins (or the given order, for ranked Commons results);
+ * with `mustFitCard`, only photos close to the 16:9 card shape count.
  */
-async function pickImage(fetcher: ProviderFetcher, files: string[], minLongSide: number): Promise<CommonsImage | null> {
-  const usable = files.filter(isUsableImageFile)
+async function pickImage(fetcher: ProviderFetcher, files: string[], minLongSide: number, mustFitCard = false, keepOrder = false): Promise<CommonsImage | null> {
+  const usable = [...new Set(files)].filter(isUsableImageFile)
   if (usable.length === 0) return null
   const credits = await commonsCredits(fetcher, usable)
   const candidates = usable
     .map((f) => toCommonsImage(f, credits, 960))
-    .filter((img) => credits.has(img.file) && img.licence && longSide(img) >= minLongSide)
-    .sort((a, b) => longSide(b) - longSide(a))
+    .filter((img) => credits.has(img.file) && img.licence && longSide(img) >= minLongSide && (!mustFitCard || fitsCard(img)))
+  if (!keepOrder) candidates.sort((a, b) => longSide(b) - longSide(a))
   return candidates[0] ?? null
+}
+
+/** Cards are 16:9; a photo within this factor of it fills the card with only a light crop. */
+export const CARD_RATIO = 16 / 9
+const CARD_FIT = 1.25
+export function fitsCard(img: Pick<CommonsImage, 'width' | 'height'>): boolean {
+  if (!img.width || !img.height) return false
+  const r = img.width / img.height
+  return (r > CARD_RATIO ? r / CARD_RATIO : CARD_RATIO / r) <= CARD_FIT
+}
+
+/** Things that "depict" a landmark without being a photo of it: money, stamps, maps, artworks, scans. */
+const NOT_A_PHOTO = /banknote|bank note|£|\$|€|coin|stamp|obverse|reverse|map\b|plan\b|painting|drawing|engraving|lithograph|illustration|postcard|book|page \d|scan|poster|diagram|aerial view.*\d{4}\)|\b1[0-8]\d\d\b/i
+
+const CLOSE_UP = /interior|inside|innen|detail|inscription|ceiling|altar|fresco|mosaic|organ\b|nave|choir|exhibit|portrait|statue of|close-?up|macro/i
+const NOT_THE_PLACE = /bird|roller|heron|stork|eagle|tree|flower|insect|butterfl|lizard|elephant|lion|giraffe|zebra|rhino|monkey|visit|president|minister|people|crowd|wedding|festival|concert|parade/i
+
+type CommonsHit = { title: string; index: number; imageinfo?: Array<{ width?: number; height?: number }> }
+
+/**
+ * Landscape photos of a landmark from Wikimedia Commons ("depicts" = the item), for when its main
+ * Wikidata photo is the wrong shape for a card (a tall tower, a portrait shot). Ordered by how
+ * clearly they are about the landmark: file name naming it, then rated Quality Images, then the rest.
+ */
+async function landscapePhotosOf(fetcher: ProviderFetcher, it: Pick<ItemInfo, 'qid' | 'nameEn'>, minLongSide: number): Promise<string[]> {
+  const search = async (extra: string): Promise<CommonsHit[]> => {
+    // JPEG = photographs; PNG / TIFF on Commons are mostly scans and drawings.
+    const q = `haswbstatement:P180=${it.qid} filemime:image/jpeg filew:>${minLongSide - 1} ${extra}`.trim()
+    const url =
+      'https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=30&prop=imageinfo&iiprop=size' +
+      `&gsrsearch=${encodeURIComponent(q)}`
+    try {
+      const { data } = await fetcher.fetchJson<{ query?: { pages?: Record<string, CommonsHit> } }>('wikimedia_commons', { url, ttlSeconds: 30 * 86_400 })
+      return Object.values(data.query?.pages ?? {}).sort((a, b) => a.index - b.index)
+    } catch {
+      return []
+    }
+  }
+  const quality = await search('hastemplate:QualityImage')
+  const any = await search('')
+  const qualityTitles = new Set(quality.map((h) => h.title))
+  const words = (it.nameEn ?? '')
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w.length > 3)
+  const names = (title: string) => words.length > 0 && words.every((w) => title.toLowerCase().includes(w))
+  const seen = new Set<string>()
+  return [...quality, ...any]
+    .filter((h) => {
+      if (seen.has(h.title)) return false
+      seen.add(h.title)
+      const i = h.imageinfo?.[0]
+      return !!i && fitsCard({ width: i.width ?? null, height: i.height ?? null })
+    })
+    .map((h) => ({
+      file: h.title.replace(/^File:/, ''),
+      // A card should show the place itself: interiors, details, wildlife and people shots rank lower.
+      score: (names(h.title) ? 2 : 0) + (qualityTitles.has(h.title) ? 1 : 0) - (CLOSE_UP.test(h.title) ? 2 : 0) - (NOT_THE_PLACE.test(h.title) ? 1 : 0),
+      index: h.index,
+    }))
+    .filter((h) => isUsableImageFile(h.file) && !NOT_A_PHOTO.test(h.file))
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .map((h) => h.file)
+}
+
+/**
+ * A photo of this landmark that fits a card: its own Wikidata photo when that is already the right
+ * shape, else the best landscape photo of it on Commons. null when neither exists.
+ */
+async function cardPhotoOf(fetcher: ProviderFetcher, it: ItemInfo, minLongSide: number, preferred?: string): Promise<CommonsImage | null> {
+  const own = await pickImage(fetcher, preferred ? [preferred, ...it.images] : it.images, minLongSide, true)
+  if (own) return own
+  const files = (await landscapePhotosOf(fetcher, it, minLongSide)).slice(0, 8)
+  return pickImage(fetcher, files, minLongSide, true, true)
 }
 
 const ref = (it: ItemInfo): LandmarkRef => ({ qid: it.qid, nameEn: it.nameEn, nameZh: it.nameZh })
@@ -258,7 +334,21 @@ export async function buildProfile(fetcher: ProviderFetcher, subject: Subject, m
     const ids = [mapping.primary, ...(mapping.secondary ?? [])]
     const info = await describeItems(fetcher, ids)
     const ordered = ids.map((q) => info.get(q)).filter((x): x is ItemInfo => !!x)
-    // Primary landmark at hero resolution; else the next curated landmark; else the primary at a lower (but still usable) resolution.
+    // A photo that fills the card: the primary landmark's, else the next curated landmark's.
+    for (const it of ordered) {
+      const image = await cardPhotoOf(fetcher, it, HERO_MIN_LONG_SIDE, it.qid === mapping.primary ? mapping.image : undefined)
+      if (!image) continue
+      return {
+        ...base,
+        status: 'curated',
+        method: it.qid === mapping.primary ? 'curated-map' : 'curated-map (secondary landmark: primary had no photo that fits a card)',
+        note: mapping.note ?? '',
+        primary: ref(it),
+        secondary: ordered.filter((x) => x.qid !== it.qid).map(ref),
+        image,
+      }
+    }
+    // Otherwise as before: primary landmark at hero resolution; else the next curated landmark; else the primary at a lower (but still usable) resolution.
     const attempts: Array<[ItemInfo, number]> = [...ordered.map((it): [ItemInfo, number] => [it, HERO_MIN_LONG_SIDE]), ...ordered.slice(0, 1).map((it): [ItemInfo, number] => [it, ABSOLUTE_MIN_LONG_SIDE])]
     for (const [it, min] of attempts) {
       const files = it.qid === mapping.primary && mapping.image ? [mapping.image] : it.images
@@ -283,7 +373,22 @@ export async function buildProfile(fetcher: ProviderFetcher, subject: Subject, m
   const kinds = await classifyTypes(fetcher, [...info.values()].flatMap((i) => i.types))
   const ranked = rankCandidates([...info.values()], kinds, { penaliseMultiCountry: subject.type === 'country' })
 
-  // Try the top few at hero resolution; only if none qualifies, accept the best one above the absolute floor.
+  // A photo that fills the card, from the top three landmarks.
+  for (const [i, it] of ranked.slice(0, 3).entries()) {
+    const image = await cardPhotoOf(fetcher, it, HERO_MIN_LONG_SIDE)
+    if (!image) continue
+    return {
+      ...base,
+      status: 'auto',
+      method: i > 0 ? `wikidata-sitelinks (rank ${i + 1}; higher-ranked had no photo that fits a card)` : 'wikidata-sitelinks',
+      note: `${note}${it.sitelinks} Wikipedia editions.`,
+      primary: ref(it),
+      secondary: ranked.filter((x) => x.qid !== it.qid).slice(0, 4).map(ref),
+      image,
+    }
+  }
+
+  // Otherwise try the top few at hero resolution; only if none qualifies, accept the best one above the absolute floor.
   for (const min of [HERO_MIN_LONG_SIDE, ABSOLUTE_MIN_LONG_SIDE]) {
     for (const [i, it] of ranked.slice(0, 5).entries()) {
       const image = await pickImage(fetcher, it.images, min)
@@ -301,7 +406,86 @@ export async function buildProfile(fetcher: ProviderFetcher, subject: Subject, m
     }
   }
 
+  // No landmark photo at all: a real photo that still represents the place, never left empty.
+  const area = await areaPhoto(fetcher, subject, ranked.slice(0, 5))
+  if (area) {
+    return {
+      ...base,
+      status: 'auto',
+      method: area.method,
+      note: `${note}No landmark with a usable licensed photo; ${area.method}.`,
+      primary: area.primary,
+      secondary: ranked.filter((x) => x.qid !== area.primary?.qid).slice(0, 4).map(ref),
+      image: area.image,
+    }
+  }
+
   return { ...base, status: 'none', method: 'no-suitable-image', note: `${note}No landmark with a usable licensed photo found.`, primary: null, secondary: [], image: null }
+}
+
+/**
+ * Last resort when no landmark has a photo: for a country, its capital's own photo; then a Commons
+ * photo showing one of the top landmarks; for a city, a photo taken in its centre.
+ */
+async function areaPhoto(fetcher: ProviderFetcher, subject: Subject, top: ItemInfo[]): Promise<{ method: string; primary: LandmarkRef | null; image: CommonsImage } | null> {
+  if (subject.type === 'country') {
+    try {
+      const { rows } = await sparql(
+        fetcher,
+        `SELECT ?cap ?img ?en ?zh WHERE {
+  wd:${subject.countryQid} wdt:P36 ?cap . ?cap wdt:P18 ?img .
+  OPTIONAL { ?cap rdfs:label ?en FILTER(LANG(?en) = "en") }
+  OPTIONAL { ?cap rdfs:label ?zh FILTER(LANG(?zh) = "zh-hans") }
+} LIMIT 5`,
+      )
+      for (const r of rows) {
+        const image = await pickImage(fetcher, [fileNameFromWikidataUrl(r.img!.value)], ABSOLUTE_MIN_LONG_SIDE)
+        if (image) return { method: 'capital-photo (no landmark photo)', primary: { qid: qidOf(r.cap!.value), nameEn: r.en?.value ?? null, nameZh: r.zh?.value ?? null }, image }
+      }
+    } catch {
+      // fall through
+    }
+  }
+  const photos = await findPhotos(
+    fetcher,
+    top.map((it) => ({ qid: it.qid, names: [it.nameEn], noNearby: true })),
+    960,
+  )
+  const i = photos.findIndex(Boolean)
+  if (i >= 0) return { method: `commons-${photos[i]!.via} photo of the landmark`, primary: ref(top[i]), image: photos[i]! }
+  // Territories without a capital or landmark photos (Antarctica, Bouvet Island, Tokelau …): the
+  // territory's own photo, a Commons photo showing it, or one taken there.
+  if (subject.type === 'country') {
+    try {
+      const { rows } = await sparql(
+        fetcher,
+        `SELECT ?img ?coord ?en WHERE {
+  OPTIONAL { wd:${subject.countryQid} wdt:P18 ?img }
+  OPTIONAL { wd:${subject.countryQid} wdt:P625 ?coord }
+  OPTIONAL { wd:${subject.countryQid} rdfs:label ?en FILTER(LANG(?en) = "en") }
+} LIMIT 5`,
+      )
+      for (const r of rows) {
+        if (!r.img?.value) continue
+        const image = await pickImage(fetcher, [fileNameFromWikidataUrl(r.img.value)], ABSOLUTE_MIN_LONG_SIDE)
+        if (image) return { method: 'photo of the territory itself', primary: null, image }
+      }
+      const m = rows.find((r) => r.coord?.value)?.coord!.value.match(/Point\(([-\d.]+) ([-\d.]+)\)/)
+      const [p] = await findPhotos(
+        fetcher,
+        [{ qid: subject.countryQid, names: [rows[0]?.en?.value], coords: m ? [Number(m[2]), Number(m[1])] : null, nearbyRadius: 10_000 }],
+        960,
+      )
+      if (p) return { method: `commons-${p.via} photo of the territory`, primary: null, image: p }
+    } catch {
+      // fall through
+    }
+  }
+  if (subject.type === 'city') {
+    const [p] = await findPhotos(fetcher, [{ coords: subject.latlng, nearbyRadius: 1500 }], 960)
+    if (p) return { method: 'photo taken in the city centre', primary: null, image: p }
+  }
+  return null
 }
 
 // ---------- persistence ----------

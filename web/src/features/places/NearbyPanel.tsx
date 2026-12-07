@@ -9,7 +9,7 @@ import { useI18n } from '../../i18n/I18nProvider'
 import { useAssistantStatus } from '../assistant/queries'
 import type { Place } from '../planner/types'
 import { PlaceLinks, descOf, nameOf } from './PlaceCards'
-import { cuisineLabel, poiType, readableHours, reviewsUrl } from './poiLabels'
+import { cuisinesOf, poiType, readableHours, reviewsUrl } from './poiLabels'
 import { useAiPicks, usePois } from './queries'
 import type { PlaceTarget } from './queries'
 import type { AiPicksResult, Poi, PoiKind } from './types'
@@ -32,7 +32,7 @@ function PoiRow({ p, action }: { p: Poi; action?: ReactNode }) {
         )}
         {p.brand && <span className="rounded-full border border-line px-2 py-0.5 text-[10px] text-muted">{t('nearby.chain')}</span>}
       </div>
-      {p.cuisine.length > 0 && <div className="mt-0.5 text-[11px] text-ink-soft">{p.cuisine.slice(0, 4).map((c) => cuisineLabel(c, lang)).join(' · ')}</div>}
+      {cuisinesOf(p.cuisine, lang) && <div className="mt-0.5 text-[11px] text-ink-soft">{cuisinesOf(p.cuisine, lang)}</div>}
       <div className="mt-1 space-y-0.5 text-[11px] text-muted">
         <div className="flex items-start gap-1">
           <MapPin className="mt-0.5 size-3 shrink-0" aria-hidden />

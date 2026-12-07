@@ -120,3 +120,14 @@ test('an overloaded model falls back to the next free model', async () => {
   const r2 = await sendMessage(allBusy, c2.id, '你好', 'zh')
   assert.match(r2.messages.at(-1)!.text, /太忙/)
 })
+
+test('a start date is only kept when the traveller said something about when', async () => {
+  const { mentionsDate } = await import('../src/assistant/service.ts')
+  assert.equal(mentionsDate('槟城3天，预算1500马币，喜欢历史和小吃'), false)
+  assert.equal(mentionsDate('I want 5 days in Japan with 2 people'), false)
+  assert.equal(mentionsDate('12月20日去日本玩6天'), true)
+  assert.equal(mentionsDate('下周末去槟城'), true)
+  assert.equal(mentionsDate('明天出发'), true)
+  assert.equal(mentionsDate('Seoul in January'), true)
+  assert.equal(mentionsDate('from 2027-03-04'), true)
+})

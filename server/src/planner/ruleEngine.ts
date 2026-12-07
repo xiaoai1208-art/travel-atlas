@@ -495,16 +495,23 @@ function fillDay(
   const rule = PACE_RULES[input.pace]
   let day = [...visits]
   if (day.length === 0) return day
-  for (let guard = 0; guard < rule.perDay + 2; guard++) {
+  for (let guard = 0; guard < rule.perDay + 4; guard++) {
     const trial = scheduleDay(day, input.pace, food, new Set(usedFood), true, undefined, undefined, limits)
     const lastVisit = [...trial.items].reverse().find((i) => i.kind === 'visit') as VisitItem | undefined
     if (!lastVisit) break
     const [h, m] = lastVisit.end.split(':').map(Number)
     const freeMin = rule.latestEnd - (h * 60 + m) - rule.buffer
-    if (freeMin < 45 || day.length >= rule.perDay) break
+    // perDay is the usual number of places; short visits (45-minute temples) leave whole afternoons
+    // empty, so a day keeps filling while there is real time left, up to two extra places.
+    const extra = day.length >= rule.perDay
+    // Extra places only for a real gap (2 h+), never the last few spare places (kept as alternatives),
+    // and on a rainy day only indoor ones.
+    if (freeMin < 45 || day.length >= rule.perDay + 2 || (extra && freeMin < 120)) break
+    if (extra && pool.filter((c) => !taken.has(c.id) && !c.mealOnly).length <= 4) break
     const near = (c: Candidate) => Math.min(...day.map((v) => haversineKm(v.latlng, c.latlng)))
     const options = pool
       .filter((c) => !taken.has(c.id) && c.visitMin <= freeMin && near(c) <= FILL_RADIUS_KM)
+      .filter((c) => !extra || !preferIndoor || c.indoor)
       .filter((c) => input.preferences.length === 0 || c.categories.some((x) => input.preferences.includes(x)))
       .map((c) => ({ c, v: scoreCandidate(c, input) * (1 - near(c) / (FILL_RADIUS_KM + 0.5)) * (preferIndoor && c.indoor ? 1.6 : 1) }))
       .sort((a, b) => b.v - a.v)

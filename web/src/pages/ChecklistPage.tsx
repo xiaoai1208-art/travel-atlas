@@ -6,6 +6,7 @@ import { PageHeader } from '../components/ui/PageHeader'
 import { EmptyState, ErrorState, LoadingState } from '../components/ui/States'
 import { ChecklistView } from '../features/checklist/ChecklistView'
 import { TripPicker, useSelectedTrip } from '../features/trips/TripPicker'
+import { ReadOnly } from '../components/ui/ReadOnly'
 import { useI18n } from '../i18n/I18nProvider'
 
 export function ChecklistPage() {
@@ -27,7 +28,9 @@ export function ChecklistPage() {
           <div className="mb-5">
             <TripPicker trips={trips.data} value={selected.id} onChange={select} />
           </div>
-          <ChecklistView key={selected.id} tripId={selected.id} />
+          <ReadOnly when={selected.role === 'viewer'}>
+            <ChecklistView key={selected.id} tripId={selected.id} />
+          </ReadOnly>
         </>
       )}
     </Container>

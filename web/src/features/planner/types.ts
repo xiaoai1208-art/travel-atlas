@@ -31,7 +31,7 @@ export type PlanInput = {
   segments?: Array<{ destination: Destination; startDate: string; endDate: string }>
 }
 
-export type PlaceImage = { file: string; url: string; author: string | null; licence: string | null; licenceUrl: string | null; sourceUrl: string }
+export type PlaceImage = { file: string; url: string; author: string | null; licence: string | null; licenceUrl: string | null; sourceUrl: string; via?: 'depicts' | 'category' | 'search' | 'nearby'; distanceM?: number }
 
 export type Place = {
   id: string

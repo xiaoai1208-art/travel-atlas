@@ -1,6 +1,6 @@
 # Travel Atlas — Development Checklist
 
-Last updated: 2026-12-01 (planner done)
+Last updated: 2026-12-07 (accounts and shared trips)
 
 Rule: **functionality first, visual refinement last.** A feature is ✅ only when it has been run and checked
 (unit tests and/or in the browser). Features that already work are not reworked unless a bug is found.
@@ -138,9 +138,11 @@ Legend: ✅ done & tested · 🟡 implemented, not fully tested · 🟠 partiall
 ### Personal travel archive
 - ⬜ Memories with photo upload, journal, ratings; completed trips; countries visited
 
-### Accounts and collaboration (agreed to keep; scheduled after core features)
-- ⬜ Email login, invite companions, owner / editor / viewer roles
-
+### Accounts — 🟡 built 2026-12-07; the owner signed up in the browser
+- 🟡 Sign up / sign in / sign out / reset password (link printed in the server terminal — no e-mail) / change password; scrypt passwords, httpOnly SameSite=Lax session cookie (30 days, only a hash stored), sign-in rate limit, requests from other websites refused (Origin check)
+- ✅ The first account is the administrator and takes over every trip, plan, conversation and memory saved before accounts (and countries visited)
+- 🟡 Everything except the welcome page and the sign-in pages needs an account; trips, plans, conversations, memories / photos and the archive belong to one person; backups and landmark tools are administrator-only
+- 🟡 Shared trips with invite links (no e-mail) — owner / editor / viewer; e-mail invitations dropped at the owner's request
 ---
 
 ## 2. Priority order for the remaining work
@@ -155,7 +157,7 @@ Legend: ✅ done & tested · 🟡 implemented, not fully tested · 🟠 partiall
 8. ✅ **PDF handbook** — done 2026-12-03 (hub, essentials page, forecast, page numbers, zh/en).
 8b. ✅ **Destination guides** — done 2026-12-03.
 9. ✅ **Travel archive** — done 2026-12-01.
-10. **Login & collaboration.**
+10. 🟡 **Login** — built 2026-12-07 (collaboration by e-mail dropped).
 
 ---
 
@@ -175,6 +177,16 @@ Legend: ✅ done & tested · 🟡 implemented, not fully tested · 🟠 partiall
 
 ## Change log
 
+- 2026-12-07 — Shared trips back, with invite links instead of e-mail (migration 8: link_token + uses on trip_invites). Owner makes a "can edit" or "can view" link (14 days, works for several people, can be renewed or turned off), copy / WhatsApp / system share; the invite page works before signing in, signing up from it needs no sign-up code and joins the trip. Members list, change roles, remove, leave; read-only workspace / budget / checklist for viewers; shared badge on trip cards.
+
+- 2026-12-07 — Ready to put online for free (no credit card): the server now also serves the built web app (one program, one port 8787), basic security headers, optional SIGNUP_CODE for sign-up, `start-travel-atlas.bat` (build → ngrok tunnel → server with auto-restart), README section "放到网上" (ngrok free account with a fixed dev domain). Hosting options checked: Cloudflare Pages / Vercel / Netlify host only static pages; Render free loses the database; Cloudflare Workers free has a 10 ms CPU and 50 sub-request limit; Oracle / Fly need a card.
+
+- 2026-12-07 — Second QA round (as a new user, zh / en, desktop / phone). Photos: every place / dish / city / country without its own photo now gets a real Commons photo (depicts → Commons category → file name → taken nearby, labelled "约 N 米外拍摄"); 241 → 250 countries pending rebuild of the last 9 territories; portrait landmark photos rebuilt once for landscape ones. Planner: start date never guessed (asks when the traveller gave none), empty afternoons filled with up to two extra nearby places, churches / mosques / temple halls count as indoor on rainy days, duplicate Wikidata items for one building merged, chain outlets (McDonald's, Starbucks …) left out of food. Text: descriptions and cuisine tags only in the page's language, English plurals ("1 person"), clearer "步行前往 · 停留 45 分钟", localized delete prompts, consistent date ranges. Phone: itinerary buttons on their own row, plan photos visible. Accounts: delete account (password, removes own trips / plans / memories / photos; administrator role passes on); 数据与备份 link hidden for non-administrators.
+
+- 2026-12-07 — E-mail invitations removed at the owner's request: no share dialog, invitation page, SMTP settings or e-mail sending; password reset links are printed in the server terminal. Fixed sign-up being refused through the Vite dev proxy (Host vs Origin).
+- 2026-12-07 — Accounts and shared trips. Migration 7: users, sessions, trip_members, trip_invites, password_resets, owners on plans / conversations / memories. Sign-up / sign-in / reset / account pages, user menu, welcome page when signed out, sign-in wall on every other page and API. Trip "共享" dialog: invite by e-mail as editor or viewer, pending invitations (re-send / withdraw), change roles, remove people, leave. Read-only workspace, budget and checklist for viewers; shared badge on trip cards; 数据与备份 for the administrator only. Restoring a backup gives ownerless rows to the administrator. `.env.example`: APP_URL, SIGNUP (open / invite), SMTP_*. Server tests +18 (accounts, invitations, roles, archive scoping, SMTP message, HTTP layer).
+
+- 2026-12-04 — Card photos: landmark photos are chosen to fit the 16:9 card — the landmark's own photo when it already fits, else the best landscape JPEG of the same landmark on Commons ("depicts" = the item; titles naming it and Quality Images first; interiors, details, wildlife, people, banknotes, maps and artworks pushed down or excluded), else the next landmark. Rebuilt 110 countries: 209 of 227 with a photo now fit (was 117). Curated NL (Kinderdijk windmills), VI (Trunk Bay), SB (Marovo Lagoon), PR (El Morro). A rebuild that fails now keeps the previous photo. Food: products are no longer "dishes" (anything with a manufacturer / owner / brand, or typed brand / product / company) and logo / packaging photos are dropped — the UAE's only Wikidata "dish" was a bottled-water brand, so it now shows that none are recorded. Pinterest not used: no free API for this, mostly unlicensed reposts.
 - 2026-12-03 — QA pass and fixes. Batch 1: planner meal / break placeholders are labelled "规划生成" (migration 6 fixes saved ones), place chips read "来源：Wikidata"; country names corrected (多米尼克 vs 多米尼加, 法属 / 荷属圣马丁, no Traditional characters — test added); landmark names looked up fresh as Simplified Chinese (or English, incl. Wikidata "mul" labels) so no Traditional names show; hotel / gulf / sea / trail landmarks denied and MO, EE, LU, SI, JE curated. Batch 2: multi-city plans open each new city with the real drive (Geoapify route, e.g. Reykjavík → Höfn 5 h 8 min, 444 km) or a half-day flight; sunrise / sunset from the NOAA equations — parks, nature and ruins only in daylight, churches / museums before sunrise and after sunset; small towns search 50 km when sparse; empty-city days explained; saved trips show sunrise / sunset per day, warn on out-of-order / overlapping / untimed / dark outdoor stops and offer "按当前顺序重排时间"; places added from Sights / Food get a time before dinner. AI summary must say the budget was not checked (no prices). Batch 3: real-date / real-time validation on the API; overview shows spent / remaining; readable date ranges; home shows the next trip and no unbuilt collaboration claim; trip names translated in memories / pickers; checklist starter items follow the language and skip passport / visa / adapter for domestic trips; Thai-script restaurant names use OSM's English name; recent plans fold repeats and past dates. Server tests +7 (daylight, transfers, Simplified country names).
 - 2026-12-03 — Destination guides: `/guides` (your upcoming destinations by city + months, country search, any city via Nominatim) and `/guides/:code?place&lat&lng&months` — essentials from Wikidata (emergency numbers with their use, plug types by IEC letter, voltage/Hz, driving side with historical statements dropped, calling code), currency + Frankfurter rate, local time from Open-Meteo's IANA zone; "when to go" chart from 3 years of ERA5 daily observations (high/low, rainy days, daylight per month); tips derived only from those numbers, one-click into a trip checklist; city guides; intro, sights, dishes, weather, your trips. Trip 目的地指南 tab uses the same sections. Endpoints `/api/countries/:code/essentials`, `/api/climate`, `/api/weather?days=`. Tested IS / MY / JP / IE / US / TH, desktop + 375 px; server tests +3.
 - 2026-12-03 — Handbook: `/handbook` hub, 出行须知 page, per-day forecast, page numbers, print language toggle. Tested on the George Town (zh) and Reykjavík (en) handbooks.

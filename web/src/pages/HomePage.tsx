@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { BookOpen, CalendarDays, Camera, ChevronRight, Earth, FileText, Map as MapIcon, MapPin, Wallet, WandSparkles, Sparkles, Compass } from 'lucide-react'
+import { BookOpen, CalendarDays, Camera, ChevronRight, Earth, FileText, LogIn, MapPin, UserPlus, Users, Wallet, WandSparkles, Sparkles, Compass } from 'lucide-react'
 import { CreditLine } from '../components/ui/CommonsImage'
 import { heroImage } from '../content/media'
 import { CountryCard } from '../features/explore/CountryCard'
@@ -15,9 +15,10 @@ import { useTrips } from '../features/trips/queries'
 import { useLocalizedTripText } from '../features/trips/useLocalized'
 import { formatDateRange } from '../lib/format'
 import type { MessageKey } from '../i18n/zh'
+import { useMe } from '../features/auth/queries'
 
 
-function Hero() {
+function Hero({ guest = false }: { guest?: boolean }) {
   const t = useT()
   return (
     <section
@@ -36,12 +37,25 @@ function Hero() {
           <h1 className="mt-5 text-4xl leading-tight font-medium text-white sm:text-[2.75rem]">{t('home.hero.title')}</h1>
           <p className="mt-4 max-w-md text-[15px] leading-relaxed text-white/90">{t('home.hero.subtitle')}</p>
           <div className="mt-7 flex flex-wrap gap-3">
-            <ButtonLink to="/planner" icon={<WandSparkles className="size-4" />}>
-              {t('home.hero.ctaPlan')}
-            </ButtonLink>
-            <ButtonLink to="/explore" variant="glass" icon={<Earth className="size-4" />}>
-              {t('home.hero.ctaExplore')}
-            </ButtonLink>
+            {guest ? (
+              <>
+                <ButtonLink to="/signup" icon={<UserPlus className="size-4" />}>
+                  {t('home.hero.ctaSignup')}
+                </ButtonLink>
+                <ButtonLink to="/login" variant="glass" icon={<LogIn className="size-4" />}>
+                  {t('auth.login.cta')}
+                </ButtonLink>
+              </>
+            ) : (
+              <>
+                <ButtonLink to="/planner" icon={<WandSparkles className="size-4" />}>
+                  {t('home.hero.ctaPlan')}
+                </ButtonLink>
+                <ButtonLink to="/explore" variant="glass" icon={<Earth className="size-4" />}>
+                  {t('home.hero.ctaExplore')}
+                </ButtonLink>
+              </>
+            )}
           </div>
         </div>
       </Container>
@@ -80,7 +94,7 @@ function FeaturedDestinations() {
 const features: Array<{ icon: ReactNode; title: MessageKey; body: MessageKey }> = [
   { icon: <Earth />, title: 'home.feature.explore.title', body: 'home.feature.explore.body' },
   { icon: <WandSparkles />, title: 'home.feature.planner.title', body: 'home.feature.planner.body' },
-  { icon: <MapIcon />, title: 'home.feature.map.title', body: 'home.feature.map.body' },
+  { icon: <Users />, title: 'home.feature.share.title', body: 'home.feature.share.body' },
   { icon: <BookOpen />, title: 'home.feature.guides.title', body: 'home.feature.guides.body' },
   { icon: <Wallet />, title: 'home.feature.budget.title', body: 'home.feature.budget.body' },
   { icon: <Camera />, title: 'home.feature.memories.title', body: 'home.feature.memories.body' },
@@ -183,6 +197,18 @@ function NextTrip() {
 }
 
 export function HomePage() {
+  const me = useMe()
+  if (me.isPending) return null
+  // Signed out: a welcome page (nothing here needs an account or calls the data providers).
+  if (!me.data?.user) {
+    return (
+      <>
+        <Hero guest />
+        <Features />
+        <Steps />
+      </>
+    )
+  }
   return (
     <>
       <Hero />

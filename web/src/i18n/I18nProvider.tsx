@@ -9,6 +9,17 @@ export type Lang = 'zh' | 'en'
 const dictionaries: Record<Lang, Record<MessageKey, string>> = { zh, en }
 const STORAGE_KEY = 'travel-atlas.lang'
 
+/**
+ * {n} is replaced by the value; {n|day|days} picks the singular when n is 1 (English plurals —
+ * Chinese strings simply don't use it).
+ */
+export function interpolate(s: string, vars?: Record<string, string | number>): string {
+  if (!vars) return s
+  let out = s.replace(/\{(\w+)\|([^|}]*)\|([^}]*)\}/g, (m, k: string, one: string, many: string) => (k in vars ? (Number(vars[k]) === 1 ? one : many) : m))
+  for (const [k, v] of Object.entries(vars)) out = out.replaceAll(`{${k}}`, String(v))
+  return out
+}
+
 type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string
 type I18nValue = { lang: Lang; setLang: (lang: Lang) => void; t: Translate }
 
@@ -42,9 +53,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 
   const t = useCallback<Translate>(
     (key, vars) => {
-      let s = dictionaries[lang][key]
-      if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, String(v))
-      return s
+      return interpolate(dictionaries[lang][key], vars)
     },
     [lang],
   )
@@ -71,9 +80,7 @@ export function LangOverride({ lang, children }: { lang: Lang; children: ReactNo
   const outer = useI18n()
   const t = useCallback<Translate>(
     (key, vars) => {
-      let s = dictionaries[lang][key]
-      if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, String(v))
-      return s
+      return interpolate(dictionaries[lang][key], vars)
     },
     [lang],
   )

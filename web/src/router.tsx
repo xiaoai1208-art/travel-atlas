@@ -19,30 +19,47 @@ import { GuidesPage } from './pages/GuidesPage'
 import { GuidePage } from './pages/GuidePage'
 import { HandbooksPage } from './pages/HandbooksPage'
 import { PlanPage } from './pages/PlanPage'
+import { ForgotPasswordPage, LoginPage, ResetPasswordPage, SignupPage } from './pages/AuthPages'
+import { AccountPage } from './pages/AccountPage'
+import { InvitePage } from './pages/InvitePage'
+import { RequireAuth } from './features/auth/RequireAuth'
 
 export const router = createBrowserRouter([
   {
     path: '/',
     element: <AppLayout />,
     children: [
+      // Open to everyone: the home page (a welcome page when signed out), signing in and invite links.
       { index: true, element: <HomePage /> },
-      { path: 'explore', element: <ExplorePage /> },
-      { path: 'explore/country/:code', element: <CountryPage /> },
-      { path: 'explore/place/:osmType/:osmId', element: <PlacePage /> },
-      { path: 'trips', element: <TripsPage /> },
-      { path: 'trips/new', element: <TripNewPage /> },
-      { path: 'trips/:id', element: <TripWorkspacePage /> },
-      { path: 'trips/:id/edit', element: <TripEditPage /> },
-      { path: 'trips/:id/handbook', element: <TripHandbookPage /> },
-      { path: 'planner', element: <PlannerPage /> },
-      { path: 'planner/:id', element: <PlanPage /> },
-      { path: 'guides', element: <GuidesPage /> },
-      { path: 'guides/:code', element: <GuidePage /> },
-      { path: 'budget', element: <BudgetPage /> },
-      { path: 'checklist', element: <ChecklistPage /> },
-      { path: 'memories', element: <MemoriesPage /> },
-      { path: 'handbook', element: <HandbooksPage /> },
-      { path: 'data', element: <DataPage /> },
+      { path: 'login', element: <LoginPage /> },
+      { path: 'signup', element: <SignupPage /> },
+      { path: 'forgot-password', element: <ForgotPasswordPage /> },
+      { path: 'reset-password/:token', element: <ResetPasswordPage /> },
+      { path: 'invite/:token', element: <InvitePage /> },
+      // Everything else needs an account.
+      {
+        element: <RequireAuth />,
+        children: [
+          { path: 'explore', element: <ExplorePage /> },
+          { path: 'explore/country/:code', element: <CountryPage /> },
+          { path: 'explore/place/:osmType/:osmId', element: <PlacePage /> },
+          { path: 'trips', element: <TripsPage /> },
+          { path: 'trips/new', element: <TripNewPage /> },
+          { path: 'trips/:id', element: <TripWorkspacePage /> },
+          { path: 'trips/:id/edit', element: <TripEditPage /> },
+          { path: 'trips/:id/handbook', element: <TripHandbookPage /> },
+          { path: 'planner', element: <PlannerPage /> },
+          { path: 'planner/:id', element: <PlanPage /> },
+          { path: 'guides', element: <GuidesPage /> },
+          { path: 'guides/:code', element: <GuidePage /> },
+          { path: 'budget', element: <BudgetPage /> },
+          { path: 'checklist', element: <ChecklistPage /> },
+          { path: 'memories', element: <MemoriesPage /> },
+          { path: 'handbook', element: <HandbooksPage /> },
+          { path: 'data', element: <DataPage /> },
+          { path: 'account', element: <AccountPage /> },
+        ],
+      },
       // Development-only test bench for image display.
       ...(import.meta.env.DEV ? [{ path: 'dev/images', element: <ImageLabPage /> }] : []),
       { path: '*', element: <NotFoundPage /> },

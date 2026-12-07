@@ -2,6 +2,8 @@ import path from 'node:path'
 import { Hono } from 'hono'
 import type { AppContext } from '../context.js'
 import { AppError } from '../lib/errors.js'
+import { requireAdmin } from '../lib/session.js'
+import { claimOwnerless } from '../services/auth.js'
 import { exportBackup, listSnapshots, parseBackup, previewBackup, restoreBackup, snapshot } from '../services/backup.js'
 
 export function snapshotDir(ctx: AppContext) {
@@ -10,6 +12,11 @@ export function snapshotDir(ctx: AppContext) {
 
 export function backupRoutes(ctx: AppContext) {
   const r = new Hono()
+  // The backup holds everyone's data, so only the administrator (the first account) may use it.
+  r.use('*', async (c, next) => {
+    requireAdmin(c)
+    await next()
+  })
 
   r.get('/export', (c) => {
     const backup = exportBackup(ctx.db, ctx.env.UPLOAD_DIR)
@@ -34,6 +41,8 @@ export function backupRoutes(ctx: AppContext) {
     // Safety net: a full copy of the database is taken before anything changes.
     const safety = await snapshot(ctx.db, snapshotDir(ctx), 'pre-restore', 10)
     const result = restoreBackup(ctx.db, backup, body.mode, ctx.env.UPLOAD_DIR)
+    // Restored trips nobody is on, and plans / conversations / memories without an owner, go to the administrator.
+    claimOwnerless(ctx.db, requireAdmin(c).id)
     return c.json({ ...result, safetySnapshot: safety.name })
   })
 

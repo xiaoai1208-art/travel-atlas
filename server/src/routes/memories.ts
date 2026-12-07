@@ -5,7 +5,9 @@ import type { Context } from 'hono'
 import { z } from 'zod'
 import type { AppContext } from '../context.js'
 import { AppError } from '../lib/errors.js'
-import { addPhotos, createMemory, deleteMemory, deletePhoto, getMemory, getPhotoByFile, listMemories, updateMemory, updatePhoto } from '../repos/memories.js'
+import { addPhotos, createMemory, deleteMemory, deletePhoto, getMemory, getPhotoByFile, listMemories, photoFileOwner, photoOwner, requireMemoryOwner, updateMemory, updatePhoto } from '../repos/memories.js'
+import { userOf } from '../lib/session.js'
+import { requireTripRole } from '../services/access.js'
 import type { UploadedFile } from '../repos/memories.js'
 import { isoDate } from '../lib/validators.js'
 import { buildArchive, manualCountries, setManualCountries } from '../services/archive.js'
@@ -54,14 +56,35 @@ export function memoryRoutes(ctx: AppContext) {
   const r = new Hono()
   const dir = ctx.env.UPLOAD_DIR
 
-  r.get('/memories', (c) => c.json({ memories: listMemories(ctx.db, c.req.query('tripId') || null) }))
+  // Memories and photos are personal. Linking one to a trip needs access to that trip.
+  r.use('/memories/:id/*', async (c, next) => {
+    requireMemoryOwner(ctx.db, c.req.param('id')!, userOf(c).id)
+    await next()
+  })
+  r.use('/memories/:id', async (c, next) => {
+    requireMemoryOwner(ctx.db, c.req.param('id')!, userOf(c).id)
+    await next()
+  })
+  r.use('/photos/:id', async (c, next) => {
+    if (photoOwner(ctx.db, c.req.param('id')!) !== userOf(c).id) throw new AppError(404, 'photo_not_found', 'Photo not found')
+    await next()
+  })
+
+  r.get('/memories', (c) => {
+    const user = userOf(c)
+    const tripId = c.req.query('tripId') || null
+    if (tripId) requireTripRole(ctx.db, tripId, user, 'viewer')
+    return c.json({ memories: listMemories(ctx.db, tripId, user.id) })
+  })
   r.get('/memories/:id', (c) => c.json(getMemory(ctx.db, c.req.param('id'))))
 
   /** Multipart: title, date, body, rating, tripId + up to 6 files in "photos". */
   r.post('/memories', async (c) => {
     const { fields, files } = await filesFrom(c)
     const input = parseMemoryFields(fields)
-    const m = createMemory(ctx.db, input)
+    const user = userOf(c)
+    if (input.tripId) requireTripRole(ctx.db, input.tripId, user, 'viewer')
+    const m = createMemory(ctx.db, input, user.id)
     if (files.length) {
       try {
         addPhotos(ctx.db, dir, m.id, files)
@@ -79,6 +102,7 @@ export function memoryRoutes(ctx: AppContext) {
     })
     const p = memoryInput.partial().safeParse(body)
     if (!p.success) throw new AppError(400, 'validation_error', `${p.error.issues[0].path.join('.')}: ${p.error.issues[0].message}`)
+    if (p.data.tripId) requireTripRole(ctx.db, p.data.tripId, userOf(c), 'viewer')
     return c.json(updateMemory(ctx.db, c.req.param('id'), p.data))
   })
 
@@ -105,22 +129,26 @@ export function memoryRoutes(ctx: AppContext) {
   })
 
   // ----- archive -----
-  r.get('/archive', (c) => c.json({ ...buildArchive(ctx.db), manual: manualCountries(ctx.db) }))
+  r.get('/archive', (c) => {
+    const user = userOf(c)
+    return c.json({ ...buildArchive(ctx.db, undefined, user.id), manual: manualCountries(ctx.db, user.id) })
+  })
   r.put('/archive/visited', async (c) => {
     const p = z.object({ codes: z.array(z.string().length(2)).max(300) }).safeParse(await c.req.json().catch(() => null))
     if (!p.success) throw new AppError(400, 'validation_error', 'codes must be a list of 2-letter country codes')
-    return c.json({ manual: setManualCountries(ctx.db, p.data.codes) })
+    return c.json({ manual: setManualCountries(ctx.db, p.data.codes, userOf(c).id) })
   })
 
   return r
 }
 
-/** Serves the user's own photos. Only files registered in the photos table are served. */
+/** Serves the signed-in person's own photos. Only files registered in the photos table are served. */
 export function uploadRoutes(ctx: AppContext) {
   const r = new Hono()
   r.get('/:name', (c) => {
     const name = path.basename(decodeURIComponent(c.req.param('name')))
     const photo = getPhotoByFile(ctx.db, name)
+    if (photo && photoFileOwner(ctx.db, name) !== userOf(c).id) throw new AppError(404, 'file_not_found', 'File not found')
     const full = path.join(ctx.env.UPLOAD_DIR, name)
     if (!photo || !fs.existsSync(full)) throw new AppError(404, 'file_not_found', 'File not found')
     return new Response(fs.readFileSync(full), {

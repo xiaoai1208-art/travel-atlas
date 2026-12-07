@@ -60,7 +60,10 @@ export class LandmarkJob {
       const p = getProfile(this.ctx.db, 'country', c.code)
       const mapping = countryLandmarks[c.code]
       const lowRes = !!p?.image && Math.max(p.image.width ?? 0, p.image.height ?? 0) < 1200
-      const stale = all || !p || p.method === 'error' || (lowRes && !p.method.includes('low resolution')) || (mapping && (p.status !== 'curated' || ![mapping.primary, ...(mapping.secondary ?? [])].includes(p.primary?.qid ?? ''))) || (!mapping && p.status === 'curated')
+      const portrait = !!p?.image && (p.image.width ?? 1) < (p.image.height ?? 0) && p.updatedAt < '2026-12-07T08:25:00.000Z'
+      // Found by a Commons search before licence plates and flags were filtered out: look once more.
+      const oldSearch = !!p && p.method.startsWith('commons-') && p.updatedAt < '2026-12-07T09:00:00.000Z'
+      const stale = all || !p || !p.image || portrait || oldSearch || p.method === 'error' || (lowRes && !p.method.includes('low resolution')) || (mapping && (p.status !== 'curated' || ![mapping.primary, ...(mapping.secondary ?? [])].includes(p.primary?.qid ?? ''))) || (!mapping && p.status === 'curated')
       if (stale) tasks.push({ type: 'country', code: c.code })
     }
     return this.enqueue(tasks)
@@ -95,7 +98,14 @@ export class LandmarkJob {
           const error = e instanceof Error ? e.message : String(e)
           this.failed.push({ key, error, at: new Date().toISOString() })
           console.warn(`[landmarks] ${key} failed:`, error)
-          // Record the failure so pages stop waiting; it is retried on the next "missing" rebuild or server start.
+          // A rebuild that fails keeps the photo it already had (a network hiccup must not blank a card).
+          // With nothing to keep, record the failure so pages stop waiting; it is retried on the next "missing" rebuild or server start.
+          const subjectKey = task.type === 'country' ? task.code : task.qid
+          const previous = getProfile(this.ctx.db, task.type, subjectKey)
+          if (previous && previous.method !== 'error' && previous.image) {
+            this.queued.delete(key)
+            continue
+          }
           saveProfile(this.ctx.db, {
             subjectType: task.type,
             subjectKey: task.type === 'country' ? task.code : task.qid,

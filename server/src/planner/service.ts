@@ -92,6 +92,8 @@ function save(db: DB, row: Omit<Row, 'created_at' | 'updated_at'> & { created_at
 export type CreateOptions = {
   /** Lets the AI assistant pick "must include" places from the real candidates of each city. */
   selectBoost?: (segment: PlanInput, candidates: Candidate[]) => Promise<string[]>
+  /** The person the plan belongs to. */
+  userId?: string
 }
 
 async function candidatesFor(fetcher: ProviderFetcher, input: PlanInput): Promise<Candidate[]> {
@@ -278,6 +280,7 @@ export async function createPlan(db: DB, fetcher: ProviderFetcher, input: PlanIn
   await withImages(fetcher, input, candidates, plan)
   const id = randomUUID()
   save(db, { id, engine: ruleEngine.id, input: JSON.stringify(input), candidates: JSON.stringify(candidates), plan: JSON.stringify(plan), trip_id: null })
+  if (opts.userId) db.prepare('UPDATE planner_plans SET user_id = ? WHERE id = ?').run(opts.userId, id)
   return getPlan(db, id)
 }
 
@@ -285,8 +288,18 @@ export function getPlan(db: DB, id: string): PlanView {
   return toView(getRow(db, id))
 }
 
-export function listPlans(db: DB) {
-  const rows = db.prepare('SELECT id, input, trip_id, created_at, updated_at FROM planner_plans ORDER BY created_at DESC LIMIT 20').all() as Array<
+/** Whether the plan belongs to this person (plans are personal). Others get "not found". */
+export function requirePlanOwner(db: DB, id: string, userId: string) {
+  const r = db.prepare('SELECT user_id FROM planner_plans WHERE id = ?').get(id) as { user_id: string | null } | undefined
+  if (!r || r.user_id !== userId) throw new AppError(404, 'plan_not_found', 'Plan not found')
+}
+
+export function listPlans(db: DB, userId?: string) {
+  const rows = (
+    userId
+      ? db.prepare('SELECT id, input, trip_id, created_at, updated_at FROM planner_plans WHERE user_id = ? ORDER BY created_at DESC LIMIT 20').all(userId)
+      : db.prepare('SELECT id, input, trip_id, created_at, updated_at FROM planner_plans ORDER BY created_at DESC LIMIT 20').all()
+  ) as Array<
     Pick<Row, 'id' | 'input' | 'trip_id' | 'created_at' | 'updated_at'>
   >
   return rows.map((r) => {
@@ -411,7 +424,8 @@ const minutesBetween = (a: string, b: string) => Number(b.slice(0, 2)) * 60 + Nu
 function activityFor(item: PlanItem, byId: Map<string, Candidate>, lang: 'zh' | 'en'): ActivityInput {
   const tx = TEXT[lang]
   const nameOf = (c: Candidate) => (lang === 'zh' ? (c.name.zh ?? c.name.en) : (c.name.en ?? c.name.zh)) ?? c.id
-  const descOf = (c: Candidate) => (lang === 'zh' ? (c.description.zh ?? c.description.en) : (c.description.en ?? c.description.zh)) ?? ''
+  // Only in the trip's language: a Chinese trip never gets an English sentence (and vice versa).
+  const descOf = (c: Candidate) => (lang === 'zh' ? c.description.zh : c.description.en) ?? ''
   const fromPlace = (c: Candidate): Partial<ActivityInput> => ({
     placeName: nameOf(c),
     address: c.address,
@@ -450,7 +464,8 @@ function activityFor(item: PlanItem, byId: Map<string, Candidate>, lang: 'zh' | 
       ...(c ? fromPlace(c) : {}),
       startTime: m.start,
       title: c ? `${base} · ${nameOf(c)}` : base,
-      description: c ? descOf(c) || (c.cuisine?.length ? c.cuisine.join(', ') : '') : '',
+      // OpenStreetMap cuisine tags are English words ("japanese, ramen"): only used on English trips.
+      description: c ? descOf(c) || (lang === 'en' && c.cuisine?.length ? c.cuisine.map((x) => x.replace(/_/g, ' ')).join(', ') : '') : '',
       durationMin: minutesBetween(m.start, m.end),
       durationProvenance: 'estimated',
       costProvenance: 'unavailable',
@@ -488,7 +503,7 @@ export function dayNotes(d: PlanDay, input: PlanInput, tx: (typeof TEXT)['zh']):
 }
 
 /** Turn the plan into a normal trip (fully editable in My Trips). */
-export function applyPlan(db: DB, id: string, opts: { lang: 'zh' | 'en'; name?: string }): { tripId: string } {
+export function applyPlan(db: DB, id: string, opts: { lang: 'zh' | 'en'; name?: string; userId?: string }): { tripId: string } {
   const { row, input, candidates, plan } = load(db, id)
   const tx = TEXT[opts.lang]
   const byId = new Map(candidates.map((c) => [c.id, c]))
@@ -504,7 +519,7 @@ export function applyPlan(db: DB, id: string, opts: { lang: 'zh' | 'en'; name?: 
     budget: input.budget,
     currency: input.currency,
     notes: tx.notes(new Date().toISOString().slice(0, 10)),
-  })
+  }, opts.userId)
   try {
     plan.days.forEach((d, i) => {
       const day = trip.days[i]

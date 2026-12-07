@@ -6,6 +6,7 @@ import { PageHeader } from '../components/ui/PageHeader'
 import { EmptyState, ErrorState, LoadingState } from '../components/ui/States'
 import { BudgetView } from '../features/budget/BudgetView'
 import { TripPicker, useSelectedTrip } from '../features/trips/TripPicker'
+import { ReadOnly } from '../components/ui/ReadOnly'
 import { useI18n } from '../i18n/I18nProvider'
 
 export function BudgetPage() {
@@ -27,7 +28,9 @@ export function BudgetPage() {
           <div className="mb-5">
             <TripPicker trips={trips.data} value={selected.id} onChange={select} />
           </div>
-          <BudgetView key={selected.id} tripId={selected.id} />
+          <ReadOnly when={selected.role === 'viewer'}>
+            <BudgetView key={selected.id} tripId={selected.id} />
+          </ReadOnly>
         </>
       )}
     </Container>

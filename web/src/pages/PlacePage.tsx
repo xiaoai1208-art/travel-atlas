@@ -150,6 +150,7 @@ export function PlacePage() {
       ) : (
         (() => {
           const { place, facts } = q.data
+          const heroImage = facts?.image ?? q.data.photo ?? null
           const country = place.countryCode ? countries.data?.countries.find((c) => c.code === place.countryCode) : undefined
           const countryName = country ? (lang === 'zh' ? country.name.zh : country.name.en) : null
           const planWithAi = () =>
@@ -157,16 +158,16 @@ export function PlacePage() {
           return (
             <div className="space-y-5">
               <Card className="overflow-hidden">
-                {facts?.image ? (
+                {heroImage ? (
                   <SmartImage
                     variant="hero"
                     zoomable
-                    image={{ ...facts.image, title: place.name }}
+                    image={{ ...heroImage, title: place.name }}
                     alt={place.name}
                     fallback={place.countryCode ? <Flag code={place.countryCode} className="!h-16 !w-24" /> : <MapPin className="size-8" />}
                     overlay={
                       <div className="bg-gradient-to-t from-black/60 to-transparent px-4 pt-10 pb-2">
-                        <CreditLine credit={facts.image} tone="light" />
+                        <CreditLine credit={heroImage} tone="light" />
                       </div>
                     }
                   />

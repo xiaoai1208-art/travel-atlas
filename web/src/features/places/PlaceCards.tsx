@@ -10,7 +10,8 @@ import type { Place } from '../planner/types'
 type Named = { id: string; name: { zh: string | null; en: string | null }; description: { zh: string | null; en: string | null } }
 
 export const nameOf = (p: Named, lang: Lang) => (lang === 'zh' ? (p.name.zh ?? p.name.en) : (p.name.en ?? p.name.zh)) ?? p.id
-export const descOf = (p: Named, lang: Lang) => (lang === 'zh' ? (p.description.zh ?? p.description.en) : (p.description.en ?? p.description.zh))
+/** Only in the page's language: a Chinese page never shows an English sentence (and vice versa). */
+export const descOf = (p: Named, lang: Lang) => (lang === 'zh' ? p.description.zh : p.description.en) ?? null
 
 /** Source links for a Wikidata place: the item, its Wikipedia article and official website when known. */
 export function PlaceLinks({

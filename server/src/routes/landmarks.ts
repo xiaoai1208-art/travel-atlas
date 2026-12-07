@@ -5,6 +5,7 @@ import { countries, getCountry } from '../data/countries.js'
 import { countryLandmarks } from '../data/landmarkMap.js'
 import { AppError } from '../lib/errors.js'
 import { getProfile, listProfiles } from '../services/landmarks.js'
+import { requireAdmin } from '../lib/session.js'
 
 export function landmarkRoutes(ctx: AppContext) {
   const r = new Hono()
@@ -20,8 +21,9 @@ export function landmarkRoutes(ctx: AppContext) {
   })
 
   /** Full country → landmark mapping, for review and backup. */
-  r.get('/export', (c) =>
-    c.json(
+  r.get('/export', (c) => {
+    requireAdmin(c)
+    return c.json(
       countries.map((country) => {
         const p = getProfile(ctx.db, 'country', country.code)
         return {
@@ -51,8 +53,8 @@ export function landmarkRoutes(ctx: AppContext) {
           updatedAt: p?.updatedAt ?? null,
         }
       }),
-    ),
-  )
+    )
+  })
 
   r.get('/country/:code', (c) => {
     const country = getCountry(c.req.param('code'))
@@ -62,6 +64,7 @@ export function landmarkRoutes(ctx: AppContext) {
 
   const rebuildBody = z.object({ scope: z.enum(['missing', 'all', 'country']), code: z.string().length(2).optional() })
   r.post('/rebuild', async (c) => {
+    requireAdmin(c)
     const body = rebuildBody.safeParse(await c.req.json().catch(() => ({})))
     if (!body.success) throw new AppError(400, 'invalid_body', 'scope must be "missing", "all" or "country" (with code)')
     const { scope, code } = body.data

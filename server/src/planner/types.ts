@@ -15,6 +15,9 @@ export type CandidateImage = {
   licence: string | null
   licenceUrl: string | null
   sourceUrl: string
+  /** Set when the item had no photo of its own (see services/photoFill.ts). */
+  via?: 'depicts' | 'category' | 'search' | 'nearby'
+  distanceM?: number
 }
 
 /** A real place (from Wikidata) the planner may use. */

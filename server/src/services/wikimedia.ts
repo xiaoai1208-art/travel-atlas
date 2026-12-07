@@ -18,9 +18,20 @@ export type CommonsImage = {
   sourceUrl: string
   width: number | null
   height: number | null
+  /** How the photo was found when the item has no photo of its own (see services/photoFill.ts). */
+  via?: PhotoVia
+  /** For via = "nearby": how far from the place the photo was taken, in metres. */
+  distanceM?: number
 }
 
-export type Credit = Omit<CommonsImage, 'file' | 'url' | 'largeUrl' | 'fullUrl' | 'srcset'>
+/**
+ * depicts: a Commons photo tagged as showing this item; category: from the item's own Commons
+ * category; search: a Commons photo whose title names it; nearby: taken within a short distance of
+ * the place (not necessarily of it — the UI says so).
+ */
+export type PhotoVia = 'depicts' | 'category' | 'search' | 'nearby'
+
+export type Credit = Omit<CommonsImage, 'file' | 'url' | 'largeUrl' | 'fullUrl' | 'srcset' | 'via' | 'distanceM'>
 
 /** Thumbnail widths Wikimedia serves (others are rejected since the 2025 thumbnail standardisation). */
 export const COMMONS_WIDTHS = [330, 500, 960, 1280, 1920, 3840] as const

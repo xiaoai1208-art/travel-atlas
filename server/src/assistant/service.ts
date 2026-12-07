@@ -99,9 +99,22 @@ function toConversation(r: Row): Conversation {
   return { id: r.id, title: r.title, state: JSON.parse(r.state) as ConversationState, messages: JSON.parse(r.messages) as ChatMessage[], createdAt: r.created_at, updatedAt: r.updated_at }
 }
 
-export function listConversations(ctx: AppContext) {
-  const rows = ctx.db.prepare('SELECT id, title, created_at, updated_at FROM assistant_conversations ORDER BY updated_at DESC LIMIT 30').all() as Array<Pick<Row, 'id' | 'title' | 'created_at' | 'updated_at'>>
+export function listConversations(ctx: AppContext, userId: string) {
+  const rows = ctx.db
+    .prepare('SELECT id, title, created_at, updated_at FROM assistant_conversations WHERE user_id = ? ORDER BY updated_at DESC LIMIT 30')
+    .all(userId) as Array<Pick<Row, 'id' | 'title' | 'created_at' | 'updated_at'>>
   return rows.map((r) => ({ id: r.id, title: r.title, createdAt: r.created_at, updatedAt: r.updated_at }))
+}
+
+/** Conversations are personal: someone else's id is "not found". */
+export function requireConversationOwner(ctx: AppContext, id: string, userId: string) {
+  const r = ctx.db.prepare('SELECT user_id FROM assistant_conversations WHERE id = ?').get(id) as { user_id: string | null } | undefined
+  if (!r || r.user_id !== userId) throw new AppError(404, 'conversation_not_found', 'Conversation not found')
+}
+
+function ownerOf(ctx: AppContext, id: string): string | undefined {
+  const r = ctx.db.prepare('SELECT user_id FROM assistant_conversations WHERE id = ?').get(id) as { user_id: string | null } | undefined
+  return r?.user_id ?? undefined
 }
 
 export function getConversation(ctx: AppContext, id: string): Conversation {
@@ -119,7 +132,7 @@ function saveConversation(ctx: AppContext, c: Conversation) {
     .run(c.id, c.title, JSON.stringify(c.state), JSON.stringify(c.messages), c.createdAt, c.updatedAt)
 }
 
-export function createConversation(ctx: AppContext, lang: Lang): Conversation {
+export function createConversation(ctx: AppContext, lang: Lang, userId?: string): Conversation {
   const t = now()
   const c: Conversation = {
     id: randomUUID(),
@@ -130,6 +143,7 @@ export function createConversation(ctx: AppContext, lang: Lang): Conversation {
     updatedAt: t,
   }
   saveConversation(ctx, c)
+  if (userId) ctx.db.prepare('UPDATE assistant_conversations SET user_id = ? WHERE id = ?').run(userId, c.id)
   return c
 }
 
@@ -287,7 +301,7 @@ function cityCount(days: number) {
   return days <= 3 ? 1 : days <= 6 ? 2 : days <= 10 ? 3 : 4
 }
 
-async function buildPlan(ctx: AppContext, state: ConversationState, chosen: string[], lang: Lang, history: LlmMessage[]): Promise<{ text: string; card: Card | null }> {
+async function buildPlan(ctx: AppContext, state: ConversationState, chosen: string[], lang: Lang, history: LlmMessage[], userId?: string): Promise<{ text: string; card: Card | null }> {
   const b = state.brief
   if (!b.countryCode && b.cities.length === 0 && chosen.length === 0) return { text: T[lang].needPlace, card: null }
   if (!b.startDate || !b.endDate) return { text: T[lang].needDates, card: null }
@@ -344,6 +358,7 @@ async function buildPlan(ctx: AppContext, state: ConversationState, chosen: stri
 
   const wishes = [b.notes, b.keywords.join(', '), b.popularity, b.foodFocus ? 'food' : null].filter(Boolean).join('; ')
   const view = await createPlan(ctx.db, ctx.fetcher, input, {
+    userId,
     selectBoost: wishes
       ? async (seg, candidates) => {
           const top = candidates
@@ -414,11 +429,11 @@ export function conversationLang(text: string, ui: Lang): Lang {
   return ui
 }
 
-async function modifyPlan(ctx: AppContext, state: ConversationState, u: Understanding, lang: Lang, history: LlmMessage[]): Promise<{ text: string; card: Card | null }> {
+async function modifyPlan(ctx: AppContext, state: ConversationState, u: Understanding, lang: Lang, history: LlmMessage[], userId?: string): Promise<{ text: string; card: Card | null }> {
   const m = u.modify
   if (!state.planId || !m || !m.op || m.op === 'replan') {
     const lead = !state.planId && m?.op && m.op !== 'replan' ? `${T[lang].noPlanYet}\n\n` : ''
-    const r = await buildPlan(ctx, state, u.chosen_cities ?? [], lang, history)
+    const r = await buildPlan(ctx, state, u.chosen_cities ?? [], lang, history, userId)
     return { text: lead + r.text, card: r.card }
   }
   let view = getPlan(ctx.db, state.planId)
@@ -490,13 +505,22 @@ export async function sendMessage(ctx: AppContext, id: string, text: string, uiL
       { role: 'user', content: userMsg.text },
     ], 1200, understandSchema)
     conv.state.brief = mergeBrief(conv.state.brief, u.brief)
+    // The model sometimes fills in today's date when the traveller never said when. Without any word
+    // about dates in what they wrote, the start date stays unknown and the app asks for it.
+    const userText = conv.messages.filter((m) => m.role === 'user').map((m) => m.text).join(' ')
+    const guessedDates = Boolean(conv.state.brief.startDate) && !mentionsDate(userText)
+    if (guessedDates) conv.state.brief = { ...conv.state.brief, startDate: null, endDate: null }
     const rawLead = typeof u.reply === 'string' ? u.reply.trim().slice(0, 800) : ''
     // A lead-in in the wrong language is dropped (the action's own text, in the right language, follows).
-    const lead = rawLead && (inLanguage(rawLead, lang) || u.action === 'ask' || u.action === 'answer') ? rawLead : ''
+    let lead = rawLead && (inLanguage(rawLead, lang) || u.action === 'ask' || u.action === 'answer') ? rawLead : ''
+    if (guessedDates && u.action === 'plan') {
+      u.action = 'ask'
+      lead = T[lang].needDates
+    }
     let result: { text: string; card: Card | null } = { text: '', card: null }
     if (u.action === 'suggest_cities') result = await suggestCities(ctx, conv.state, u.consider_cities ?? [], lang, history)
-    else if (u.action === 'plan') result = await buildPlan(ctx, conv.state, u.chosen_cities ?? [], lang, history)
-    else if (u.action === 'modify') result = await modifyPlan(ctx, conv.state, u, lang, history)
+    else if (u.action === 'plan') result = await buildPlan(ctx, conv.state, u.chosen_cities ?? [], lang, history, ownerOf(ctx, conv.id))
+    else if (u.action === 'modify') result = await modifyPlan(ctx, conv.state, u, lang, history, ownerOf(ctx, conv.id))
     // A finished plan comes with its own summary; the model's lead-in would only repeat it.
     const body = (result.card?.type === 'plan' && result.text ? [result.text] : [lead, result.text]).filter(Boolean).join('\n\n')
     reply = body
@@ -519,6 +543,11 @@ export async function sendMessage(ctx: AppContext, id: string, text: string, uiL
   conv.updatedAt = now()
   saveConversation(ctx, conv)
   return conv
+}
+
+/** Whether the traveller said anything about when (a date, a month, "next week", a holiday …). */
+export function mentionsDate(text: string): boolean {
+  return /\d{1,2}\s*(月|号|日)|\d{4}[-/年]\d{1,2}|\b\d{1,2}[/.]\d{1,2}\b|[一二三四五六七八九十]{1,2}月|今天|明天|后天|大后天|下周|下星期|下个?月|这周|本周|这个?月|周末|星期|礼拜|过年|春节|新年|元旦|圣诞|开斋|国庆|假期|寒假|暑假|今年|明年|\b(today|tomorrow|tonight|weekend|next|this (week|month)|christmas|new year|holiday|vacation|summer|winter|spring|autumn|fall)\b|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\b|\b\d{1,2}(st|nd|rd|th)\b/i.test(text)
 }
 
 function safePlan(ctx: AppContext, id: string): PlanView | null {

@@ -1,8 +1,12 @@
 import { Link, useParams, useSearchParams } from 'react-router'
-import { ArrowLeft, BookOpen, CalendarRange, Compass, ExternalLink, Images, ListChecks, Pencil } from 'lucide-react'
+import { ArrowLeft, BookOpen, CalendarRange, Compass, ExternalLink, Images, ListChecks, Pencil, Users } from 'lucide-react'
+import { useState } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import { Container } from '../components/layout/Container'
-import { ButtonLink } from '../components/ui/Button'
+import { Button, ButtonLink } from '../components/ui/Button'
+import { ReadOnly } from '../components/ui/ReadOnly'
+import { SharePanel, roleLabel } from '../features/trips/SharePanel'
+import { useTripMembers } from '../features/trips/members'
 import { Card, CardTitle } from '../components/ui/Card'
 import { StatTile } from '../components/ui/StatTile'
 import { EmptyState, ErrorState, LoadingState } from '../components/ui/States'
@@ -205,6 +209,10 @@ export function TripWorkspacePage() {
   const { t, lang } = useI18n()
   const [params, setParams] = useSearchParams()
   const q = useTrip(id)
+  const members = useTripMembers(q.data ? id : undefined)
+  const role = members.data?.myRole ?? null
+  const viewer = role === 'viewer'
+  const [sharing, setSharing] = useState(false)
   usePrefetchTripArea(q.data)
   const tab = (tabs as readonly string[]).includes(params.get('tab') ?? '') ? (params.get('tab') as Tab) : 'overview'
 
@@ -226,11 +234,19 @@ export function TripWorkspacePage() {
               <TripHeading trip={q.data} />
             </div>
             <div className="flex flex-col items-start gap-2 sm:items-end">
-              <div className="flex gap-2">
+              <div className="flex flex-wrap items-center gap-2 sm:justify-end">
                 <span className="rounded-full bg-sage-100 px-2.5 py-0.5 text-[11px] font-bold text-forest-700">{t(phaseLabel[tripPhase(q.data)])}</span>
-                <ButtonLink to={`/trips/${q.data.id}/edit`} variant="secondary" size="sm" icon={<Pencil className="size-3.5" />}>
-                  {t('trip.edit')}
-                </ButtonLink>
+                {role && role !== 'owner' && (
+                  <span className="rounded-full border border-line px-2.5 py-0.5 text-[11px] font-bold text-ink-soft">{t(roleLabel[role])}</span>
+                )}
+                <Button variant="secondary" size="sm" icon={<Users className="size-3.5" />} onClick={() => setSharing(true)}>
+                  {members.data && members.data.members.length > 1 ? t('share.buttonCount', { n: members.data.members.length }) : t('share.button')}
+                </Button>
+                {!viewer && (
+                  <ButtonLink to={`/trips/${q.data.id}/edit`} variant="secondary" size="sm" icon={<Pencil className="size-3.5" />}>
+                    {t('trip.edit')}
+                  </ButtonLink>
+                )}
               </div>
               <div className="text-right">
                 <div className="text-[11px] text-ink-soft">{t('trip.budget')}</div>
@@ -241,14 +257,29 @@ export function TripWorkspacePage() {
 
           <GroupNav tab={tab} onChange={(k) => setParams({ tab: k }, { replace: true })} />
 
+          {sharing && <SharePanel tripId={q.data.id} tripName={q.data.name} onClose={() => setSharing(false)} />}
           {tab === 'overview' && <Overview trip={q.data} />}
-          {tab === 'itinerary' && <ItineraryTab trip={q.data} />}
+          {tab === 'itinerary' && (
+            <ReadOnly when={viewer}>
+              <ItineraryTab trip={q.data} />
+            </ReadOnly>
+          )}
           {tab === 'map' && <TripMapTab trip={q.data} />}
-          {tab === 'guide' && <Guide trip={q.data} />}
-          {tab === 'notes' && <NotesTab trip={q.data} />}
+          {tab === 'guide' && (
+            <ReadOnly when={viewer}>
+              <Guide trip={q.data} />
+            </ReadOnly>
+          )}
+          {tab === 'notes' && (
+            <ReadOnly when={viewer}>
+              <NotesTab trip={q.data} />
+            </ReadOnly>
+          )}
           {tab === 'budget' && (
             <div className="space-y-3">
-              <BudgetTabCard tripId={q.data.id} />
+              <ReadOnly when={viewer}>
+                <BudgetTabCard tripId={q.data.id} />
+              </ReadOnly>
               <ButtonLink to={`/budget?trip=${q.data.id}`} icon={<ExternalLink className="size-4" />}>
                 {t('trip.openFullPage')}
               </ButtonLink>
@@ -264,13 +295,19 @@ export function TripWorkspacePage() {
           )}
           {tab === 'checklist' && (
             <div className="space-y-3">
-              <ChecklistTabCard tripId={q.data.id} />
+              <ReadOnly when={viewer}>
+                <ChecklistTabCard tripId={q.data.id} />
+              </ReadOnly>
               <ButtonLink to={`/checklist?trip=${q.data.id}`} icon={<ExternalLink className="size-4" />}>
                 {t('trip.openFullPage')}
               </ButtonLink>
             </div>
           )}
-          {(tab === 'places' || tab === 'food' || tab === 'stay') && <TripPlaces key={tab} trip={q.data} mode={tab} />}
+          {(tab === 'places' || tab === 'food' || tab === 'stay') && (
+            <ReadOnly when={viewer}>
+              <TripPlaces key={tab} trip={q.data} mode={tab} />
+            </ReadOnly>
+          )}
           {tab === 'transport' && <TransportTab trip={q.data} />}
           {tab === 'export' && <ExportTab trip={q.data} />}
         </>

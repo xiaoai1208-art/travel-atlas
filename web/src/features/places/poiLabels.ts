@@ -79,12 +79,31 @@ const CUISINE: Record<string, string> = {
   steak_house: '牛排', mediterranean: '地中海菜', middle_eastern: '中东菜', turkish: '土耳其菜', mexican: '墨西哥菜', spanish: '西班牙菜',
   german: '德国菜', greek: '希腊菜', icelandic: '冰岛菜', fish: '鱼料理', curry: '咖喱', dessert: '甜品', cake: '蛋糕', tea: '茶',
   coffee: '咖啡', bubble_tea: '奶茶', breakfast: '早餐', taiwanese: '台湾菜', sichuan: '川菜', hotpot: '火锅', halal: '清真',
+  pasta: '意面', sandwich: '三明治', chicken: '鸡肉料理', fried_chicken: '炸鸡', kebab: '烤肉串', grill: '烧烤', fine_dining: '高级餐厅',
+  modern_malaysia: '创意马来西亚菜', fusion: '融合菜', bakery: '烘焙', bagel: '贝果', brunch: '早午餐', crepe: '可丽饼', donut: '甜甜圈',
+  ice_cream: '冰淇淋', juice: '果汁', noodles: '面食', rice: '饭', soup: '汤', salad: '沙拉', tapas: '西班牙小吃', wine: '葡萄酒',
+  beer: '啤酒', pub: '酒馆', bistro: '小酒馆', diner: '美式餐馆', fast_food: '快餐', hawker: '小贩美食', street_food: '街头小吃',
+  dumplings: '饺子', dumpling: '饺子', bbq: '烧烤', korean_bbq: '韩式烤肉', yakiniku: '日式烤肉', izakaya: '居酒屋', udon: '乌冬面',
+  tempura: '天妇罗', tonkatsu: '炸猪排', curry_house: '咖喱', nasi_kandar: '扁担饭', nasi_lemak: '椰浆饭', banana_leaf: '香蕉叶饭',
+  south_indian: '南印度菜', north_indian: '北印度菜', pakistani: '巴基斯坦菜', arab: '阿拉伯菜', lebanese: '黎巴嫩菜', persian: '波斯菜',
+  african: '非洲菜', brazilian: '巴西菜', peruvian: '秘鲁菜', portuguese: '葡萄牙菜', british: '英国菜', irish: '爱尔兰菜',
+  russian: '俄罗斯菜', nordic: '北欧菜', european: '欧洲菜', filipino: '菲律宾菜', burmese: '缅甸菜', nepalese: '尼泊尔菜',
+  hong_kong: '港式', shanghai: '上海菜', hunan: '湘菜', beijing: '京菜', dim_sum_restaurant: '点心', congee: '粥', duck: '鸭肉料理',
+  pork: '猪肉料理', beef: '牛肉料理', lamb: '羊肉料理', steak: '牛排', hot_pot: '火锅', vegetarian_friendly: '素食友好', cafe: '咖啡馆',
+  tea_house: '茶馆', dessert_shop: '甜品', waffle: '华夫饼', pancake: '松饼', chocolate: '巧克力', frozen_yogurt: '冻酸奶',
 }
 
-export function cuisineLabel(c: string, lang: Lang): string {
-  const key = c.toLowerCase().replace(/\s+/g, '_')
-  if (lang === 'zh' && CUISINE[key]) return CUISINE[key]
+/** Cuisine tag from OpenStreetMap in the page's language; on a Chinese page an untranslated tag is left out (null). */
+export function cuisineLabel(c: string, lang: Lang): string | null {
+  const key = c.toLowerCase().trim().replace(/[\s-]+/g, '_')
+  if (lang === 'zh') return CUISINE[key] ?? null
   return c.replace(/_/g, ' ')
+}
+
+/** Up to four cuisines joined with " · ", or null when none can be shown in this language. */
+export function cuisinesOf(list: string[] | null | undefined, lang: Lang): string | null {
+  const labels = [...new Set((list ?? []).map((c) => cuisineLabel(c, lang)).filter((x): x is string => Boolean(x)))].slice(0, 4)
+  return labels.length ? labels.join(' · ') : null
 }
 
 const DAYS_ZH: Record<string, string> = { Mo: '周一', Tu: '周二', We: '周三', Th: '周四', Fr: '周五', Sa: '周六', Su: '周日', PH: '公众假期', off: '休息', closed: '休息' }
