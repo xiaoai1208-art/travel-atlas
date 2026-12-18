@@ -13,6 +13,7 @@ import { haversineKm } from '../../lib/geo'
 import { patchActivity } from './queries'
 import { useActivityLocalizer } from './useLocalized'
 import type { Activity, TransportMode, TripDetail } from './types'
+import { countryParam } from './countries'
 
 type RouteMode = 'walk' | 'transit' | 'drive' | 'bicycle'
 type RouteResponse =
@@ -74,7 +75,7 @@ function RouteResult({ from, to, mode }: { from: [number, number]; to: [number, 
 function Leg({ trip, from, to }: { trip: TripDetail; from: Activity; to: Activity }) {
   const { t, lang } = useI18n()
   const qc = useQueryClient()
-  const loc = useActivityLocalizer(trip.days, trip.countryCode)
+  const loc = useActivityLocalizer(trip.days, countryParam(trip))
   const straight = haversineKm(from.latlng!, to.latlng!)
   const suggested: RouteMode = straight <= 1.5 ? 'walk' : 'drive'
   const [mode, setMode] = useState<RouteMode>((to.transportMode && fromSaved[to.transportMode]) || suggested)

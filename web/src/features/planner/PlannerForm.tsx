@@ -8,7 +8,7 @@ import { todayIso, tripLength } from '../../lib/format'
 import { DestinationPicker } from './DestinationPicker'
 import { emptyDraft, validateDraft } from './draft'
 import type { PlannerDraft } from './draft'
-import { CurrencySelect, FieldGroup, PacePicker, PreferencePicker } from './fields'
+import { CurrencySelect, FieldGroup, FlightTimes, PacePicker, PreferencePicker } from './fields'
 import { GeneratingNotice } from './GeneratingNotice'
 import { useGenerate } from './useGenerate'
 
@@ -48,6 +48,7 @@ export function PlannerForm() {
         />
         <TextField type="number" min={1} max={100} label={t('trip.form.travellers')} value={draft.travellers} onChange={(e) => set('travellers', e.target.value)} error={show('travellers')} />
       </div>
+      <FlightTimes arriveAt={draft.arriveAt} leaveAt={draft.leaveAt} edgeFull={draft.edgeFull} onChange={(p) => setDraft((d) => ({ ...d, ...p }))} />
       <div className="grid gap-4 sm:grid-cols-2">
         <TextField type="number" min={0} step="0.01" label={t('trip.form.budget')} value={draft.budget} onChange={(e) => set('budget', e.target.value)} error={show('budget')} placeholder={t('form.optional')} />
         <CurrencySelect label={t('trip.form.currency')} value={draft.currency} onChange={(v) => set('currency', v)} />

@@ -39,6 +39,7 @@ const input = (over: Partial<PlanInput> = {}): PlanInput => ({
   preferences: [],
   keywords: [],
   pace: 'moderate',
+  edgeDays: 'full',
   ...over,
 })
 
@@ -160,7 +161,7 @@ test('order and schedule helpers', () => {
 })
 
 test('search groups follow preferences', () => {
-  assert.deepEqual(groupsFor(['museums']).sort(), ['food', 'history', 'museums', 'sights'])
+  assert.deepEqual(groupsFor(['museums']).sort(), ['districts', 'food', 'history', 'museums', 'sights'])
   assert.ok(groupsFor([]).includes('outdoors'))
   assert.equal(classify(['Q11707', 'Q1081138']).mealOnly, false)
 })

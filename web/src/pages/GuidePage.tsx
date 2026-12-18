@@ -16,7 +16,7 @@ import { useCountry, usePopularCities } from '../features/explore/queries'
 import { ClimateCard, monthShort } from '../features/guides/ClimateCard'
 import { EssentialsCard } from '../features/guides/EssentialsCard'
 import { TipsCard } from '../features/guides/TipsCard'
-import { useClimate, useEssentials } from '../features/guides/queries'
+import { useClimate, useTimeZone, useEssentials } from '../features/guides/queries'
 import { guideTips } from '../features/guides/tips'
 import { useTrips } from '../features/trips/queries'
 import { useLocalizedTripText } from '../features/trips/useLocalized'
@@ -25,6 +25,7 @@ import { useI18n } from '../i18n/I18nProvider'
 import { api, ApiError } from '../lib/api'
 import { formatDate } from '../lib/format'
 import { NotFoundPage } from './NotFoundPage'
+import { countryParam, tripCountries } from '../features/trips/countries'
 
 /** Link to a destination guide, optionally for one city and highlighting some months. */
 export function guideUrl(code: string, place?: { name: string; latlng: [number, number] } | null, months?: number[]) {
@@ -43,7 +44,7 @@ export const monthsLabel = (months: number[], lang: 'zh' | 'en') => months.map((
 
 function TripLink({ trip }: { trip: TripSummary }) {
   const { lang } = useI18n()
-  const text = useLocalizedTripText(trip.name, trip.destinationName, trip.countryCode)
+  const text = useLocalizedTripText(trip.name, trip.destinationName, countryParam(trip))
   return (
     <li>
       <Link to={`/trips/${trip.id}?tab=guide`} className="flex items-center justify-between gap-3 rounded-xl border border-line px-3.5 py-2.5 hover:border-sage-200 hover:bg-sage-50">
@@ -115,6 +116,7 @@ export function GuidePage() {
   const capitalName = (lang === 'zh' ? capital?.nameZh : capital?.nameEn) ?? q.data?.country.capital[0] ?? countryName
   const place = cityLatLng ? (params.get('place') ?? countryName) : capitalName
   const climate = useClimate(latlng)
+  const zone = useTimeZone(latlng)
 
   const fromUrl = (params.get('months') ?? '')
     .split(',')
@@ -134,7 +136,7 @@ export function GuidePage() {
 
   const selectedClimate = (climate.data?.months ?? []).filter((m) => chosen.includes(m.month))
   const tips = guideTips(selectedClimate, essentials.data)
-  const myTrips = (trips.data ?? []).filter((x) => x.countryCode === cc).sort((a, b) => a.startDate.localeCompare(b.startDate))
+  const myTrips = (trips.data ?? []).filter((x) => tripCountries(x).includes(cc)).sort((a, b) => a.startDate.localeCompare(b.startDate))
 
   return (
     <Container className="pt-8">
@@ -170,7 +172,7 @@ export function GuidePage() {
             </div>
           </Card>
 
-          <EssentialsCard country={q.data.country} timeZone={climate.isPending ? undefined : (climate.data?.timezone ?? null)} />
+          <EssentialsCard country={q.data.country} timeZone={zone.isPending ? undefined : (zone.data ?? climate.data?.timezone ?? null)} />
 
           <div className="grid gap-5 lg:grid-cols-5">
             <div className="lg:col-span-3">

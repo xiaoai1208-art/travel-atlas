@@ -20,6 +20,7 @@ import { useAddActivity, useMoveActivity } from './queries'
 import { slotForNew } from './timing'
 import { useLocalizedTripText } from './useLocalized'
 import type { ActivityInput, TripDetail } from './types'
+import { countryParam, tripCountries } from './countries'
 
 type Area = { key: string; label: string; target: PlaceTarget }
 
@@ -30,7 +31,7 @@ type Area = { key: string; label: string; target: PlaceTarget }
 function useAreas(trip: TripDetail): { areas: Area[]; loading: boolean } {
   const { t, lang } = useI18n()
   const country = useCountry(trip.countryCode ?? '')
-  const shown = useLocalizedTripText(trip.name, trip.destinationName, trip.countryCode)
+  const shown = useLocalizedTripText(trip.name, trip.destinationName, countryParam(trip))
   const capital = country.data?.media?.capital
   const centre = trip.latlng ?? capital?.latlng ?? null
   if (!centre) return { areas: [], loading: !!trip.countryCode && country.isPending }
@@ -51,7 +52,13 @@ function useAreas(trip: TripDetail): { areas: Area[]; loading: boolean } {
   const areas = groups.map((g, i): Area => {
     const span = g.days.length > 1 ? `${g.days[0]}–${g.days[g.days.length - 1]}` : String(g.days[0] ?? '')
     const label = i === 0 ? label0 : t('trip.places.dayArea', { n: span })
-    return { key: i === 0 ? 'main' : `area${i}`, label, target: areaTarget({ latlng: g.centre, radiusKm: 5, name: i === 0 ? name : trip.destinationName, countryCode: trip.countryCode }) }
+    return { key: i === 0 ? 'main' : `area${i}`, label, target: areaTarget({
+        latlng: g.centre,
+        radiusKm: 5,
+        name: i === 0 ? name : trip.destinationName,
+        // Another day's area may be in another country of the trip: only the first area is surely in the main one.
+        countryCode: i === 0 || tripCountries(trip).length <= 1 ? trip.countryCode : null,
+      }) }
   })
   return { areas, loading: false }
 }

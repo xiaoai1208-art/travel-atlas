@@ -28,7 +28,7 @@ import { useBudget } from '../features/budget/queries'
 import { ClimateCard } from '../features/guides/ClimateCard'
 import { EssentialsCard } from '../features/guides/EssentialsCard'
 import { TipsCard } from '../features/guides/TipsCard'
-import { useClimate, useEssentials } from '../features/guides/queries'
+import { useClimate, useTimeZone, useEssentials } from '../features/guides/queries'
 import { guideTips, tripMonths } from '../features/guides/tips'
 import { guideUrl, monthsLabel } from './GuidePage'
 import { localizeNotes } from '../features/trips/localize'
@@ -40,6 +40,8 @@ import { ApiError } from '../lib/api'
 import { cn } from '../lib/cn'
 import { formatDateRange, formatMoney } from '../lib/format'
 import { NotFoundPage } from './NotFoundPage'
+import { countryParam, tripCountries } from '../features/trips/countries'
+import { CountryChips } from '../features/trips/CountryChips'
 
 const tabs = ['overview', 'itinerary', 'map', 'places', 'food', 'stay', 'transport', 'budget', 'checklist', 'guide', 'memories', 'notes', 'export'] as const
 type Tab = (typeof tabs)[number]
@@ -105,20 +107,21 @@ function GroupNav({ tab, onChange }: { tab: Tab; onChange: (t: Tab) => void }) {
 
 function TripHeading({ trip }: { trip: TripDetail }) {
   const { t, lang } = useI18n()
-  const text = useLocalizedTripText(trip.name, trip.destinationName, trip.countryCode)
+  const text = useLocalizedTripText(trip.name, trip.destinationName, countryParam(trip))
   return (
     <>
       <h1 className="text-3xl font-normal text-ink">{text.name}</h1>
       <p className="mt-1 text-sm text-ink-soft">
         {text.destination} · {formatDateRange(trip.startDate, trip.endDate, lang)} · {t('trip.people', { n: trip.travellers })}
       </p>
+      {tripCountries(trip).length > 1 && <CountryChips codes={tripCountries(trip)} className="mt-2" />}
     </>
   )
 }
 
 function Overview({ trip }: { trip: TripDetail }) {
   const { t, lang } = useI18n()
-  const text = useLocalizedTripText(trip.name, trip.destinationName, trip.countryCode)
+  const text = useLocalizedTripText(trip.name, trip.destinationName, countryParam(trip))
   const budget = useBudget(trip.id)
   const activities = trip.days.reduce((s, d) => s + d.activities.length, 0)
   const planned = trip.days.reduce(
@@ -159,26 +162,43 @@ function Overview({ trip }: { trip: TripDetail }) {
 }
 
 function Guide({ trip }: { trip: TripDetail }) {
-  const { t, lang } = useI18n()
-  const country = useCountry(trip.countryCode ?? '')
-  const text = useLocalizedTripText(trip.name, trip.destinationName, trip.countryCode)
-  const capital = country.data?.media?.capital
-  const latlng = trip.latlng ?? capital?.latlng ?? null
-  const climate = useClimate(latlng)
-  const essentials = useEssentials(trip.countryCode)
-  const months = tripMonths(trip.startDate, trip.endDate)
-  if (!trip.countryCode) {
+  const { t } = useI18n()
+  const codes = tripCountries(trip)
+  const [picked, setPicked] = useState<string | null>(null)
+  const code = picked && codes.includes(picked) ? picked : (codes[0] ?? null)
+  if (!code) {
     return (
       <Card>
         <EmptyState icon={<BookOpen />} title={t('trip.guideNoCountry')} description={t('trip.guideNoCountryBody')} action={<ButtonLink to={`/trips/${trip.id}/edit`}>{t('trip.edit')}</ButtonLink>} />
       </Card>
     )
   }
-  const place = trip.latlng ? text.destination.split(' · ')[0]! : ((lang === 'zh' ? capital?.nameZh : capital?.nameEn) ?? text.destination)
+  return (
+    <div className="space-y-5">
+      {/* A trip across borders: one guide per country. */}
+      {codes.length > 1 && <CountryChips codes={codes} value={code} onChange={setPicked} />}
+      <CountryGuide key={code} trip={trip} code={code} />
+    </div>
+  )
+}
+
+function CountryGuide({ trip, code }: { trip: TripDetail; code: string }) {
+  const { t, lang } = useI18n()
+  const country = useCountry(code)
+  const text = useLocalizedTripText(trip.name, trip.destinationName, countryParam(trip))
+  const capital = country.data?.media?.capital
+  // The trip's own place is in its main country; for the others, the capital stands in.
+  const own = code === trip.countryCode ? trip.latlng : null
+  const latlng = own ?? capital?.latlng ?? null
+  const climate = useClimate(latlng)
+  const zone = useTimeZone(latlng)
+  const essentials = useEssentials(code)
+  const months = tripMonths(trip.startDate, trip.endDate)
+  const place = own ? text.destination.split(' · ')[0]! : ((lang === 'zh' ? capital?.nameZh : capital?.nameEn) ?? text.destination)
   const tips = guideTips((climate.data?.months ?? []).filter((m) => months.includes(m.month)), essentials.data)
   return (
     <div className="space-y-5">
-      {country.data && <EssentialsCard country={country.data.country} timeZone={climate.isPending ? undefined : (climate.data?.timezone ?? null)} />}
+      {country.data && <EssentialsCard country={country.data.country} timeZone={zone.isPending ? undefined : (zone.data ?? climate.data?.timezone ?? null)} />}
       <div className="grid gap-5 lg:grid-cols-5">
         <div className="lg:col-span-3">
           <ClimateCard latlng={latlng} placeName={place} selected={months} />
@@ -189,14 +209,14 @@ function Guide({ trip }: { trip: TripDetail }) {
       </div>
       <div className="grid gap-5 lg:grid-cols-5">
         <div className="lg:col-span-3">
-          <CountryIntro code={trip.countryCode} />
+          <CountryIntro code={code} />
         </div>
         <div className="lg:col-span-2">
           <WeatherCard latlng={latlng} placeName={place} />
         </div>
       </div>
       <p className="text-xs text-ink-soft">
-        <Link to={guideUrl(trip.countryCode, trip.latlng ? { name: place, latlng: trip.latlng } : null, months)} className="font-bold underline">
+        <Link to={guideUrl(code, own ? { name: place, latlng: own } : null, months)} className="font-bold underline">
           {t('trip.guideMore')}
         </Link>
       </p>

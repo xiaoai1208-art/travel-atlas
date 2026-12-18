@@ -69,14 +69,14 @@ export const TYPE_RULES: Record<string, TypeRule> = {
   Q1107656: { label: 'garden', categories: ['nature', 'relaxation'], visitMin: 75 },
   Q15835: { label: 'Japanese garden', categories: ['nature', 'relaxation'], visitMin: 60 },
   Q167346: { label: 'botanical garden', categories: ['nature', 'relaxation', 'family'], visitMin: 90 },
-  Q8502: { label: 'mountain', categories: ['nature', 'adventure'], visitMin: 180, weight: 0.8 },
+  Q8502: { label: 'mountain', categories: ['nature', 'adventure'], visitMin: 240, weight: 0.7 },
   Q40080: { label: 'beach', categories: ['nature', 'relaxation'], visitMin: 120 },
   Q23397: { label: 'lake', categories: ['nature'], visitMin: 60, weight: 0.8 },
   Q34038: { label: 'waterfall', categories: ['nature', 'adventure'], visitMin: 60 },
-  Q46169: { label: 'national park', categories: ['nature', 'adventure'], visitMin: 180 },
-  Q179049: { label: 'nature reserve', categories: ['nature'], visitMin: 120 },
+  Q46169: { label: 'national park', categories: ['nature', 'adventure'], visitMin: 240, weight: 0.8 },
+  Q179049: { label: 'nature reserve', categories: ['nature'], visitMin: 150, weight: 0.8 },
   Q35509: { label: 'cave', categories: ['nature', 'adventure'], visitMin: 75 },
-  Q2143825: { label: 'hiking trail', categories: ['adventure', 'nature'], visitMin: 150, weight: 0.7 },
+  Q2143825: { label: 'hiking trail', categories: ['adventure', 'nature'], visitMin: 180, weight: 0.7 },
   Q6017969: { label: 'scenic viewpoint', categories: ['nature'], visitMin: 30 },
   Q106695446: { label: 'scenic area', categories: ['nature'], visitMin: 120 },
   Q177380: { label: 'hot spring', categories: ['relaxation'], visitMin: 120 },
@@ -91,8 +91,13 @@ export const TYPE_RULES: Record<string, TypeRule> = {
   Q216107: { label: 'department store', categories: ['shopping'], indoor: true, visitMin: 90, weight: 0.55 },
   Q21000333: { label: 'shopping street', categories: ['shopping'], visitMin: 90 },
   Q62685721: { label: 'pedestrian street', categories: ['shopping'], visitMin: 60, weight: 0.8 },
+  Q96288394: { label: 'shōtengai (shopping arcade street)', categories: ['shopping', 'food'], visitMin: 60 },
   Q330284: { label: 'marketplace', categories: ['shopping', 'food'], visitMin: 75 },
+  Q132510: { label: 'market', categories: ['shopping', 'food'], visitMin: 75 },
   Q2080521: { label: 'market hall', categories: ['shopping', 'food'], indoor: true, visitMin: 75 },
+  // Districts people walk around (Bukchon, Harajuku, Akihabara, a Chinatown). Only well-known ones are kept (see wikidataSource).
+  Q123705: { label: 'neighborhood', categories: ['history', 'shopping'], visitMin: 90, weight: 0.85 },
+  Q202509: { label: 'Chinatown', categories: ['history', 'shopping', 'food'], visitMin: 90 },
   // Food — used for meal suggestions
   Q11707: { label: 'restaurant', categories: ['food'], indoor: true, mealOnly: true, visitMin: 75 },
   Q1962840: { label: 'night market', categories: ['food', 'shopping'], mealOnly: true, visitMin: 90 },
@@ -114,13 +119,15 @@ export const SEARCH_GROUPS: Record<string, { types: string[]; limit: number }> =
     limit: 40,
   },
   family: { types: ['Q43501', 'Q2281788', 'Q194195', 'Q2416723', 'Q740326', 'Q588140', 'Q842478'], limit: 25 },
-  shopping: { types: ['Q11315', 'Q216107', 'Q21000333', 'Q62685721', 'Q330284', 'Q2080521'], limit: 30 },
+  shopping: { types: ['Q11315', 'Q216107', 'Q21000333', 'Q62685721', 'Q330284', 'Q2080521', 'Q96288394', 'Q132510'], limit: 30 },
+  // Markets, old quarters and famous neighbourhoods: walked through rather than "visited", and often what a city is known for.
+  districts: { types: ['Q123705', 'Q202509', 'Q15243209', 'Q132510', 'Q96288394'], limit: 30 },
   food: { types: ['Q11707', 'Q1962840', 'Q863425', 'Q18355750', 'Q1192284', 'Q330284', 'Q2080521'], limit: 50 },
 }
 
 /** Which search groups to run for the chosen preferences (sights, history and food always run). */
 export function groupsFor(prefs: Category[]): string[] {
-  const g = new Set(['sights', 'history', 'food'])
+  const g = new Set(['sights', 'history', 'food', 'districts'])
   const want = (c: Category[]) => prefs.length === 0 || c.some((x) => prefs.includes(x))
   if (want(['museums', 'history', 'family'])) g.add('museums')
   if (want(['nature', 'relaxation', 'adventure'])) g.add('outdoors')
@@ -145,3 +152,104 @@ export function classify(typeIds: string[]): { categories: Category[]; indoor: b
     weight: Math.max(...rules.map((r) => r.weight ?? 1)),
   }
 }
+
+// ---- What kind of outing a place is (worked out from its types, so older saved plans get it too) ----
+
+type Typed = { typeIds: string[] }
+const has = (c: Typed, set: Set<string>) => c.typeIds.some((t) => set.has(t))
+
+/** Theme / amusement / water parks: a whole day on their own. */
+const FULL_DAY = new Set(['Q2416723', 'Q194195', 'Q740326'])
+export const isFullDay = (c: Typed) => has(c, FULL_DAY)
+
+/** Mountains, national parks, nature reserves, hiking trails: a long outing in daylight, never on a travel day. */
+const OUTING = new Set(['Q8502', 'Q46169', 'Q179049', 'Q2143825'])
+export const isOuting = (c: Typed) => has(c, OUTING) && !isFullDay(c)
+
+/** A resort umbrella item ("Tokyo Disney Resort") next to the parks it contains. */
+const RESORT = 'Q875157'
+export const isResortUmbrella = (c: Typed) => c.typeIds.includes(RESORT) && isFullDay(c)
+
+/**
+ * Theatres and concert halls are worth it for a show, not for 45 minutes in the lobby: only places whose
+ * every known type is a venue count (the Sydney Opera House is also an architectural landmark, so it stays).
+ */
+const SHOW_VENUE = new Set(['Q24354'])
+export function isShowVenue(c: Typed): boolean {
+  const known = c.typeIds.filter((t) => t in TYPE_RULES)
+  return known.length > 0 && known.every((t) => SHOW_VENUE.has(t))
+}
+
+/** Markets and food streets: a visit there is also a meal. */
+const SERVES_FOOD = new Set(['Q330284', 'Q132510', 'Q2080521', 'Q96288394', 'Q202509'])
+export const servesFood = (c: Typed) => has(c, SERVES_FOOD)
+
+/**
+ * Places that usually close in the late afternoon (museums, galleries, zoos, aquariums, botanical and
+ * Japanese gardens, palaces, castles). When their real hours are unknown the visit has to be over by then —
+ * a cautious planning rule, not a fact about the place.
+ */
+const CLOSES_EARLY = new Set([
+  'Q33506', 'Q207694', 'Q1007870', 'Q16735822', 'Q17431399', 'Q1970365', 'Q588140', 'Q842478',
+  'Q43501', 'Q2281788', 'Q167346', 'Q15835', 'Q1107656', 'Q16560', 'Q23413',
+])
+export const USUAL_CLOSE_MIN = 17 * 60
+export const closesEarly = (c: Typed) => has(c, CLOSES_EARLY)
+
+/** Neighbourhood items that are also plain administrative areas (a Tokyo chōchō, a Korean dong). */
+export const ADMIN_AREA = new Set(['Q5327369', 'Q56061', 'Q486972', 'Q490329', 'Q6763949', 'Q85988665', 'Q5327704'])
+
+/** Districts, shopping streets and malls: better from late morning into the evening than at 9:00. */
+const LATE_FRIENDLY = new Set(['Q123705', 'Q202509', 'Q21000333', 'Q62685721', 'Q96288394', 'Q11315', 'Q216107'])
+export const isLateFriendly = (c: Typed) => has(c, LATE_FRIENDLY) && !servesFoodOnly(c)
+const servesFoodOnly = (c: Typed) => c.typeIds.every((t) => SERVES_FOOD.has(t))
+
+/** Broad families for variety (six museums of different kinds are still six museums). */
+const FAMILY: Array<[string, Set<string>]> = [
+  ['museum', new Set(['Q33506', 'Q207694', 'Q1007870', 'Q16735822', 'Q17431399', 'Q1970365', 'Q588140', 'Q842478'])],
+  ['worship', new Set(['Q44539', 'Q16970', 'Q2977', 'Q163687', 'Q160742', 'Q32815', 'Q845945', 'Q5393308', 'Q842402', 'Q2680845', 'Q1151612', 'Q697295', 'Q199451', 'Q180987'])],
+  ['green', new Set(['Q22698', 'Q1107656', 'Q15835', 'Q167346'])],
+  ['palace', new Set(['Q16560', 'Q23413', 'Q57821', 'Q1785071'])],
+  ['shopping', new Set(['Q11315', 'Q216107', 'Q21000333', 'Q62685721', 'Q96288394', 'Q330284', 'Q132510', 'Q2080521', 'Q123705', 'Q202509'])],
+]
+export function familyOf(c: Typed): string | null {
+  for (const [name, set] of FAMILY) if (has(c, set)) return name
+  return null
+}
+export const NEIGHBORHOOD = 'Q123705'
+
+/** Lakes and ponds: their map point is the middle of the water; only very famous ones are sights. */
+const WATER = new Set(['Q23397', 'Q104093746', 'Q3253281', 'Q131681'])
+export const isWater = (c: Typed) => has(c, WATER)
+/** Summer places: beaches, bathing sites, water parks. */
+const SUMMER = new Set(['Q40080', 'Q567998', 'Q740326'])
+export const isSummerPlace = (c: Typed) => has(c, SUMMER)
+/** Wild nature that needs daylight and a way in: mountains, national parks, reserves, trails, waterfalls, glaciers. */
+const WILD = new Set(['Q8502', 'Q46169', 'Q179049', 'Q2143825', 'Q34038', 'Q35666', 'Q5421955'])
+export const isWild = (c: Typed) => has(c, WILD)
+
+/**
+ * Places with no opening hours to check: districts, squares, streets, bridges, parks, viewpoints,
+ * monuments and nature. Anything else without recorded hours (temples, shrines, museums, towers…) is
+ * listed in the before-you-go check.
+ */
+const OPEN_ACCESS = new Set([
+  'Q123705', // neighbourhood
+  'Q174782', // square
+  'Q79007', // street
+  'Q34442', // road
+  'Q12280', // bridge
+  'Q22698', // park
+  'Q6017969', // scenic viewpoint
+  'Q4989906', // monument
+  'Q179700', // statue
+  'Q5003624', // memorial
+  'Q8502', // mountain
+  'Q23397', // lake
+  'Q40080', // beach
+  'Q34038', // waterfall
+  'Q46169', // national park
+  'Q2143825', // hiking trail
+  'Q4022', // river
+])
+export const isOpenAccess = (c: Typed) => c.typeIds.length > 0 && c.typeIds.every((t) => OPEN_ACCESS.has(t) || ADMIN_AREA.has(t))

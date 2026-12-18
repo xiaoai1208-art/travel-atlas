@@ -1,5 +1,4 @@
 import { useDeferredValue, useMemo, useState } from 'react'
-import { Link } from 'react-router'
 import { Earth, MapPin, Search } from 'lucide-react'
 import { Container } from '../components/layout/Container'
 import { Button } from '../components/ui/Button'

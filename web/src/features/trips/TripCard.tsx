@@ -13,6 +13,7 @@ import { useDeleteTrip } from './queries'
 import { tripCountdown, tripPhase, phaseLabel } from './phase'
 import { useLocalizedTripText } from './useLocalized'
 import type { TripSummary } from './types'
+import { countryParam, tripCountries } from './countries'
 
 export function TripCard({ trip, landmark }: { trip: TripSummary; landmark: LandmarkProfile | undefined }) {
   const { t, lang } = useI18n()
@@ -20,7 +21,7 @@ export function TripCard({ trip, landmark }: { trip: TripSummary; landmark: Land
   const [confirm, setConfirm] = useState(false)
   const phase = tripPhase(trip)
   const cd = tripCountdown(trip)
-  const text = useLocalizedTripText(trip.name, trip.destinationName, trip.countryCode)
+  const text = useLocalizedTripText(trip.name, trip.destinationName, countryParam(trip))
 
   return (
     <article className="relative overflow-hidden rounded-card border border-line bg-surface shadow-card">
@@ -51,7 +52,14 @@ export function TripCard({ trip, landmark }: { trip: TripSummary; landmark: Land
           </Link>
         </h3>
         <p className="mt-1 flex items-center gap-1 text-xs text-ink-soft">
-          <MapPin className="size-3.5" aria-hidden /> {text.destination}
+          <MapPin className="size-3.5" aria-hidden /> <span className="min-w-0 truncate">{text.destination}</span>
+          {tripCountries(trip).length > 1 && (
+            <span className="ml-1 inline-flex shrink-0 gap-1">
+              {tripCountries(trip).map((code) => (
+                <Flag key={code} code={code} className="!h-3 !w-4" />
+              ))}
+            </span>
+          )}
         </p>
         <p className="mt-0.5 flex items-center gap-1 text-xs text-ink-soft">
           <CalendarDays className="size-3.5" aria-hidden /> {formatDateRange(trip.startDate, trip.endDate, lang)}

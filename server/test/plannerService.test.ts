@@ -26,7 +26,7 @@ function place(id: string, latlng: [number, number], typeIds: string[]): Candida
 
 const input: PlanInput = {
   destination: { name: '京都', displayName: '京都, 日本', countryCode: 'JP', latlng: [35, 135.75], radiusKm: 8, osmUrl: null, wikidataId: null },
-  startDate: '2027-04-01', endDate: '2027-04-02', travellers: 2, budget: 5000, currency: 'MYR', preferences: ['history'], keywords: [], pace: 'moderate',
+  startDate: '2027-04-01', endDate: '2027-04-02', travellers: 2, budget: 5000, currency: 'MYR', preferences: ['history'], keywords: [], pace: 'moderate', edgeDays: 'full',
 }
 
 function seed() {

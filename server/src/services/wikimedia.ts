@@ -270,3 +270,17 @@ export async function itemNames(fetcher: ProviderFetcher, qids: string[]): Promi
   }
   return out
 }
+
+/**
+ * The coordinate Wikidata records for an item (P625): for a city, its centre. An OpenStreetMap
+ * boundary's own point can be far from it (Oslo municipality: 6 km north, in the forest).
+ */
+export async function itemCoordinate(fetcher: ProviderFetcher, qid: string): Promise<[number, number] | null> {
+  if (!/^Q\d+$/.test(qid)) return null
+  const url = `https://www.wikidata.org/w/api.php?action=wbgetclaims&format=json&property=P625&entity=${qid}`
+  const res = await fetcher.fetchJson<{ claims?: { P625?: Array<{ mainsnak?: { datavalue?: { value?: { latitude?: number; longitude?: number; globe?: string } } } }> } }>('wikidata', { url })
+  const v = res.data.claims?.P625?.[0]?.mainsnak?.datavalue?.value
+  if (!v || typeof v.latitude !== 'number' || typeof v.longitude !== 'number') return null
+  if (v.globe && !v.globe.endsWith('/Q2')) return null // Earth only
+  return [v.latitude, v.longitude]
+}

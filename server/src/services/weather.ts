@@ -29,7 +29,8 @@ export async function getWeather(fetcher: ProviderFetcher, lat: number, lng: num
     '&current=temperature_2m,weather_code,wind_speed_10m,relative_humidity_2m' +
     '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max' +
     `&timezone=auto&forecast_days=${Math.min(16, Math.max(1, Math.round(days)))}`
-  const res = await fetcher.fetchJson<OpenMeteo>('openmeteo', { url })
+  // A forecast is normally back in well under a second: don't hang on a slow answer (a stale copy is used then).
+  const res = await fetcher.fetchJson<OpenMeteo>('openmeteo', { url, timeoutMs: 8_000, retries: 1 })
   const d = res.data
   return {
     latlng: [la, lo],
@@ -52,4 +53,30 @@ export async function getWeather(fetcher: ProviderFetcher, lat: number, lng: num
     })),
     source: { provider: 'Open-Meteo', url: 'https://open-meteo.com/', licence: 'CC BY 4.0', fetchedAt: res.fetchedAt, stale: res.stale },
   }
+}
+
+/**
+ * The IANA time zone at a place ("Asia/Tokyo"), for the local clock. Open-Meteo's forecast answers this
+ * in well under a second; when it is slow, Geoapify's reverse geocoding. Kept for 90 days.
+ */
+export async function timeZoneAt(fetcher: ProviderFetcher, lat: number, lng: number): Promise<string | null> {
+  const la = Math.round(lat * 10) / 10
+  const lo = Math.round(lng * 10) / 10
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${la}&longitude=${lo}&current=temperature_2m&forecast_days=1&timezone=auto`
+  try {
+    const { data } = await fetcher.fetchJson<{ timezone?: string }>('openmeteo', { url, ttlSeconds: 90 * 86_400, timeoutMs: 6_000, retries: 0 })
+    if (typeof data.timezone === 'string' && data.timezone.includes('/')) return data.timezone
+  } catch {
+    // Open-Meteo slow or down: ask Geoapify's reverse geocoding, which names the time zone too.
+  }
+  const geo = `https://api.geoapify.com/v1/geocode/reverse?lat=${la}&lon=${lo}&format=json`
+  const { data } = await fetcher.fetchJson<{ results?: Array<{ timezone?: { name?: string } }> }>('geoapify', {
+    url: geo,
+    auth: { type: 'query', param: 'apiKey' },
+    ttlSeconds: 90 * 86_400,
+    timeoutMs: 8_000,
+    retries: 1,
+  })
+  const name = data.results?.[0]?.timezone?.name
+  return typeof name === 'string' && name.includes('/') ? name : null
 }

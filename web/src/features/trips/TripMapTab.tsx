@@ -10,6 +10,7 @@ import type { MapStop } from '../map/TravelMap'
 import { activityKind } from './activityKind'
 import type { Activity, TripDetail } from './types'
 import { useActivityLocalizer } from './useLocalized'
+import { countryParam } from './countries'
 
 /** All stops of a trip that have a location, numbered per day in visiting order. */
 export function tripStops(trip: TripDetail, loc?: { title: (a: Activity) => string; placeName: (a: Activity) => string | null }): MapStop[] {
@@ -43,7 +44,7 @@ function subtitle(a: Activity, loc?: { title: (a: Activity) => string; placeName
 /** The trip's 地图 tab: every located stop on one map, by day, with the day's list beside it. */
 export function TripMapTab({ trip }: { trip: TripDetail }) {
   const { t, lang } = useI18n()
-  const loc = useActivityLocalizer(trip.days, trip.countryCode)
+  const loc = useActivityLocalizer(trip.days, countryParam(trip))
   const stops = tripStops(trip, loc)
   const days = [...new Set(stops.map((s) => s.day))]
   const [day, setDay] = useState<number | null>(days[0] ?? null)

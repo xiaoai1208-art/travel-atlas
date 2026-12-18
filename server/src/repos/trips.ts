@@ -15,7 +15,10 @@ export type Trip = {
   id: string
   name: string
   destinationName: string
+  /** The first (main) country. */
   countryCode: string | null
+  /** Every country of the trip in visiting order, the main one first (Tokyo then Seoul → ["JP", "KR"]). */
+  countryCodes: string[]
   cityName: string | null
   latlng: [number, number] | null
   startDate: string
@@ -68,9 +71,15 @@ const toMinor = (v: number | null | undefined) => (v === null || v === undefined
 const fromMinor = (v: number | null) => (v === null ? null : v / 100)
 
 type TripRow = {
-  id: string; name: string; destination_name: string; country_code: string | null; city_name: string | null; lat: number | null; lng: number | null
+  id: string; name: string; destination_name: string; country_code: string | null; other_countries?: string | null; city_name: string | null; lat: number | null; lng: number | null
   start_date: string; end_date: string; travellers: number; budget_minor: number | null; currency: string; notes: string; status: TripStatus
   created_at: string; updated_at: string
+}
+
+/** Main country first, then the others, each once. */
+export function allCountries(main: string | null, others: string | string[] | null | undefined): string[] {
+  const rest = Array.isArray(others) ? others : (others ?? '').split(',')
+  return [...new Set([main, ...rest].map((c) => (c ?? '').trim().toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c)))]
 }
 
 function tripFromRow(r: TripRow): Trip {
@@ -79,6 +88,7 @@ function tripFromRow(r: TripRow): Trip {
     name: r.name,
     destinationName: r.destination_name,
     countryCode: r.country_code,
+    countryCodes: allCountries(r.country_code, r.other_countries),
     cityName: r.city_name,
     latlng: r.lat !== null && r.lng !== null ? [r.lat, r.lng] : null,
     startDate: r.start_date,
@@ -148,6 +158,8 @@ export type TripInput = {
   name: string
   destinationName: string
   countryCode?: string | null
+  /** Every country, main one first; when given, it also sets countryCode. */
+  countryCodes?: string[]
   cityName?: string | null
   latlng?: [number, number] | null
   startDate: string
@@ -223,15 +235,17 @@ export function createTrip(db: DB, input: TripInput, ownerId?: string): TripDeta
   checkDates(input.startDate, input.endDate)
   const id = randomUUID()
   const t = now()
+  const codes = input.countryCodes?.length ? allCountries(null, input.countryCodes) : allCountries(input.countryCode ?? null, [])
   db.transaction(() => {
     db.prepare(
-      `INSERT INTO trips (id, name, destination_name, country_code, city_name, lat, lng, start_date, end_date, travellers, budget_minor, currency, notes, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO trips (id, name, destination_name, country_code, other_countries, city_name, lat, lng, start_date, end_date, travellers, budget_minor, currency, notes, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       input.name,
       input.destinationName,
-      input.countryCode ?? null,
+      codes[0] ?? null,
+      codes.slice(1).join(','),
       input.cityName ?? null,
       input.latlng?.[0] ?? null,
       input.latlng?.[1] ?? null,
@@ -260,15 +274,22 @@ export function updateTrip(db: DB, id: string, patch: Partial<TripInput>): { tri
   const cur = getTrip(db, id)
   const next = { ...cur, ...patch }
   checkDates(next.startDate, next.endDate)
+  // A new list of countries replaces the old one; a new main country alone keeps the others.
+  const codes = patch.countryCodes
+    ? allCountries(null, patch.countryCodes)
+    : patch.countryCode !== undefined
+      ? allCountries(patch.countryCode, cur.countryCodes.slice(1))
+      : cur.countryCodes
   let moved = 0
   db.transaction(() => {
     db.prepare(
-      `UPDATE trips SET name = ?, destination_name = ?, country_code = ?, city_name = ?, lat = ?, lng = ?, start_date = ?, end_date = ?,
+      `UPDATE trips SET name = ?, destination_name = ?, country_code = ?, other_countries = ?, city_name = ?, lat = ?, lng = ?, start_date = ?, end_date = ?,
          travellers = ?, budget_minor = ?, currency = ?, notes = ?, status = ?, updated_at = ? WHERE id = ?`,
     ).run(
       next.name,
       next.destinationName,
-      next.countryCode ?? null,
+      codes[0] ?? null,
+      codes.slice(1).join(','),
       next.cityName ?? null,
       next.latlng?.[0] ?? null,
       next.latlng?.[1] ?? null,

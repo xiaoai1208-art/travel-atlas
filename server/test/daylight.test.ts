@@ -74,7 +74,9 @@ test("a user's own order is kept, with an after-dark warning", () => {
 
 test('a transfer from the previous city opens the day; sights start after it and lunch is on the way', () => {
   const transfer: Transfer = { fromName: 'Reykjavík', toName: 'Höfn', minutes: 360, km: 458, mode: 'drive', source: 'routed' }
-  const r = scheduleDay([museum], 'moderate', [], new Set(), true, '2026-12-19', undefined, { transfer })
+  // A church, not a museum: a museum reached at 15:30 would be cut (museums usually close by 17:00).
+  const church = place('Ch', reykjavik, ['Q16970'], 60)
+  const r = scheduleDay([church], 'moderate', [], new Set(), true, '2026-12-19', undefined, { transfer })
   const first = r.items[0]!
   assert.equal(first.kind, 'transfer')
   assert.equal((first as { end: string }).end, '15:00')
@@ -95,6 +97,7 @@ test('a whole plan in Reykjavík in December puts no outdoor visit after dark', 
     preferences: [],
     keywords: [],
     pace: 'moderate',
+    edgeDays: 'full',
   }
   const outdoor = [0, 1, 2, 3, 4].map((i) => place(`P${i}`, [64.14 + i * 0.003, -21.93], ['Q22698'], 90))
   const indoor = [0, 1, 2, 3].map((i) => place(`I${i}`, [64.145 + i * 0.002, -21.94], ['Q33506'], 90))

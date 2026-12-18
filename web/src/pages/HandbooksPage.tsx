@@ -16,10 +16,11 @@ import { useLocalizedTripText } from '../features/trips/useLocalized'
 import { useI18n } from '../i18n/I18nProvider'
 import type { MessageKey } from '../i18n/zh'
 import { formatDateRange } from '../lib/format'
+import { countryParam } from '../features/trips/countries'
 
 function HandbookCard({ trip, landmark }: { trip: TripSummary; landmark: LandmarkProfile | undefined }) {
   const { t, lang } = useI18n()
-  const text = useLocalizedTripText(trip.name, trip.destinationName, trip.countryCode)
+  const text = useLocalizedTripText(trip.name, trip.destinationName, countryParam(trip))
   const empty = trip.activityCount === 0
   return (
     <li className="overflow-hidden rounded-card border border-line bg-surface shadow-card">

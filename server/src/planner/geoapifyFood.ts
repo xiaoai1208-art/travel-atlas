@@ -2,6 +2,7 @@ import type { ProviderFetcher } from '../providers/fetcher.js'
 import { placesNear } from '../services/geoapify.js'
 import type { Poi } from '../services/geoapify.js'
 import { haversineKm } from './geo.js'
+import { isUsableHours } from './openingHours.js'
 import type { Candidate, Plan, PlanInput, VisitItem } from './types.js'
 
 /** A real restaurant / food court from OpenStreetMap (via Geoapify), usable only for meal suggestions. */
@@ -86,4 +87,28 @@ export async function fetchFoodNearDays(fetcher: ProviderFetcher, plan: Plan, ca
     }
   }
   return out
+}
+
+/**
+ * Opening hours for sights: Wikidata rarely has them, OpenStreetMap often does. Sights around the city
+ * (Geoapify, one request, cached) are matched to the Wikidata places by their wikidata tag, or by the
+ * same English name within 300 m. Only hours that can be read are used; the rest stay unknown.
+ */
+export async function attachSightHours(fetcher: ProviderFetcher, input: PlanInput, candidates: Candidate[]): Promise<void> {
+  let pois: Poi[]
+  try {
+    pois = await placesNear(fetcher, input.destination.latlng, input.destination.radiusKm, 'sights', 'en', 200)
+  } catch {
+    return // optional: the plan falls back to the cautious "usually closes at 17:00" rule
+  }
+  const withHours = pois.filter((p) => p.openingHours && isUsableHours(p.openingHours))
+  if (withHours.length === 0) return
+  const byQid = new Map(withHours.filter((p) => p.wikidataId).map((p) => [p.wikidataId!, p]))
+  const norm = (x: string | null | undefined) => (x ?? '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+  for (const c of candidates) {
+    if (c.mealOnly || c.openingHours) continue
+    const hit =
+      byQid.get(c.id) ?? withHours.find((p) => norm(p.name) && norm(p.name) === norm(c.name.en) && haversineKm(p.latlng, c.latlng) <= 0.3)
+    if (hit) c.openingHours = hit.openingHours
+  }
 }

@@ -17,6 +17,7 @@ export type ArchiveTrip = {
   name: string
   destinationName: string
   countryCode: string | null
+  countryCodes: string[]
   startDate: string
   endDate: string
   days: number
@@ -87,6 +88,7 @@ export function buildArchive(db: DB, today = new Date().toISOString().slice(0, 1
     name: t.name,
     destinationName: t.destinationName,
     countryCode: t.countryCode,
+    countryCodes: t.countryCodes,
     startDate: t.startDate,
     endDate: t.endDate,
     days: t.dayCount,
@@ -101,11 +103,13 @@ export function buildArchive(db: DB, today = new Date().toISOString().slice(0, 1
   const finished = trips.filter((t) => t.finished)
   const byCountry = new Map<string, { trips: number; lastVisit: string | null; manual: boolean }>()
   for (const t of finished) {
-    if (!t.countryCode) continue
-    const c = byCountry.get(t.countryCode) ?? { trips: 0, lastVisit: null, manual: false }
-    c.trips++
-    if (!c.lastVisit || t.endDate > c.lastVisit) c.lastVisit = t.endDate
-    byCountry.set(t.countryCode, c)
+    // Every country of a trip across borders counts as visited.
+    for (const code of t.countryCodes) {
+      const c = byCountry.get(code) ?? { trips: 0, lastVisit: null, manual: false }
+      c.trips++
+      if (!c.lastVisit || t.endDate > c.lastVisit) c.lastVisit = t.endDate
+      byCountry.set(code, c)
+    }
   }
   for (const code of manualCountries(db, userId)) {
     const c = byCountry.get(code) ?? { trips: 0, lastVisit: null, manual: true }

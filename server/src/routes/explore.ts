@@ -4,7 +4,7 @@ import type { AppContext } from '../context.js'
 import { COUNTRY_DATA_SOURCE, countries, getCountry } from '../data/countries.js'
 import { AppError } from '../lib/errors.js'
 import { getCountryMedia, getPopularCities } from '../services/countryMedia.js'
-import { getWeather } from '../services/weather.js'
+import { getWeather, timeZoneAt } from '../services/weather.js'
 import { countryEssentials, monthlyClimate } from '../services/essentials.js'
 import { countryAttractions, countryDishes } from '../services/countryPlaces.js'
 import { wikipediaSummary } from '../services/wikimedia.js'
@@ -14,6 +14,22 @@ function requireCountry(code: string) {
   const c = getCountry(code)
   if (!c) throw new AppError(404, 'country_not_found', `Unknown country code: ${code}`)
   return c
+}
+
+const PENDING = Symbol('pending')
+/** How long a page waits for weather / climate before it is told "still looking, ask again". */
+const ANSWER_WITHIN_MS = 6_000
+
+/** The value of `p` if it settles within `ms`, else PENDING — `p` keeps running (and fills the cache). */
+async function within<T>(p: Promise<T>, ms: number): Promise<T | typeof PENDING> {
+  p.catch(() => undefined) // a late failure must not become an unhandled rejection
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<typeof PENDING>((resolve) => (timer = setTimeout(() => resolve(PENDING), ms)))
+  try {
+    return await Promise.race([p, late])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 export function exploreRoutes(ctx: AppContext) {
@@ -118,17 +134,30 @@ export function exploreRoutes(ctx: AppContext) {
     return c.json(await countryEssentials(ctx.fetcher, qid))
   })
 
-  /** Typical weather per month from three years of observations; null when unavailable. */
+  /**
+   * Typical weather per month from three years of observations; null when unavailable. The first lookup
+   * for a place can be slow: after a few seconds the answer is `{ pending: true }` while the lookup
+   * finishes in the background (and is cached), and the page asks again.
+   */
   r.get('/climate', async (c) => {
     const parsed = weatherQuery.safeParse(c.req.query())
     if (!parsed.success) throw new AppError(400, 'invalid_query', 'lat and lng must be valid coordinates')
-    return c.json({ climate: await monthlyClimate(ctx.fetcher, parsed.data.lat, parsed.data.lng) })
+    const res = await within(monthlyClimate(ctx.fetcher, parsed.data.lat, parsed.data.lng), ANSWER_WITHIN_MS)
+    return c.json(res === PENDING ? { climate: null, pending: true } : { climate: res })
   })
 
   r.get('/weather', async (c) => {
     const parsed = weatherQuery.safeParse(c.req.query())
     if (!parsed.success) throw new AppError(400, 'invalid_query', 'lat and lng must be valid coordinates')
-    return c.json(await getWeather(ctx.fetcher, parsed.data.lat, parsed.data.lng, parsed.data.days))
+    const res = await within(getWeather(ctx.fetcher, parsed.data.lat, parsed.data.lng, parsed.data.days), ANSWER_WITHIN_MS)
+    return res === PENDING ? c.json({ pending: true }, 202) : c.json(res)
+  })
+
+  /** The place's time zone, for the local clock (no need to wait for the climate). */
+  r.get('/timezone', async (c) => {
+    const parsed = weatherQuery.safeParse(c.req.query())
+    if (!parsed.success) throw new AppError(400, 'invalid_query', 'lat and lng must be valid coordinates')
+    return c.json({ timeZone: await timeZoneAt(ctx.fetcher, parsed.data.lat, parsed.data.lng) })
   })
 
   return r

@@ -65,6 +65,14 @@ export function originOf(c: Context): string {
  * it has to match the host the request was sent to. Requests without Origin
  * (curl, scripts on this computer) are allowed.
  */
+function hostOf(url: string): string | undefined {
+  try {
+    return new URL(url).host
+  } catch {
+    return undefined
+  }
+}
+
 export function originAllowed(c: Context): boolean {
   const origin = c.req.header('origin')
   if (!origin) return true
@@ -77,9 +85,11 @@ export function originAllowed(c: Context): boolean {
   }
   // Same computer: the app on localhost talking to this server on localhost (any port, e.g. through the dev proxy).
   const loopback = (h: string | undefined) => Boolean(h && /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(h))
-  if (loopback(host) && loopback(c.req.header('host'))) return true
+  // The Host header, or the host of the request URL when a client did not send one.
+  const ownHost = c.req.header('host') ?? hostOf(c.req.url)
+  if (loopback(host) && loopback(ownHost)) return true
   const allowed = new Set<string>()
-  for (const h of [c.req.header('host'), c.req.header('x-forwarded-host')?.split(',')[0]?.trim()]) if (h) allowed.add(h)
+  for (const h of [ownHost, c.req.header('x-forwarded-host')?.split(',')[0]?.trim()]) if (h) allowed.add(h)
   return allowed.has(host)
 }
 

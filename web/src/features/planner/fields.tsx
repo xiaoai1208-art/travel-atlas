@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import type { ReactNode } from 'react'
 import { Check } from 'lucide-react'
-import { SelectField } from '../../components/ui/Field'
+import { SelectField, TextField } from '../../components/ui/Field'
 import { useI18n } from '../../i18n/I18nProvider'
 import { cn } from '../../lib/cn'
 import { currencyName } from '../../lib/format'
@@ -88,6 +88,28 @@ export function FieldGroup({ label, hint, children }: { label: string; hint?: st
       <div className="text-xs font-bold text-ink">{label}</div>
       {children}
       {hint && <p className="text-xs text-muted">{hint}</p>}
+    </div>
+  )
+}
+
+/**
+ * Arrival and departure: with flight times the first and last days are planned around them; without,
+ * they are half days unless the traveller says they are whole days.
+ */
+export function FlightTimes({ arriveAt, leaveAt, edgeFull, onChange }: { arriveAt: string; leaveAt: string; edgeFull: boolean; onChange: (patch: { arriveAt?: string; leaveAt?: string; edgeFull?: boolean }) => void }) {
+  const { t } = useI18n()
+  return (
+    <div className="space-y-2">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <TextField type="time" label={t('planner.form.arriveAt')} value={arriveAt} placeholder={t('form.optional')} onChange={(e) => onChange({ arriveAt: e.target.value })} hint={t('planner.form.arriveAtHint')} />
+        <TextField type="time" label={t('planner.form.leaveAt')} value={leaveAt} placeholder={t('form.optional')} onChange={(e) => onChange({ leaveAt: e.target.value })} hint={t('planner.form.leaveAtHint')} />
+      </div>
+      {!arriveAt && !leaveAt && (
+        <label className="flex items-start gap-2 text-xs text-ink-soft">
+          <input type="checkbox" className="mt-0.5" checked={edgeFull} onChange={(e) => onChange({ edgeFull: e.target.checked })} />
+          {t('planner.form.edgeFull')}
+        </label>
+      )}
     </div>
   )
 }

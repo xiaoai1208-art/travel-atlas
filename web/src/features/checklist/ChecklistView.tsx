@@ -15,6 +15,7 @@ import { checklistTitle } from './templateText'
 import { useTrip } from '../trips/queries'
 import { useCountry } from '../explore/queries'
 import type { ChecklistCategory, ChecklistItem } from './types'
+import { tripCountries } from '../trips/countries'
 
 export const checklistCategoryLabel: Record<ChecklistCategory, MessageKey> = {
   documents: 'checklist.cat.documents',
@@ -153,7 +154,8 @@ export function ChecklistView({ tripId }: { tripId: string }) {
   // Budgeting in the destination's own currency usually means a trip at home: no passport / visa / adapter.
   const trip = useTrip(tripId)
   const country = useCountry(trip.data?.countryCode ?? '', !!trip.data?.countryCode)
-  const looksDomestic = !!trip.data && !!country.data?.country.currencies.some((c) => c.code === trip.data!.currency)
+  // A trip across borders always needs a passport.
+  const looksDomestic = !!trip.data && tripCountries(trip.data).length <= 1 && !!country.data?.country.currencies.some((c) => c.code === trip.data!.currency)
   const [domestic, setDomestic] = useState<boolean | null>(null)
   const isDomestic = domestic ?? looksDomestic
 

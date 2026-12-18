@@ -29,6 +29,13 @@ export type PlanInput = {
   avoid?: Category[]
   popularity?: 'famous' | 'balanced' | 'offbeat'
   segments?: Array<{ destination: Destination; startDate: string; endDate: string }>
+  /** Local "HH:MM" of landing on the first day / of the flight home on the last day, when known. */
+  arriveAt?: string | null
+  leaveAt?: string | null
+  /** Without times the first and last days are half days; "full" when the traveller arrives the day before / leaves late. */
+  edgeDays?: 'half' | 'full'
+  origin?: string | null
+  avoidPlaces?: string[]
 }
 
 export type PlaceImage = { file: string; url: string; author: string | null; licence: string | null; licenceUrl: string | null; sourceUrl: string; via?: 'depicts' | 'category' | 'search' | 'nearby'; distanceM?: number }
@@ -69,13 +76,15 @@ export type VisitItem = {
   includesLunch?: boolean
   /** Getting here from the previous stop ('routed' = road network via Geoapify, 'estimated' = from distance). */
   travelMin?: number | null
-  travelMode?: 'walk' | 'drive'
+  travelMode?: 'walk' | 'drive' | 'transit'
   travelSource?: 'routed' | 'estimated'
 }
 export type MealItem = { kind: 'meal'; meal: 'lunch' | 'dinner'; start: string; end: string; suggestionId: string | null; suggestionKm: number | null }
-export type RestItem = { kind: 'rest'; start: string; end: string }
-export type Transfer = { fromName: string; toName: string; minutes: number; km: number; mode: 'drive' | 'flight'; source: 'routed' | 'estimated' }
-export type TransferItem = Transfer & { kind: 'transfer'; start: string; end: string }
+/** `free` = an afternoon left open on purpose. */
+export type RestItem = { kind: 'rest'; start: string; end: string; free?: boolean }
+export type Transfer = { fromName: string; toName: string; minutes: number; km: number; mode: 'drive' | 'flight'; source: 'routed' | 'estimated'; long?: boolean; winter?: boolean }
+/** `edge`: landing at the start / going home at the end of the trip; `timeKnown`: the traveller gave the time. */
+export type TransferItem = Transfer & { kind: 'transfer'; start: string; end: string; edge?: 'arrive' | 'leave'; timeKnown?: boolean }
 export type PlanItem = VisitItem | MealItem | RestItem | TransferItem
 export type DaySun = { rise: string; set: string } | 'polar_night' | 'midnight_sun'
 
@@ -89,6 +98,9 @@ export type DayWarning =
   | 'city_transfer'
   | 'after_dark'
   | 'empty_city'
+  | 'heat'
+  | 'closed_then'
+  | 'too_far'
 export type PlanWarning = 'forecast_partial' | 'forecast_none' | 'few_candidates' | 'no_candidates'
 
 export type PlanDay = {
@@ -101,6 +113,25 @@ export type PlanDay = {
   segment?: number
   sun?: DaySun | null
   transfer?: Transfer | null
+  holiday?: string
+  cold?: boolean
+  climate?: { minC: number; maxC: number; wetDayShare: number; years: number[] }
+}
+
+/** One item of the "before you go" check (server: planner/checks.ts). */
+export type PlanCheck = {
+  level: 'fail' | 'verify'
+  kind: 'closed_then' | 'long_transfer' | 'winter_drive' | 'season_unknown' | 'dark_outdoor' | 'holiday' | 'flight_time' | 'empty_city' | 'no_hours'
+  day: number | null
+  date?: string
+  names?: Array<{ zh: string | null; en: string | null }>
+  from?: string
+  to?: string
+  km?: number
+  minutes?: number
+  holiday?: string
+  winter?: boolean
+  total?: number
 }
 
 export type PlanView = {
@@ -111,6 +142,7 @@ export type PlanView = {
   places: Record<string, Place>
   alternatives: string[]
   candidateCount: number
+  checks?: PlanCheck[]
   tripId: string | null
   createdAt: string
   updatedAt: string

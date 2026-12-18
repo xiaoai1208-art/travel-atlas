@@ -46,6 +46,7 @@ export function EssentialsCard({ country, timeZone, compact = false }: { country
   const home = useHomeCurrency()
   const cur = country.currencies[0]
   const rate = useRate(cur?.code, home)
+  const parts = rateParts(rate.data?.rate.rate)
   const clock = useLocalClock(timeZone)
   const e = q.data
   const na = <span className="font-medium text-muted">{q.isPending ? t('guide.loading') : t('guide.notRecorded')}</span>
@@ -55,6 +56,7 @@ export function EssentialsCard({ country, timeZone, compact = false }: { country
         <span key={x.number} className="mr-3 inline-block">
           <span className="text-lg text-forest-700">{x.number}</span>
           {x.uses.length > 0 && <span className="ml-1 text-[11px] font-medium text-ink-soft">{x.uses.map((u) => pick(u, lang)).join(' / ')}</span>}
+          {x.addedFrom && <span className="ml-1 text-[10px] opacity-75">{t('guide.addedFrom', { source: x.addedFrom.name })}</span>}
         </span>
       ))
     : na
@@ -71,9 +73,9 @@ export function EssentialsCard({ country, timeZone, compact = false }: { country
           label={t('guide.currency')}
           hint={
             cur && cur.code !== home
-              ? rate.data
-                ? t('guide.rate', { from: `${formatNumber(rateParts(rate.data.result).amount, lang)} ${cur.code}`, value: formatNumber(rateParts(rate.data.result).value, lang, 2), to: home, date: formatDate(rate.data.rate.date, lang, { month: 'short', day: 'numeric' }), provider: providerName(rate.data.rate.provider) })
-                : rate.isError
+              ? rate.data && parts
+                ? t('guide.rate', { from: `${formatNumber(parts.amount, lang)} ${cur.code}`, value: formatNumber(parts.value, lang, 2), to: home, date: formatDate(rate.data.rate.date, lang, { month: 'short', day: 'numeric' }), provider: providerName(rate.data.rate.provider) })
+                : rate.isError || (rate.data && !parts)
                   ? t('guide.rateUnavailable')
                   : t('guide.loading')
               : undefined

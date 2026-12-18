@@ -5,6 +5,8 @@ import type { AppContext } from '../context.js'
 import { AppError } from '../lib/errors.js'
 import { clockTime, isoDate } from '../lib/validators.js'
 import { userOf } from '../lib/session.js'
+import { tripChecks } from '../planner/service.js'
+import { dayDirections } from '../services/dayDirections.js'
 import {
   createActivity,
   createTrip,
@@ -28,6 +30,7 @@ const tripInput = z.object({
   name: z.string().trim().min(1, 'Name is required').max(120),
   destinationName: z.string().trim().min(1, 'Destination is required').max(160),
   countryCode: z.string().length(2).toUpperCase().nullable().optional(),
+  countryCodes: z.array(z.string().length(2).toUpperCase()).max(12).optional(),
   cityName: z.string().trim().max(120).nullable().optional(),
   latlng: latlng.optional(),
   startDate: date,
@@ -81,6 +84,17 @@ export function tripRoutes(ctx: AppContext) {
   r.get('/', (c) => c.json({ trips: listTrips(db, userOf(c).id) }))
   r.post('/', async (c) => c.json({ trip: createTrip(db, await parse(c, tripInput), userOf(c).id) }, 201))
   r.get('/:id', (c) => c.json({ trip: getTripDetail(db, c.req.param('id')) }))
+  // The "before you go" check of the plan this trip was made from (empty for other trips).
+  r.get('/:id/checks', (c) => {
+    getTripDetail(db, c.req.param('id')) // 404 for unknown trips
+    return c.json(tripChecks(db, c.req.param('id')))
+  })
+  // How to get from each place of the day to the next (walk / public transport / taxi), for the handbook.
+  r.get('/:id/days/:dayId/directions', async (c) => {
+    const trip = getTripDetail(db, c.req.param('id'))
+    if (!trip.days.some((d) => d.id === c.req.param('dayId'))) throw new AppError(404, 'day_not_found', 'Day not found')
+    return c.json(await dayDirections(ctx.fetcher, trip, c.req.param('dayId'), ctx.env.TRANSITOUS_CONTACT))
+  })
   r.patch('/:id', async (c) => c.json(updateTrip(db, c.req.param('id'), await parse(c, tripInput.partial()))))
   r.delete('/:id', (c) => {
     deleteTrip(db, c.req.param('id'))

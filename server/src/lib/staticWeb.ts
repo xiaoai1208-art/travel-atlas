@@ -29,8 +29,9 @@ const TYPES: Record<string, string> = {
   '.map': 'application/json; charset=utf-8',
 }
 
-export function webDistReady(dir: string): boolean {
-  return fs.existsSync(path.join(dir, 'index.html'))
+export function webDistReady(dir: string | undefined): boolean {
+  // No folder configured (tests, or the API running on its own): nothing to serve.
+  return !!dir && fs.existsSync(path.join(dir, 'index.html'))
 }
 
 /** The file for a request path inside `dir`, or null. Never leaves `dir`. */

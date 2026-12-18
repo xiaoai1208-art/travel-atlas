@@ -74,7 +74,8 @@ export async function placeNameIn(fetcher: ProviderFetcher, q: string, lang: 'zh
   let pick = matching
   if (country) {
     const where = await countriesOf(fetcher, matching)
-    pick = matching.filter((id) => where.get(id)?.has(country.toUpperCase()))
+    const allowed = country.toUpperCase().split(',')
+    pick = matching.filter((id) => allowed.some((code) => where.get(id)?.has(code)))
   }
   const first = pick[0]
   if (!first) return null

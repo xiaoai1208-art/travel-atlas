@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../lib/api'
-import type { Activity, ActivityInput, TripDetail, TripInput, TripSummary } from './types'
+import type { Activity, ActivityInput, DayLeg, TripDetail, TripInput, TripSummary } from './types'
+import type { PlanCheck } from '../planner/types'
 
 export function useTrips() {
   return useQuery({ queryKey: ['trips'], queryFn: () => api<{ trips: TripSummary[] }>('/trips').then((r) => r.trips) })
@@ -8,6 +9,22 @@ export function useTrips() {
 
 export function useTrip(id: string) {
   return useQuery({ queryKey: ['trip', id], queryFn: () => api<{ trip: TripDetail }>(`/trips/${id}`).then((r) => r.trip) })
+}
+
+/** The planner's "before you go" check for a trip made from a plan (empty otherwise). */
+export function useTripChecks(id: string) {
+  return useQuery({ queryKey: ['trip', id, 'checks'], queryFn: () => api<{ checks: PlanCheck[]; planUpdatedAt: string | null }>(`/trips/${id}/checks`) })
+}
+
+/** Directions between the places of one day (public transport looked up live, cached on the server for a week). */
+export function useDayDirections(tripId: string, dayId: string, enabled = true) {
+  return useQuery({
+    queryKey: ['trip', tripId, 'directions', dayId],
+    queryFn: () => api<{ legs: DayLeg[]; hasStay: boolean }>(`/trips/${tripId}/days/${dayId}/directions`),
+    enabled,
+    staleTime: 60 * 60_000,
+    retry: 1,
+  })
 }
 
 /** Shared invalidation after any change to a trip. */

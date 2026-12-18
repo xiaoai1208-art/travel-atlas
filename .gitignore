@@ -1,0 +1,9 @@
+# Database
+/server/data/*.db
+/server/data/backups/
+
+# Cache
+/server/data/cache/
+
+# Uploaded files
+/server/data/uploads/

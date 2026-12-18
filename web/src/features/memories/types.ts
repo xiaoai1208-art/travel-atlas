@@ -30,6 +30,7 @@ export type ArchiveTrip = {
   name: string
   destinationName: string
   countryCode: string | null
+  countryCodes?: string[]
   startDate: string
   endDate: string
   days: number

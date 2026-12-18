@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { api } from '../../lib/api'
+import { api, untilReady } from '../../lib/api'
 import type { Country, CountryMedia, DataSource, LandmarkJobStatus, LandmarkProfile, PopularCity, Weather, WikiSummary } from './types'
 import type { Place } from '../planner/types'
 
@@ -54,7 +54,11 @@ export function usePopularCities(code: string) {
 export function useWeather(latlng: [number, number] | null | undefined) {
   return useQuery({
     queryKey: ['weather', latlng?.[0], latlng?.[1]],
-    queryFn: () => api<Weather>(`/weather?lat=${latlng![0]}&lng=${latlng![1]}`),
+    queryFn: async () => {
+      const r = await untilReady(() => api<Weather & { pending?: boolean }>(`/weather?lat=${latlng![0]}&lng=${latlng![1]}`))
+      if (!r) throw new Error('The weather could not be loaded right now — try again in a moment.')
+      return r
+    },
     enabled: !!latlng,
     staleTime: 30 * 60_000,
   })

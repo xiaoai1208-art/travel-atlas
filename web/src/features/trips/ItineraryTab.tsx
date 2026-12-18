@@ -20,6 +20,7 @@ import { activityKind } from './activityKind'
 import { useActivityLocalizer } from './useLocalized'
 import { useClimate } from '../guides/queries'
 import { dayIssues, hhmm, retimeDay, sunTimes, toMin } from './timing'
+import { countryParam } from './countries'
 
 export function dayLabel(day: Pick<TripDay, 'dayIndex' | 'date'>, lang: 'zh' | 'en', t: ReturnType<typeof useI18n>['t']) {
   return `${t('trip.dayN', { n: day.dayIndex + 1 })} · ${formatDate(day.date, lang, { month: 'long', day: 'numeric', weekday: 'short' })}`
@@ -39,7 +40,7 @@ function ActivityRow({ trip, day, activity, index }: { trip: TripDetail; day: Tr
   const [editing, setEditing] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const count = day.activities.length
-  const loc = useActivityLocalizer(trip.days, trip.countryCode)
+  const loc = useActivityLocalizer(trip.days, countryParam(trip))
 
   const meta = [
     // "步行前往 · 停留 45 分钟", not "步行 · 45 分钟" (which reads like a 45-minute walk).
@@ -186,7 +187,7 @@ export function dayCentre(day: TripDay, trip: Pick<TripDetail, 'latlng' | 'days'
 function DayTiming({ trip, day, daylight }: { trip: TripDetail; day: TripDay; daylight: { rise: number; set: number } | null }) {
   const { t, lang } = useI18n()
   const qc = useQueryClient()
-  const loc = useActivityLocalizer(trip.days, trip.countryCode)
+  const loc = useActivityLocalizer(trip.days, countryParam(trip))
   const [busy, setBusy] = useState(false)
   const issues = dayIssues(day.activities, daylight)
   const changes = retimeDay(day.activities)

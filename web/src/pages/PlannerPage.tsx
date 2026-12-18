@@ -69,7 +69,7 @@ function RecentPlans({ plans }: { plans: PlanSummary[] }) {
 }
 
 export function PlannerPage() {
-  const { t, lang } = useI18n()
+  const { t } = useI18n()
   const [tab, setTab] = useState<'chat' | 'form'>('chat')
   const plans = usePlans()
   const status = useAssistantStatus()

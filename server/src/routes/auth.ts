@@ -66,7 +66,7 @@ export function authRoutes(ctx: AppContext) {
       // Whether sign-up asks for the code from SIGNUP_CODE (the code itself is never sent).
       signupCode: Boolean(env.SIGNUP_CODE),
       // Public address for invite links (APP_URL), when set.
-      appUrl: env.APP_URL ?? null,
+      appUrl: env.APP_URL?.replace(/\/+$/, '') ?? null,
     }),
   )
 

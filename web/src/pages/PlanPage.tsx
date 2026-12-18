@@ -9,6 +9,7 @@ import {
   Database,
   ExternalLink,
   Info,
+  ListChecks,
   Map as MapIcon,
   MapPin,
   Plane,
@@ -35,6 +36,7 @@ import { ErrorState, LoadingState } from '../components/ui/States'
 import { weatherKey } from '../features/explore/labels'
 import { iconFor } from '../features/explore/WeatherCard'
 import { categoryLabel, dayWarningLabel, paceLabel, planWarningLabel } from '../features/planner/labels'
+import { PlanChecks } from '../features/planner/PlanChecks'
 import { useApplyPlan, useDeletePlan, useEditPlan, usePlan, useRegenerateDay } from '../features/planner/queries'
 import { visitIds } from '../features/planner/types'
 import { cuisinesOf, readableHours } from '../features/places/poiLabels'
@@ -146,7 +148,7 @@ function VisitRow({ view, dayIndex, item, index, count, edits }: { view: PlanVie
             {item.travelMin != null && item.travelMode ? (
               <div className="flex flex-wrap items-center gap-1.5">
                 <dd>
-                  {t(item.travelMode === 'walk' ? 'planner.plan.travelWalk' : 'planner.plan.travelDrive', { n: item.travelMin })}
+                  {t(item.travelMode === 'walk' ? 'planner.plan.travelWalk' : item.travelMode === 'transit' ? 'planner.plan.travelTransit' : 'planner.plan.travelDrive', { n: item.travelMin })}
                   {item.legKm !== null && <span className="text-muted"> · {t('planner.plan.legShort', { km: formatNumber(item.legKm, lang, 1) })}</span>}
                 </dd>
                 <ProvenanceBadge kind="estimated" source={t(item.travelSource === 'routed' ? 'planner.plan.travelRouted' : 'planner.plan.travelRough')} />
@@ -268,6 +270,11 @@ function DaySection({ view, day, index, edits }: { view: PlanView; day: PlanDay;
               <span>{t('planner.plan.noForecast')}</span>
             )}
             {day.rainy && <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-800">{t('planner.plan.rainyDay')}</span>}
+            {day.holiday && (
+              <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-warning" title={day.holiday}>
+                {t('planner.plan.holiday')}
+              </span>
+            )}
             {visits.length > 1 && <span>· {t('planner.plan.dayKm', { km: formatNumber(day.totalKm, lang, 1) })}</span>}
             {day.sun && (
               <span className="inline-flex items-center gap-1" title={t('planner.plan.sunSource')}>
@@ -295,6 +302,17 @@ function DaySection({ view, day, index, edits }: { view: PlanView; day: PlanDay;
           {t('planner.plan.regenerate')}
         </Button>
       </div>
+      {day.climate && (
+        <p className="mb-2 text-xs text-ink-soft">
+          {t('planner.plan.climate', {
+            min: Math.round(day.climate.minC),
+            max: Math.round(day.climate.maxC),
+            wet: Math.round(day.climate.wetDayShare * 100),
+            from: day.climate.years[0] ?? '',
+            to: day.climate.years[day.climate.years.length - 1] ?? '',
+          })}
+        </p>
+      )}
       {regen.isError && <p className="mb-2 text-xs text-danger">{t('planner.err.regenerate')}</p>}
       {day.warnings.length > 0 && (
         <ul className="mb-3 space-y-1">
@@ -315,22 +333,44 @@ function DaySection({ view, day, index, edits }: { view: PlanView; day: PlanDay;
               return <VisitRow key={`${item.candidateId}-${i}`} view={view} dayIndex={index} item={item} index={vi} count={visits.length} edits={edits} />
             }
             if (item.kind === 'meal') return <MealRow key={`meal-${i}`} view={view} item={item} />
+            if (item.kind === 'transfer' && item.edge)
+              return (
+                <li key={`edge-${i}`} className="flex gap-4 rounded-xl bg-sage-50 px-4 py-3 text-sm text-ink">
+                  {/* The row's own moment: landing on day 1, leaving the city for the airport on the last day (the flight time is in the note). */}
+                  <div className="w-12 shrink-0 font-bold">{item.timeKnown ? item.start : '—'}</div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 font-bold">
+                      <Plane className="size-4 text-sage-500" aria-hidden />
+                      {item.edge === 'arrive' ? t('planner.plan.arriveTitle', { city: item.toName }) : t('planner.plan.leaveTitle', { city: item.fromName })}
+                      {!item.timeKnown && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-warning">{t('planner.plan.provisional')}</span>}
+                    </div>
+                    <p className="mt-0.5 text-xs text-ink-soft">
+                      {item.edge === 'arrive'
+                        ? t(item.timeKnown ? 'planner.plan.arriveKnown' : 'planner.plan.arriveUnknown', { time: item.start, ready: item.end })
+                        : t(item.timeKnown ? 'planner.plan.leaveKnown' : 'planner.plan.leaveUnknown', { time: item.start, flight: item.end })}
+                    </p>
+                  </div>
+                </li>
+              )
             if (item.kind === 'transfer')
               return (
                 <li key={`transfer-${i}`} className="flex gap-4 rounded-xl bg-sage-50 px-4 py-3 text-sm text-ink">
                   <div className="w-12 shrink-0 font-bold">{item.start}</div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 font-bold">
-                      {item.mode === 'flight' ? <Plane className="size-4 text-sage-500" aria-hidden /> : <Car className="size-4 text-sage-500" aria-hidden />}
+                      {item.mode === 'flight' && !item.long ? <Plane className="size-4 text-sage-500" aria-hidden /> : <Car className="size-4 text-sage-500" aria-hidden />}
                       {t('planner.plan.transferTitle', { from: item.fromName, to: item.toName })}
                     </div>
                     <p className="mt-0.5 text-xs text-ink-soft">
-                      {item.mode === 'flight'
-                        ? t('planner.plan.transferFlight', { km: item.km })
-                        : t(item.source === 'routed' ? 'planner.plan.transferRouted' : 'planner.plan.transferRough', {
-                            h: formatNumber(Math.round(item.minutes / 6) / 10, lang, 1),
-                            km: item.km,
-                          })}
+                      {item.long
+                        ? t('planner.plan.transferLong', { km: item.km, h: formatNumber(Math.round(item.minutes / 6) / 10, lang, 1) }) +
+                          (item.winter ? ` ${t('planner.plan.winterNoDrive')}` : '')
+                        : item.mode === 'flight'
+                          ? t('planner.plan.transferFlight', { km: item.km })
+                          : t(item.source === 'routed' ? 'planner.plan.transferRouted' : 'planner.plan.transferRough', {
+                              h: formatNumber(Math.round(item.minutes / 6) / 10, lang, 1),
+                              km: item.km,
+                            }) + (item.winter ? ` ${t('planner.plan.winterDrive')}` : '')}
                     </p>
                   </div>
                 </li>
@@ -339,7 +379,7 @@ function DaySection({ view, day, index, edits }: { view: PlanView; day: PlanDay;
               <li key={`rest-${i}`} className="flex gap-4 px-4 py-1.5 text-xs text-ink-soft">
                 <div className="w-12 shrink-0 font-bold">{item.start}</div>
                 <div className="flex items-center gap-1.5">
-                  <Coffee className="size-3.5" aria-hidden /> {t('planner.plan.rest', { from: item.start, to: item.end })}
+                  <Coffee className="size-3.5" aria-hidden /> {t(item.free ? 'planner.plan.free' : 'planner.plan.rest', { from: item.start, to: item.end })}
                 </div>
               </li>
             )
@@ -465,6 +505,13 @@ function PlanBody({ view }: { view: PlanView }) {
                 </li>
               ))}
             </ul>
+          )}
+          {view.checks && (
+            <Card className="p-5">
+              <CardTitle icon={<ListChecks />}>{t('check.title')}</CardTitle>
+              <p className="mb-3 text-xs leading-relaxed text-ink-soft">{t('check.intro')}</p>
+              <PlanChecks checks={view.checks} />
+            </Card>
           )}
           <PlanMap view={view} />
           {plan.days.map((d, i) => (

@@ -58,7 +58,10 @@ test('essentials read numbers, plug letters, voltage and driving side from Wikid
     },
   } as unknown as ProviderFetcher
   const e = await countryEssentials(fetcher, 'Q17')
-  assert.deepEqual(e.emergency.map((x) => [x.number, x.uses.map((u) => u.en)]), [['110', ['police']], ['119', ['fire']]])
+  // Wikidata lists 119 only as fire; JNTO's "Fire/Ambulance 119" adds the ambulance, with its source.
+  assert.deepEqual(e.emergency.map((x) => [x.number, x.uses.map((u) => u.en)]), [['110', ['police']], ['119', ['fire', 'ambulance']]])
+  assert.equal(e.emergency[1]!.addedFrom?.url, 'https://www.japan.travel/en/plan/hotline/')
+  assert.equal(e.emergency[0]!.addedFrom, undefined)
   assert.deepEqual(e.plugs.map((p) => p.type), ['A', 'B'])
   assert.deepEqual(e.voltage, [{ volts: 100, hertz: 50 }, { volts: 100, hertz: 60 }])
   assert.equal(e.drivingSide, 'left')

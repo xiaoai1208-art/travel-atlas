@@ -16,6 +16,7 @@ import { useLocalizedTripText } from '../features/trips/useLocalized'
 import { formatDateRange } from '../lib/format'
 import type { MessageKey } from '../i18n/zh'
 import { useMe } from '../features/auth/queries'
+import { countryParam } from '../features/trips/countries'
 
 
 function Hero({ guest = false }: { guest?: boolean }) {
@@ -162,7 +163,7 @@ function NextTrip() {
   const { t, lang } = useI18n()
   const trips = useTrips()
   const next = [...(trips.data ?? [])].filter((x) => tripPhase(x) !== 'completed').sort((a, b) => a.startDate.localeCompare(b.startDate))[0]
-  const text = useLocalizedTripText(next?.name ?? '', next?.destinationName ?? '', next?.countryCode ?? null)
+  const text = useLocalizedTripText(next?.name ?? '', next?.destinationName ?? '', countryParam(next))
   if (!next) return null
   const cd = tripCountdown(next)
   return (

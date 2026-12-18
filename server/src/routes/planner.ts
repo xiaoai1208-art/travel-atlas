@@ -3,7 +3,7 @@ import type { Context } from 'hono'
 import { z } from 'zod'
 import type { AppContext } from '../context.js'
 import { AppError } from '../lib/errors.js'
-import { applyPlan, createPlan, deletePlan, editPlan, getPlan, listPlans, regenerateDay, requirePlanOwner } from '../planner/service.js'
+import { applyPlan, createPlan, deletePlan, editPlan, getPlan, listPlans, MAX_PLAN_CITIES, MAX_PLAN_DAYS, regenerateDay, requirePlanOwner } from '../planner/service.js'
 import { userOf } from '../lib/session.js'
 import { CATEGORIES } from '../planner/types.js'
 import { lookupPlace, searchCities } from '../services/geocode.js'
@@ -58,7 +58,14 @@ const planInput = z.object({
   pace: z.enum(['relaxed', 'moderate', 'intensive']),
   avoid: z.array(z.enum(CATEGORIES)).max(CATEGORIES.length).optional(),
   popularity: z.enum(['famous', 'balanced', 'offbeat']).optional(),
-  segments: z.array(z.object({ destination, startDate: date, endDate: date })).max(6).optional(),
+  segments: z.array(z.object({ destination, startDate: date, endDate: date })).max(MAX_PLAN_CITIES).optional(),
+  // Arrival / departure: local "HH:MM" when known; otherwise the first and last days are half days unless "full".
+  arriveAt: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
+  leaveAt: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional(),
+  edgeDays: z.enum(['half', 'full']).optional(),
+  origin: z.string().trim().max(80).nullable().optional(),
+  avoidPlaces: z.array(z.string().trim().min(1).max(80)).max(30).optional(),
+  via: z.enum(['assistant', 'form']).optional(),
 })
 
 async function parse<T extends z.ZodTypeAny>(c: Context, schema: T): Promise<z.infer<T>> {
@@ -291,7 +298,8 @@ export function geoRoutes(ctx: AppContext) {
   r.get('/place-name', async (c) => {
     const lang = c.req.query('lang') === 'en' ? 'en' : 'zh'
     const q = (c.req.query('q') ?? '').trim().slice(0, 80)
-    const country = /^[A-Za-z]{2}$/.test(c.req.query('country') ?? '') ? c.req.query('country')! : null
+    // One country, or several for a trip across borders ("JP,KR").
+    const country = /^[A-Za-z]{2}(,[A-Za-z]{2}){0,11}$/.test(c.req.query('country') ?? '') ? c.req.query('country')! : null
     if (!q) return c.json({ name: null })
     return c.json({ name: await placeNameIn(ctx.fetcher, q, lang, country) })
   })
@@ -338,7 +346,7 @@ export function plannerRoutes(ctx: AppContext) {
   })
 
   r.put('/plans/:id/days', async (c) => {
-    const { visitsByDay } = await parse(c, z.object({ visitsByDay: z.array(z.array(z.string().regex(/^Q\d+$/)).max(20)).max(31) }))
+    const { visitsByDay } = await parse(c, z.object({ visitsByDay: z.array(z.array(z.string().regex(/^Q\d+$/)).max(20)).max(MAX_PLAN_DAYS) }))
     return c.json(await editPlan(ctx.db, ctx.fetcher, c.req.param('id'), visitsByDay))
   })
 

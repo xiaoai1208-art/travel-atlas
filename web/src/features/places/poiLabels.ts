@@ -110,6 +110,12 @@ const DAYS_ZH: Record<string, string> = { Mo: '周一', Tu: '周二', We: '周�
 
 /** OpenStreetMap opening_hours, lightly readable ("Mo-Fr 09:00-18:00" → "周一-周五 09:00-18:00"); original kept in English. */
 export function readableHours(raw: string, lang: Lang): string {
+  // "15:00-13:00" (closing before opening, not a late-night place) is a mistake in the record: say so.
+  for (const m of raw.matchAll(/(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})/g)) {
+    const from = Number(m[1]) * 60 + Number(m[2])
+    const to = Number(m[3]) * 60 + Number(m[4])
+    if (to <= from && to > 6 * 60) return lang === 'zh' ? '记录有误，请自行确认' : 'recorded wrongly — please check'
+  }
   if (lang !== 'zh') return raw.replace(/;\s*/g, '; ')
   if (raw.trim() === '24/7') return '24 小时营业'
   return raw.replace(/\b(Mo|Tu|We|Th|Fr|Sa|Su|PH|off|closed)\b/g, (m) => DAYS_ZH[m]).replace(/;\s*/g, '；')

@@ -89,3 +89,35 @@ test('deleting a trip removes its days and activities', () => {
   assert.equal(listTrips(db).length, 0)
   assert.throws(() => getTripDetail(db, t.id), /not found/)
 })
+
+test('a trip can cross borders: every country is kept, main one first', async () => {
+  const db = testDb()
+  const t = createTrip(db, { ...base, destinationName: '东京 · 首尔', countryCodes: ['jp', 'KR', 'JP'] })
+  assert.equal(t.countryCode, 'JP')
+  assert.deepEqual(t.countryCodes, ['JP', 'KR'])
+  // A new main country keeps the others; a new list replaces them.
+  assert.deepEqual(updateTrip(db, t.id, { countryCode: 'KR' }).trip.countryCodes, ['KR'])
+  assert.deepEqual(updateTrip(db, t.id, { countryCodes: ['JP', 'KR', 'TW'] }).trip.countryCodes, ['JP', 'KR', 'TW'])
+  assert.deepEqual(updateTrip(db, t.id, { countryCode: 'TH' }).trip.countryCodes, ['TH', 'KR', 'TW'])
+  assert.deepEqual(createTrip(db, base).countryCodes, ['JP'])
+
+  // Both countries count as visited once the trip is over.
+  const { buildArchive } = await import('../src/services/archive.ts')
+  const db2 = testDb()
+  createTrip(db2, { ...base, startDate: '2025-07-01', endDate: '2025-07-10', countryCodes: ['JP', 'KR'] })
+  const visited = buildArchive(db2, '2026-01-01').countries.map((c) => c.code).sort()
+  assert.deepEqual(visited, ['JP', 'KR'])
+
+  // Trips saved from multi-city plans before the change get their other countries from the plan.
+  const { migrations: MIGRATIONS } = await import('../src/db/migrations.ts')
+  const db3 = testDb()
+  const old = createTrip(db3, base)
+  const seg = (cc: string) => ({ destination: { countryCode: cc } })
+  db3.prepare("INSERT INTO planner_plans (id, engine, input, candidates, plan, trip_id, created_at, updated_at) VALUES ('p', 'rules', ?, '[]', '{}', ?, 'x', 'x')").run(
+    JSON.stringify({ segments: [seg('JP'), seg('JP'), seg('KR')] }),
+    old.id,
+  )
+  const backfill = MIGRATIONS.find((m) => m.version === 9)!.sql.split('\n').filter((l) => !l.startsWith('ALTER')).join('\n')
+  db3.exec(backfill)
+  assert.deepEqual(getTripDetail(db3, old.id).countryCodes, ['JP', 'KR'])
+})

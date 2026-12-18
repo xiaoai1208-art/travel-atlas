@@ -12,6 +12,7 @@ export type ProviderId =
   | 'wikidata'
   | 'nominatim'
   | 'transitous'
+  | 'nager'
   | 'groq'
   | 'gemini'
   | 'ollama'
@@ -145,6 +146,16 @@ export const providers: Record<ProviderId, ProviderConfig> = {
     ratePerSecond: 1,
     dailyLimit: 2_000,
     officialQuota: 'Max 1 request / s, User-Agent required, no bulk use',
+    defaultTtlSeconds: 30 * DAY,
+  },
+  nager: {
+    id: 'nager',
+    name: 'Nager.Date',
+    homepage: 'https://date.nager.at/',
+    attribution: 'Public holidays via Nager.Date (open source, MIT)',
+    ratePerSecond: 1,
+    dailyLimit: 500,
+    officialQuota: 'No published limit, no key',
     defaultTtlSeconds: 30 * DAY,
   },
   transitous: {

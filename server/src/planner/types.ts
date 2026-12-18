@@ -88,9 +88,31 @@ export type PlanInput = {
   /** Places the assistant picked from the real candidate list to make sure they are included. */
   boostIds?: string[]
   /** Multi-city trips: consecutive date ranges, one destination each. */
-  segments?: Array<{ destination: PlanInput['destination']; startDate: string; endDate: string }>
+  segments?: Array<{ destination: PlanInput['destination']; startDate: string; endDate: string; transit?: boolean }>
   /** Set by the service for one city's sub-plan: the transfer that opens its first day. */
   transferIn?: Transfer | null
+  /**
+   * Arrival and departure. `arriveAt` / `leaveAt` are local times ("HH:MM") of landing on the first day and
+   * of the flight / train home on the last day, when the traveller knows them. Without them the first and
+   * last days are half days (`edgeDays: 'half'`, the default) unless the traveller says they are full days
+   * (they arrive the day before, or leave late at night).
+   */
+  arriveAt?: string | null
+  leaveAt?: string | null
+  edgeDays?: 'half' | 'full'
+  /** Where the traveller comes from ("Kuala Lumpur"), for the arrival / departure notes. */
+  origin?: string | null
+  /** Places the traveller does not want (Wikidata IDs or names, e.g. "Yasukuni Shrine"). */
+  avoidPlaces?: string[]
+  /** Set by the service for one city's sub-plan: whether its first day starts / last day ends the whole trip. */
+  tripStart?: boolean
+  tripEnd?: boolean
+  /** Set by the service: the city has a dense public-transport network worth suggesting over taxis. */
+  transit?: boolean
+  /** Who asked for the plan: the AI assistant (it read the request, chose cities and days) or the planner form. */
+  via?: 'assistant' | 'form'
+  /** Set by the service: public holidays in this city's country on the trip dates (date → name). */
+  holidays?: Record<string, string>
 }
 
 export type VisitItem = {
@@ -103,7 +125,7 @@ export type VisitItem = {
   legKm: number | null
   /** Getting here from the previous stop: minutes and mode; 'routed' = from the road network (Geoapify), 'estimated' = from distance. */
   travelMin?: number | null
-  travelMode?: 'walk' | 'drive'
+  travelMode?: 'walk' | 'drive' | 'transit'
   travelSource?: 'routed' | 'estimated'
   /** A long visit (theme park, national park) that spans lunchtime — eat there. */
   includesLunch?: boolean
@@ -117,7 +139,8 @@ export type MealItem = {
   suggestionId: string | null
   suggestionKm: number | null
 }
-export type RestItem = { kind: 'rest'; start: string; end: string }
+/** A break; `free` = an open afternoon (wander, shop, back to the hotel) left on purpose every few days. */
+export type RestItem = { kind: 'rest'; start: string; end: string; free?: boolean }
 /** Getting from the previous city to this one, at the start of the first day there. */
 export type Transfer = {
   fromName: string
@@ -128,8 +151,16 @@ export type Transfer = {
   mode: 'drive' | 'flight'
   /** 'routed' = Geoapify road route; 'estimated' = from straight-line distance. */
   source: 'routed' | 'estimated'
+  /** Too far to drive in a day (over ~400 km by road): flight, night train or long-distance bus. `minutes` = the drive. */
+  long?: boolean
+  /** In a cold or dark season: winter roads, short days. */
+  winter?: boolean
 }
-export type TransferItem = Transfer & { kind: 'transfer'; start: string; end: string }
+/**
+ * A journey on the plan. `edge`: 'arrive' = landing at the start of the trip, 'leave' = going home at the end
+ * (times are the traveller's when known, otherwise a placeholder to adjust); without `edge`, between two cities.
+ */
+export type TransferItem = Transfer & { kind: 'transfer'; start: string; end: string; edge?: 'arrive' | 'leave'; timeKnown?: boolean }
 export type PlanItem = VisitItem | MealItem | RestItem | TransferItem
 
 /** Sunrise / sunset in local time ("HH:MM"), or a polar day / night. */
@@ -145,6 +176,9 @@ export type DayWarning =
   | 'city_transfer'
   | 'after_dark'
   | 'empty_city'
+  | 'heat'
+  | 'closed_then'
+  | 'too_far'
 
 export type PlanDay = {
   date: string
@@ -159,6 +193,24 @@ export type PlanDay = {
   sun?: DaySun | null
   /** The drive / flight from the previous city, on the first day in a new city. */
   transfer?: Transfer | null
+  /** Landing at the start of the trip / going home at the end (first / last day of the whole trip). */
+  arrival?: TransferItem | null
+  departure?: TransferItem | null
+  /** When sightseeing can start and must end ("HH:MM"), on days shortened by travel or a free afternoon. */
+  bounds?: { start: string; end: string } | null
+  /** An open afternoon left on purpose. */
+  free?: boolean
+  /** A hot day (forecast high ≥ 31 °C, or a usual high ≥ 30 °C for the dates): midday indoors. */
+  hot?: boolean
+  /** A cold season here (usual or forecast highs below 5 °C): no outdoor summer places. */
+  cold?: boolean
+  /** A public holiday ("Christmas Day"): many places close or open shorter. */
+  holiday?: string
+  /**
+   * First day in a city: what these dates were usually like there in recent years (observations,
+   * Open-Meteo / ERA5), for packing. Not a forecast.
+   */
+  climate?: { minC: number; maxC: number; wetDayShare: number; years: number[] }
 }
 
 export type PlanWarning = 'forecast_partial' | 'forecast_none' | 'few_candidates' | 'no_candidates'
@@ -171,7 +223,11 @@ export type Plan = {
   bufferMin: number
 }
 
-export type Weather = { byDate: Record<string, DayWeather>; forecastUntil: string | null; utcOffsetSec?: number | null }
+/**
+ * `climateMaxC`: average daily high on these dates in recent years (observations), used for days the
+ * forecast does not reach yet — e.g. to keep midday indoors in a hot July.
+ */
+export type Weather = { byDate: Record<string, DayWeather>; forecastUntil: string | null; utcOffsetSec?: number | null; climateMaxC?: number | null }
 
 export interface PlanningEngine {
   readonly id: string

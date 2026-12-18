@@ -363,4 +363,21 @@ ALTER TABLE trip_invites ADD COLUMN uses INTEGER NOT NULL DEFAULT 0;
 UPDATE trip_invites SET revoked_at = COALESCE(revoked_at, CURRENT_TIMESTAMP) WHERE link_token IS NULL;
 `,
   },
+  {
+    version: 9,
+    name: 'trips across borders',
+    sql: `
+-- A trip can cross borders (Tokyo, then Seoul). country_code stays the first country; the others
+-- follow here in visiting order, comma-separated ISO codes ("KR" or "KR,TW").
+ALTER TABLE trips ADD COLUMN other_countries TEXT NOT NULL DEFAULT '';
+-- Trips made from multi-city plans before this: take the other countries from the plan's cities.
+UPDATE trips SET other_countries = COALESCE((
+  SELECT group_concat(DISTINCT cc) FROM (
+    SELECT p.trip_id AS tid, json_extract(s.value, '$.destination.countryCode') AS cc
+    FROM planner_plans p, json_each(p.input, '$.segments') s
+    WHERE p.trip_id IS NOT NULL AND json_valid(p.input)
+  ) WHERE tid = trips.id AND cc IS NOT NULL AND cc <> COALESCE(trips.country_code, '')
+), '');
+`,
+  },
 ]

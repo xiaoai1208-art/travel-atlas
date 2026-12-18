@@ -48,3 +48,16 @@ function safeParse(text: string): unknown {
     return text
   }
 }
+
+/**
+ * Weather and climate answer `{ pending: true }` after a few seconds while a slow first lookup finishes
+ * on the server: ask again a few times, then give up (null) instead of spinning for ever.
+ */
+export async function untilReady<T extends object>(get: () => Promise<T & { pending?: boolean }>, tries = 6, waitMs = 4_000): Promise<T | null> {
+  for (let i = 0; i < tries; i++) {
+    const r = await get()
+    if (!r.pending) return r
+    await new Promise((res) => setTimeout(res, waitMs))
+  }
+  return null
+}

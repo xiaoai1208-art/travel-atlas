@@ -7,6 +7,8 @@ export type Trip = {
   name: string
   destinationName: string
   countryCode: string | null
+  /** Every country of the trip, main one first (Tokyo then Seoul → ["JP", "KR"]). */
+  countryCodes: string[]
   cityName: string | null
   latlng: [number, number] | null
   startDate: string
@@ -57,6 +59,7 @@ export type TripInput = {
   name: string
   destinationName: string
   countryCode: string | null
+  countryCodes?: string[]
   cityName: string | null
   latlng: [number, number] | null
   startDate: string
@@ -68,3 +71,30 @@ export type TripInput = {
 }
 
 export type ActivityInput = Partial<Omit<Activity, 'id' | 'dayId' | 'position' | 'createdAt' | 'updatedAt'>> & { title?: string }
+
+/** How to get from one place of a day to the next (server: services/directions.ts). */
+export type WalkStep = { kind: 'walk'; meters: number; min: number }
+export type RideStep = {
+  kind: 'ride'
+  mode: 'subway' | 'rail' | 'tram' | 'bus' | 'ferry' | 'cable' | 'other'
+  line: string
+  code: string | null
+  color: string | null
+  headsign: string | null
+  from: string
+  to: string
+  stops: number
+  min: number
+}
+export type LegDirections = {
+  km: number
+  walk: { meters: number; min: number; estimated?: boolean } | null
+  transit: { min: number; transfers: number; steps: Array<WalkStep | RideStep> } | null
+  transitStatus: 'ok' | 'none' | 'error' | 'off'
+  drive: { km: number; min: number } | null
+  pick: 'walk' | 'transit' | 'taxi'
+  why: 'near' | 'faster' | 'similar' | 'no_transit' | 'far' | 'no_lookup'
+  timetableDate: string | null
+}
+/** fromId / toId null = the stay. */
+export type DayLeg = { fromId: string | null; toId: string | null; fromName: string; toName: string; dir: LegDirections }

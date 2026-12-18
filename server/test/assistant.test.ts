@@ -131,3 +131,78 @@ test('a start date is only kept when the traveller said something about when', a
   assert.equal(mentionsDate('Seoul in January'), true)
   assert.equal(mentionsDate('from 2027-03-04'), true)
 })
+
+test('a trip can cross borders: every city keeps its own country and length', async () => {
+  const { toStops, pickStops, splitDays, totalBudget } = await import('../src/assistant/service.ts')
+  // Plain names from older conversations and the model's objects both work; unknown countries are dropped.
+  assert.deepEqual(toStops(['Tokyo', { name: 'Seoul', country: 'kr', days: 3 }, { name: 'X', country: 'ZZ', days: 0 }]), [
+    { name: 'Tokyo', countryCode: null, days: null },
+    { name: 'Seoul', countryCode: 'KR', days: 3 },
+    { name: 'X', countryCode: null, days: null },
+  ])
+  // Tokyo 7 days, then Seoul 3: a brief that said 7 days in all grows to 10.
+  const b = mergeBrief(emptyBrief(), {
+    countryCode: 'JP',
+    startDate: '2027-07-01',
+    days: 7,
+    cities: [{ name: 'Tokyo', country: 'JP', days: 7 }, { name: 'Seoul', country: 'KR', days: 3 }] as never,
+  })
+  assert.equal(b.days, 10)
+  assert.equal(b.endDate, '2027-07-10')
+  assert.deepEqual(b.cities.map((c) => c.countryCode), ['JP', 'KR'])
+  // The model's pick for a turn never drops a city the traveller asked for.
+  const tokyoOnly = pickStops(b.cities, toStops([{ name: 'Tokyo', country: 'JP' }]))
+  assert.deepEqual(tokyoOnly.map((c) => c.name), ['Tokyo', 'Seoul'])
+  // …but may reorder them, keeping the lengths the traveller gave.
+  assert.deepEqual(pickStops(b.cities, toStops(['Seoul', 'Tokyo'])), [
+    { name: 'Seoul', countryCode: 'KR', days: 3 },
+    { name: 'Tokyo', countryCode: 'JP', days: 7 },
+  ])
+  // Days: what was asked, the rest shared out; never below one day a city.
+  assert.deepEqual(splitDays(10, [7, 3]), [7, 3])
+  assert.deepEqual(splitDays(10, [7, null]), [7, 3])
+  assert.deepEqual(splitDays(9, [7, 3]), [7, 2])
+  assert.deepEqual(splitDays(7, [null, null]), [4, 3])
+  assert.deepEqual(splitDays(3, [5, null, null]), [1, 1, 1])
+  assert.deepEqual(splitDays(12, [7, 3]), [7, 5])
+  // 6000 each for 2 people is 12000 in all; an amount for everyone stays as it is.
+  assert.equal(totalBudget({ budget: 6000, budgetBasis: 'per_person', travellers: 2 }), 12000)
+  assert.equal(totalBudget({ budget: 6000, budgetBasis: 'total', travellers: 2 }), 6000)
+  assert.equal(totalBudget({ budget: 6000, budgetBasis: null, travellers: 2 }), 6000)
+})
+
+test('when planning fails, the reply does not also promise a plan', async () => {
+  const ctx = ctxWith((id) => {
+    if (id !== 'groq') return []
+    return completion({
+      brief: { countryCode: 'JP', startDate: '2027-07-01', days: 3, cities: [{ name: 'Atlantis', country: 'JP', days: 3 }], pace: 'moderate' },
+      action: 'plan',
+      reply: '好的，正在为您生成详细计划！',
+    })
+  })
+  const c = createConversation(ctx, 'zh')
+  const after = await sendMessage(ctx, c.id, '2027年7月1日去亚特兰蒂斯玩3天', 'zh')
+  const text = after.messages.at(-1)!.text
+  assert.match(text, /没有在地图数据里找到「Atlantis」/)
+  assert.doesNotMatch(text, /正在为您生成/)
+})
+
+test('before the first plan the assistant asks once about flights and pace, then never again', async () => {
+  let turn = 0
+  const ctx = ctxWith((id) => {
+    if (id !== 'groq') return []
+    turn++
+    return completion({
+      brief: { countryCode: 'JP', startDate: '2027-07-01', days: 3, cities: [{ name: 'Atlantis', country: 'JP', days: 3 }] },
+      action: 'plan',
+      reply: '好的',
+    })
+  })
+  const c = createConversation(ctx, 'zh')
+  const first = await sendMessage(ctx, c.id, '2027年7月1日去东京玩3天', 'zh')
+  assert.match(first.messages.at(-1)!.text, /几点落地/)
+  assert.equal(first.state.askedLogistics, true)
+  const second = await sendMessage(ctx, c.id, '先排吧', 'zh')
+  assert.doesNotMatch(second.messages.at(-1)!.text, /几点落地/)
+  assert.ok(turn >= 2)
+})

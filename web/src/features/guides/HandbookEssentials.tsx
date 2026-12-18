@@ -6,7 +6,7 @@ import { useCountry } from '../explore/queries'
 import type { TripDetail } from '../trips/types'
 import { ClimateChart, monthShort } from './ClimateCard'
 import { useLocalClock } from './EssentialsCard'
-import { providerName, rateParts, useClimate, useEssentials, useRate } from './queries'
+import { providerName, rateParts, useClimate, useTimeZone, useEssentials, useRate } from './queries'
 import type { Named } from './queries'
 import { useTipText } from './TipsCard'
 import { guideTips, tripMonths } from './tips'
@@ -30,23 +30,29 @@ function Fact({ icon, label, children, hint }: { icon: ReactNode; label: string;
  * the measured climate of the trip's months and the tips that follow from them.
  * Returns null when the trip has no country (nothing reliable to say).
  */
-export function HandbookEssentials({ trip, kicker, title }: { trip: TripDetail; kicker: ReactNode; title: ReactNode }) {
+export function HandbookEssentials({ trip, code = trip.countryCode, kicker, title }: { trip: TripDetail; code?: string | null; kicker: ReactNode; title: ReactNode }) {
   const { t, lang } = useI18n()
-  const country = useCountry(trip.countryCode ?? '', !!trip.countryCode)
-  const latlng = trip.latlng ?? country.data?.media?.capital?.latlng ?? null
+  const country = useCountry(code ?? '', !!code)
+  // The trip's own place is in its main country; another country of the trip uses its capital.
+  const own = code === trip.countryCode ? trip.latlng : null
+  const latlng = own ?? country.data?.media?.capital?.latlng ?? null
   const climate = useClimate(latlng)
-  const ess = useEssentials(trip.countryCode)
+  const ess = useEssentials(code)
   const cur = country.data?.country.currencies[0]
   const rate = useRate(cur?.code, trip.currency)
-  const clock = useLocalClock(climate.data?.timezone)
+  const parts = rateParts(rate.data?.rate.rate)
+  const zone = useTimeZone(latlng)
+  const clock = useLocalClock(zone.data ?? climate.data?.timezone)
   const tipText = useTipText()
-  if (!trip.countryCode || !country.data) return null
+  if (!code || !country.data) return null
 
   const months = tripMonths(trip.startDate, trip.endDate)
   const inTrip = (climate.data?.months ?? []).filter((m) => months.includes(m.month))
   const tips = guideTips(inTrip, ess.data)
   const e = ess.data
-  const none = <span className="font-medium text-muted">{t('guide.notRecorded')}</span>
+  // Still loading (or the source could not be reached) is not the same as "not recorded".
+  const missingText = ess.isPending ? t('guide.loading') : ess.isError ? t('guide.unreachable') : t('guide.notRecorded')
+  const none = <span className="font-medium text-muted">{missingText}</span>
 
   return (
     <>
@@ -62,10 +68,11 @@ export function HandbookEssentials({ trip, kicker, title }: { trip: TripDetail; 
               <span key={x.number}>
                 <span className="font-display text-3xl font-bold">{x.number}</span>
                 {x.uses.length > 0 && <span className="ml-1.5 text-xs opacity-85">{x.uses.map((u) => pick(u, lang)).join(' / ')}</span>}
+          {x.addedFrom && <span className="ml-1 text-[10px] opacity-75">{t('guide.addedFrom', { source: x.addedFrom.name })}</span>}
               </span>
             ))
           ) : (
-            <span className="text-sm opacity-85">{t('guide.notRecorded')}</span>
+            <span className="text-sm opacity-85">{missingText}</span>
           )}
         </div>
       </div>
@@ -75,8 +82,12 @@ export function HandbookEssentials({ trip, kicker, title }: { trip: TripDetail; 
           icon={<Coins />}
           label={t('guide.currency')}
           hint={
-            cur && cur.code !== trip.currency && rate.data
-              ? t('guide.rate', { from: `${formatNumber(rateParts(rate.data.result).amount, lang)} ${cur.code}`, value: formatNumber(rateParts(rate.data.result).value, lang, 2), to: trip.currency, date: formatDate(rate.data.rate.date, lang), provider: providerName(rate.data.rate.provider) })
+            cur && cur.code !== trip.currency
+              ? rate.data && parts
+                ? t('guide.rate', { from: `${formatNumber(parts.amount, lang)} ${cur.code}`, value: formatNumber(parts.value, lang, 2), to: trip.currency, date: formatDate(rate.data.rate.date, lang), provider: providerName(rate.data.rate.provider) })
+                : rate.isPending
+                  ? t('guide.loading')
+                  : t('guide.rateUnavailable')
               : undefined
           }
         >
@@ -98,7 +109,7 @@ export function HandbookEssentials({ trip, kicker, title }: { trip: TripDetail; 
 
       {climate.data && (
         <div className="handbook-avoid mt-8">
-          <h3 className="text-base font-bold text-ink">{t('handbook.climateTitle', { place: trip.latlng ? (trip.destinationName.split(' · ')[0] ?? '') : (lang === 'zh' ? (country.data.media?.capital?.nameZh ?? '') : (country.data.media?.capital?.nameEn ?? '')), months: months.map((m) => monthShort(m, lang)).join(lang === 'zh' ? '、' : ', ') })}</h3>
+          <h3 className="text-base font-bold text-ink">{t('handbook.climateTitle', { place: own ? (trip.destinationName.split(' · ')[0] ?? '') : (lang === 'zh' ? (country.data.media?.capital?.nameZh ?? '') : (country.data.media?.capital?.nameEn ?? '')), months: months.map((m) => monthShort(m, lang)).join(lang === 'zh' ? '、' : ', ') })}</h3>
           <ul className="mt-2 space-y-1 text-sm text-ink">
             {inTrip.map((m) => (
               <li key={m.month}>

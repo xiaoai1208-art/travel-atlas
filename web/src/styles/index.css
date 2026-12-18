@@ -182,6 +182,12 @@
   .handbook-sheet:last-child {
     break-after: auto;
   }
+  /* Content pages: exactly the printable width of A4 with 12 mm margins. Without this, Chrome can lay the
+     pages out as wide as the edge-to-edge cover and cut off their right side. */
+  .handbook-sheet:not(.handbook-cover) {
+    width: 186mm;
+    max-width: 186mm;
+  }
   .handbook-cover {
     aspect-ratio: auto;
     height: 297mm;

@@ -1,9 +1,9 @@
-import { classify, TYPE_RULES } from './categories.js'
+import { classify, closesEarly, familyOf, isFullDay, isLateFriendly, isOuting, isShowVenue, isSummerPlace, isWater, isWild, servesFood, TYPE_RULES, USUAL_CLOSE_MIN } from './categories.js'
 
 const TYPE_WEIGHT_KEYS = TYPE_RULES
 import { isOpenDuring } from './openingHours.js'
 import { haversineKm } from './geo.js'
-import type { Candidate, DaySun, DayWarning, MealItem, Pace, PlanDay, PlanInput, PlanItem, PlanningEngine, PlanWarning, Transfer, VisitItem, Weather, TravelLookup } from './types.js'
+import type { Candidate, DaySun, DayWarning, MealItem, Pace, PlanDay, PlanInput, PlanItem, PlanningEngine, PlanWarning, Transfer, TransferItem, VisitItem, Weather, TravelLookup } from './types.js'
 import { localSun } from './sun.js'
 import { isWet } from './weather.js'
 
@@ -18,6 +18,12 @@ import { isWet } from './weather.js'
  * 4. Order each day as a short path (nearest neighbour + 2-opt) and lay it out in time
  *    with lunch, dinner, rest breaks and a fixed margin between stops; drop what does
  *    not fit before the pace's latest finish.
+ *
+ * Real-world limits (2026-12-09): the first and last days of a trip are half days unless arrival /
+ * departure times say otherwise; a day with a flight between cities is a travel day; theme parks take
+ * a whole day and hikes most of one, never on travel days; theatres are not sights; museums and gardens
+ * are not reached after they usually close; hot days keep midday indoors; every few days an afternoon
+ * is left free; the best-known places are never silently lost when a day runs out of time.
  */
 
 type PaceRule = { perDay: number; start: number; latestEnd: number; buffer: number; lunch: number; restAfter: number; rest: number; dinner: number }
@@ -46,8 +52,6 @@ const minutesOf = (s: string) => {
   return (h ?? 0) * 60 + (m ?? 0)
 }
 
-/** What bounds a day besides the pace: arriving from another city, and daylight for outdoor places. */
-export type DayLimits = { transfer?: Transfer | null; sun?: DaySun | null }
 
 /** Outdoor visits may finish this long after sunset (dusk is still usable). */
 const DUSK_MIN = 20
@@ -91,14 +95,6 @@ export function daylightOrder<T extends Pick<Candidate, 'indoor' | 'categories' 
   return [...morning, ...outdoor, ...indoor]
 }
 
-/** When the first visit of a day can start: the pace's start, or after the journey from the previous city. */
-export function dayStartMin(pace: Pace, transfer: Transfer | null | undefined): number {
-  const rule = PACE_RULES[pace]
-  if (!transfer) return rule.start
-  return rule.start + (transfer.mode === 'flight' ? FLIGHT_DAY_MIN : transfer.minutes) + rule.buffer
-}
-
-const limitsOf = (day: Pick<PlanDay, 'sun' | 'transfer'>): DayLimits => ({ sun: day.sun ?? null, transfer: day.transfer ?? null })
 
 export function datesBetween(start: string, end: string): string[] {
   const out: string[] = []
@@ -111,15 +107,17 @@ export function datesBetween(start: string, end: string): string[] {
   return out
 }
 
-/** Long visits take up more of a day. */
-const slots = (c: Candidate, perDay: number) => (c.visitMin >= 240 ? Math.max(1, perDay - 1) : c.visitMin >= 150 ? 2 : 1)
+/** Long visits take up more of a day; a theme park takes all of it. */
+const slots = (c: Candidate, perDay: number) => (isFullDay(c) ? perDay : c.visitMin >= 240 ? Math.max(1, perDay - 1) : c.visitMin >= 150 ? 2 : 1)
 
 export function scoreCandidate(c: Candidate, input: PlanInput): number {
   const prefs = input.preferences
   const matches = c.categories.filter((x) => prefs.includes(x)).length
   let s = Math.log2(2 + c.sitelinks)
-  // Lesser-known on request: still notable (has Wikipedia articles), but the most famous sights weigh less.
-  if (input.popularity === 'offbeat') s *= c.sitelinks > 40 ? 0.55 : c.sitelinks > 15 ? 0.8 : c.sitelinks >= 1 ? 1.2 : 0.9
+  // Lesser-known / fewer crowds on request: still notable (has Wikipedia articles), but fame stops helping
+  // past ~12 language versions and then counts against a place — the busiest sights rank below quieter ones.
+  if (input.popularity === 'offbeat')
+    s = c.sitelinks <= 12 ? Math.log2(2 + c.sitelinks) * (c.sitelinks >= 1 ? 1 : 0.9) : Math.log2(14) * Math.max(0.4, 1 - 0.35 * Math.log2(c.sitelinks / 12))
   else if (input.popularity === 'balanced') s = Math.log2(2 + Math.min(c.sitelinks, 40))
   const avoid = input.avoid ?? []
   if (avoid.length && c.categories.length) {
@@ -272,7 +270,7 @@ function mealSuggestion(
   anchor: [number, number] | null,
   meal: 'lunch' | 'dinner',
   usedFood: Set<string>,
-  when?: { date: string; from: number; to: number },
+  when?: { date: string; from: number; to: number; holiday?: boolean },
 ): { id: string | null; km: number | null } {
   if (!anchor) return { id: null, km: null }
   const radius = meal === 'lunch' ? LUNCH_RADIUS_KM : DINNER_RADIUS_KM
@@ -287,7 +285,7 @@ function mealSuggestion(
     // over branches of chains, which Wikidata also lists but which have no articles.
     // Recorded opening hours (OpenStreetMap): never send people to a place that is closed then;
     // prefer places known to be open over places whose hours are unknown.
-    const open = when ? isOpenDuring(f.openingHours, when.date, when.from, when.to) : null
+    const open = when ? isOpenDuring(f.openingHours, when.date, when.from, when.to, when.holiday) : null
     if (open === false) continue
     const local = f.typeIds.some((t) => LOCAL_FOOD.has(t))
     const branch = (f.typeIds.includes(RESTAURANT) && f.sitelinks === 0) || !!f.brand
@@ -311,17 +309,215 @@ function mealSuggestion(
 
 type ScheduleResult = { items: PlanItem[]; trimmed: Candidate[]; warnings: DayWarning[]; totalKm: number }
 
+/** What bounds a day besides the pace. All times are minutes after midnight. */
+export type DayLimits = {
+  /** The journey from the previous city, at the start of this day. */
+  transfer?: Transfer | null
+  sun?: DaySun | null
+  /** When sightseeing can start / must end (arrival, departure, a free afternoon). */
+  bounds?: { start: number; end: number } | null
+  arrival?: TransferItem | null
+  departure?: TransferItem | null
+  free?: boolean
+  hot?: boolean
+  /** Suggest public transport rather than a taxi for longer legs. */
+  transit?: boolean
+  /** The city centre (where people stay): meals on a day without visits are found near it. */
+  home?: [number, number] | null
+  /** A public holiday: places whose hours say "PH off" are closed. */
+  holiday?: boolean
+}
+
+type DayShape = Pick<PlanDay, 'sun' | 'transfer' | 'bounds' | 'arrival' | 'departure' | 'free' | 'hot' | 'holiday' | 'cold'>
+
+export function limitsOf(day: DayShape & { segment?: number }, input?: Pick<PlanInput, 'transit' | 'segments' | 'destination'>): DayLimits {
+  const seg = day.segment !== undefined ? input?.segments?.[day.segment] : undefined
+  const transit = seg ? (seg.transit ?? input?.transit) : input?.transit
+  return {
+    sun: day.sun ?? null,
+    transfer: day.transfer ?? null,
+    bounds: day.bounds ? { start: minutesOf(day.bounds.start), end: minutesOf(day.bounds.end) } : null,
+    arrival: day.arrival ?? null,
+    departure: day.departure ?? null,
+    free: !!day.free,
+    hot: !!day.hot,
+    transit: !!transit,
+    home: (seg?.destination ?? input?.destination)?.latlng ?? null,
+    holiday: !!day.holiday,
+  }
+}
+
+/** Landing → through the airport, into town and to the hotel. */
+const ARRIVE_AFTER_MIN = 120
+/** Leaving the city this long before an international flight (getting there, check-in, security). */
+const LEAVE_BEFORE_MIN = 210
+/** Without times: "half days" — arrive around noon, leave around lunchtime. */
+const ARRIVE_DEFAULT = 12 * 60
+const LEAVE_DEFAULT = 12 * 60 + 30
+/** A free afternoon starts here. */
+const FREE_FROM = 16 * 60
+/** A flight between two cities on the trip: check out, get to the airport, fly, land, get to the new hotel. */
+const FLIGHT_START = 8 * 60 + 30
+export const flightDayMinutes = (km: number) => Math.round((6 + km / 800) * 60)
+/** A leg longer than this is not part of a day out from the city: the place is left out. */
+export const MAX_LEG_MIN = 75
+/** Places further than this from the city centre are not day-trip material from it. */
+export const MAX_FROM_CENTRE_KM = 25
+/** A theme park day: from 9:00, at most this long. */
+const FULL_DAY_MAX_MIN = 8 * 60
+/** Cold (usual high below this) and dark (under this many minutes of daylight) seasons change what is sensible. */
+const COLD_C = 5
+const DARK_MIN = 240
+/** A day is "hot" from this forecast high, or this usual high for the dates when there is no forecast yet. */
+const HOT_FORECAST_C = 31
+const HOT_CLIMATE_C = 30
+
+function transferWindow(tr: Transfer, rule: PaceRule): { start: number; end: number } {
+  if (tr.mode === 'flight') return { start: FLIGHT_START, end: FLIGHT_START + flightDayMinutes(tr.km) }
+  return { start: rule.start, end: rule.start + tr.minutes }
+}
+
+/** When sightseeing can start on this day. */
+export function dayStartOf(day: DayShape, pace: Pace): number {
+  const rule = PACE_RULES[pace]
+  const l = limitsOf(day)
+  let t = l.bounds?.start ?? rule.start
+  if (l.transfer) t = Math.max(t, transferWindow(l.transfer, rule).end + rule.buffer)
+  return t
+}
+
+/**
+ * The season in this city on these dates. Cold: the forecast (or, beyond it, the usual) high is below
+ * 5 °C. Dark: polar night or under four hours of daylight on most days.
+ */
+export type Season = { cold: boolean; dark: boolean }
+export function seasonOf(input: Pick<PlanInput, 'startDate' | 'endDate' | 'destination'>, weather: Weather): Season {
+  const dates = datesBetween(input.startDate, input.endDate)
+  const highs = dates.map((d) => weather.byDate[d]?.maxC).filter((n): n is number => typeof n === 'number')
+  const cold = highs.length ? highs.reduce((a, b) => a + b, 0) / highs.length < COLD_C : (weather.climateMaxC ?? 99) < COLD_C
+  const darkDays = dates.filter((d) => {
+    const s = sunFor(d, input.destination.latlng, weather)
+    return s === 'polar_night' || (!!s && typeof s === 'object' && minutesOf(s.set) - minutesOf(s.rise) < DARK_MIN)
+  }).length
+  return { cold, dark: darkDays * 2 >= dates.length && darkDays > 0 }
+}
+
+/**
+ * Places worth a slot: known beyond a single wiki (three or more Wikipedia / Wikimedia pages), a World
+ * Heritage Site, or picked for the traveller. A small town with few such places gets free time instead of
+ * filler (a railway bridge, a pond).
+ */
+export const worthy = (c: Candidate, input: Pick<PlanInput, 'boostIds'>) => c.sitelinks >= 3 || c.whs || !!input.boostIds?.includes(c.id)
+
+export function isHot(date: string, weather: Weather): boolean {
+  const w = weather.byDate[date]
+  if (w) return w.maxC >= HOT_FORECAST_C
+  return (weather.climateMaxC ?? -99) >= HOT_CLIMATE_C
+}
+
+/**
+ * Can the place be visited from `from` to `to` on this date? Recorded hours decide when they can be read;
+ * without them, museums, gardens, zoos and palaces must be done by 17:00 (a cautious rule, not a fact).
+ */
+export function hoursOk(c: Candidate, date: string | undefined, from: number, to: number, holiday = false): boolean {
+  const known = date ? isOpenDuring(c.openingHours, date, from, to, holiday) : null
+  if (known !== null) return known
+  return !(closesEarly(c) && to > USUAL_CLOSE_MIN)
+}
+
+/** Rough start times for an order (visits + margins, an hour for lunch around noon). */
+function roughTimes(visits: Candidate[], start: number, buffer: number): number[] {
+  const out: number[] = []
+  let t = start
+  let lunch = false
+  for (const c of visits) {
+    if (!lunch && t >= LUNCH_FROM) {
+      t += 60
+      lunch = true
+    }
+    out.push(t)
+    t += c.visitMin + buffer
+  }
+  return out
+}
+
+/** Move places that would arrive after closing earlier in the day, when that makes them fit (and keeps outdoor places in daylight). */
+export function hoursOrder(visits: Candidate[], start: number, buffer: number, date?: string, sun?: DaySun | null, holiday = false): Candidate[] {
+  let order = [...visits]
+  const light = sun && typeof sun === 'object' ? { rise: minutesOf(sun.rise) - DUSK_MIN, set: minutesOf(sun.set) + DUSK_MIN } : null
+  const inLight = (c: Candidate, from: number, to: number) => !light || !needsDaylight(c) || (from >= light.rise && to <= light.set)
+  const fits = (o: Candidate[], upto: number) => {
+    const tm = roughTimes(o, start, buffer)
+    return o.every((c, i) => inLight(c, tm[i]!, tm[i]! + c.visitMin)) && o.slice(0, upto + 1).every((c, i) => hoursOk(c, date, tm[i]!, tm[i]! + c.visitMin, holiday))
+  }
+  for (let pass = 0; pass < order.length; pass++) {
+    const tm = roughTimes(order, start, buffer)
+    const bad = order.findIndex((c, i) => !hoursOk(c, date, tm[i]!, tm[i]! + c.visitMin, holiday))
+    if (bad <= 0) break
+    let moved = false
+    for (let j = 0; j < bad && !moved; j++) {
+      const trial = [...order]
+      const [c] = trial.splice(bad, 1)
+      trial.splice(j, 0, c)
+      if (fits(trial, bad)) {
+        order = trial
+        moved = true
+      }
+    }
+    if (!moved) break
+  }
+  return order
+}
+
+/** Hot days: outdoor places in the morning and late afternoon, indoor ones around midday. */
+export function heatOrder<T extends Pick<Candidate, 'indoor' | 'visitMin'>>(visits: T[], start: number, buffer: number): T[] {
+  const outdoor = visits.filter((c) => !c.indoor)
+  const indoor = visits.filter((c) => c.indoor)
+  if (!outdoor.length || !indoor.length) return visits
+  const out: T[] = []
+  let t = start
+  while (outdoor.length && t < 11 * 60 + 30) {
+    const c = outdoor.shift()!
+    out.push(c)
+    t += c.visitMin + buffer
+  }
+  while (indoor.length && t < 15 * 60) {
+    const c = indoor.shift()!
+    out.push(c)
+    t += c.visitMin + buffer
+  }
+  return [...out, ...visits.filter((c) => !out.includes(c))]
+}
+
+/** The order a day is walked in: path order, then daylight, heat and opening hours; long hikes start the day. */
+export function arrangeDay(visits: Candidate[], start: number, buffer: number, limits: DayLimits, date?: string): Candidate[] {
+  // Hikes start the day; districts and shopping streets end it (shops open late, evenings are lively).
+  const outings = visits.filter(isOuting)
+  const late = visits.filter((c) => isLateFriendly(c) && !isOuting(c))
+  let v = [...outings, ...visits.filter((c) => !isOuting(c) && !late.includes(c)), ...late]
+  v = daylightOrder(v, start, buffer, limits.sun)
+  if (limits.hot) v = heatOrder(v, start, buffer)
+  return hoursOrder(v, start, buffer, date, limits.sun, !!limits.holiday)
+}
+
 /** Lay out one day's ordered visits in time. With `trim`, visits that would end too late are dropped. */
 const WALK_KMH = 4.5
-const WALK_MAX_KM = 1.5
+const WALK_MAX_KM = 2
 /**
- * How to get from one stop to the next: on foot when the road distance is short, otherwise by car/taxi.
- * Uses the road network when the service gave it a route, else an estimate from straight-line distance.
+ * How to get from one stop to the next: on foot when the road distance is short; otherwise by public
+ * transport in cities with a dense network (walk to the station, ride, wait — a rough estimate), else by
+ * car / taxi. Uses the road network when the service gave it a route, else straight-line distance.
  */
-export function legTravel(a: Candidate, b: Candidate, travel?: TravelLookup): { min: number; mode: 'walk' | 'drive'; source: 'routed' | 'estimated' } {
+export function legTravel(a: Candidate, b: Candidate, travel?: TravelLookup, transit = false): { min: number; mode: 'walk' | 'drive' | 'transit'; source: 'routed' | 'estimated' } {
   const routed = travel?.(a.id, b.id) ?? null
-  const roadKm = routed?.km ?? haversineKm(a.latlng, b.latlng) * 1.3
-  if (roadKm <= WALK_MAX_KM) return { min: Math.max(3, Math.round((roadKm / WALK_KMH) * 60)), mode: 'walk', source: routed ? 'routed' : 'estimated' }
+  const straight = haversineKm(a.latlng, b.latlng)
+  const roadKm = routed?.km ?? straight * 1.3
+  // The routed distance is by car: one-way streets and lanes cars can't use make it much longer than on
+  // foot (知恩院 → 高台寺: 0.5 km apart, over 2 km by car). On foot, take the straight line × 1.3 when shorter.
+  const walkKm = Math.min(roadKm, straight * 1.3)
+  if (walkKm <= WALK_MAX_KM)
+    return { min: Math.max(3, Math.round((walkKm / WALK_KMH) * 60)), mode: 'walk', source: routed && walkKm === roadKm ? 'routed' : 'estimated' }
+  if (transit && roadKm <= 25) return { min: Math.round(8 + (roadKm / 22) * 60 + 6), mode: 'transit', source: 'estimated' }
   // + 10 minutes to find a taxi / park.
   const driveMin = routed ? routed.min : (roadKm / 25) * 60 + 5
   return { min: Math.round(driveMin + 10), mode: 'drive', source: routed ? 'routed' : 'estimated' }
@@ -341,31 +537,33 @@ export function scheduleDay(
   const items: PlanItem[] = []
   const trimmed: Candidate[] = []
   const warnings = new Set<DayWarning>()
-  let t = rule.start
+  let t = limits.bounds?.start ?? rule.start
+  const sightsEnd = Math.min(rule.latestEnd, limits.bounds?.end ?? Number.POSITIVE_INFINITY)
 
+  if (limits.arrival) items.push(limits.arrival)
   // Arriving from another city: the journey opens the day and the sights start after it.
   if (limits.transfer) {
-    const tr = limits.transfer
-    const minutes = tr.mode === 'flight' ? FLIGHT_DAY_MIN : tr.minutes
-    items.push({ kind: 'transfer', ...tr, start: hhmm(t), end: hhmm(t + minutes) })
-    t += minutes + rule.buffer
+    const w = transferWindow(limits.transfer, rule)
+    items.push({ kind: 'transfer', ...limits.transfer, start: hhmm(w.start), end: hhmm(w.end) })
+    t = Math.max(t, w.end + rule.buffer)
   }
-  // A journey through lunchtime means eating on the way.
-  const lunchOnTheWay = !!limits.transfer && t > 13 * 60 + 30
+  const leaving = limits.departure ? minutesOf(limits.departure.start) : null
+  // A journey through lunchtime means eating on the way; leaving before lunch means no lunch here.
+  const lunchOnTheWay = t > 13 * 60 + 30 || (leaving !== null && leaving < 13 * 60)
 
   // Daylight: with a sunset, outdoor places go first when the day would otherwise run past it.
   const sun = limits.sun ?? null
   const darkAll = sun === 'polar_night'
   const sunset = sun && typeof sun === 'object' ? minutesOf(sun.set) : null
   const sunrise = sun && typeof sun === 'object' ? minutesOf(sun.rise) : null
-  if (trim) visits = daylightOrder(visits, t, rule.buffer, sun)
+  if (trim) visits = arrangeDay(visits, t, rule.buffer, limits, date)
   let lunchDone = lunchOnTheWay
   let sinceBreak = 0
   let prev: Candidate | null = null
   let totalKm = 0
 
   const addLunch = (at: number, anchor: [number, number] | null) => {
-    const s = mealSuggestion(food, anchor, 'lunch', usedFood, date ? { date, from: at, to: at + Math.min(rule.lunch, 45) } : undefined)
+    const s = mealSuggestion(food, anchor ?? limits.home ?? null, 'lunch', usedFood, date ? { date, from: at, to: at + Math.min(rule.lunch, 45), holiday: !!limits.holiday } : undefined)
     const m: MealItem = { kind: 'meal', meal: 'lunch', start: hhmm(at), end: hhmm(at + rule.lunch), suggestionId: s.id, suggestionKm: s.km }
     items.push(m)
     lunchDone = true
@@ -374,7 +572,9 @@ export function scheduleDay(
   }
 
   for (const c of visits) {
-    if (!lunchDone && (t >= LUNCH_FROM || (t >= 11 * 60 && t + c.visitMin > 13 * 60 + 30 && c.visitMin < 240))) {
+    // A market or food street around lunchtime is lunch.
+    const eatHere = !lunchDone && servesFood(c) && t >= 11 * 60 && t <= 13 * 60 + 30
+    if (!eatHere && !lunchDone && (t >= LUNCH_FROM || (t >= 11 * 60 && t + c.visitMin > 13 * 60 + 30 && c.visitMin < 240))) {
       t = addLunch(Math.max(t, LUNCH_FROM), prev?.latlng ?? c.latlng)
     } else if (rule.restAfter && sinceBreak >= rule.restAfter) {
       items.push({ kind: 'rest', start: hhmm(t), end: hhmm(t + rule.rest) })
@@ -382,11 +582,24 @@ export function scheduleDay(
       sinceBreak = 0
     }
     // The gap after each visit (pace buffer) covers short trips; a longer trip pushes the start back.
-    const leg = prev ? legTravel(prev, c, travel) : null
+    const leg = prev ? legTravel(prev, c, travel, limits.transit) : null
+    // More than an hour and a quarter from the previous stop: not part of a day out from this city.
+    if (trim && leg && leg.min > MAX_LEG_MIN) {
+      trimmed.push(c)
+      warnings.add('too_far')
+      continue
+    }
     if (leg && leg.min > rule.buffer && items[items.length - 1]?.kind === 'visit') t += leg.min - rule.buffer
+    // Start on the 5 minutes (15:05, not 15:01): easier to read, and travel times are not that exact.
+    t = Math.ceil(t / 5) * 5
     // A park or nature stop before sunrise waits for first light (with only buildings left, the wait is short).
     if (needsDaylight(c) && sunrise !== null && t < sunrise - DUSK_MIN) t = sunrise - DUSK_MIN
-    const end = t + c.visitMin
+    // A theme park that has the day to itself is a whole day there.
+    // (from 9:00 at the earliest, at most 8 hours).
+    const parkDay = isFullDay(c) && visits.length === 1
+    if (parkDay) t = Math.max(t, 9 * 60)
+    const len = parkDay && Number.isFinite(sightsEnd) ? Math.min(FULL_DAY_MAX_MIN, Math.max(c.visitMin, sightsEnd - t)) : c.visitMin
+    const end = t + len
     const hasVisit = items.some((i) => i.kind === 'visit')
     if (needsDaylight(c) && (darkAll || (sunset !== null && end > sunset + DUSK_MIN))) {
       // Outdoors in the dark: an automatic plan leaves it for another day; a user's own order is kept with a warning.
@@ -397,7 +610,16 @@ export function scheduleDay(
       }
       warnings.add('after_dark')
     }
-    if (end > rule.latestEnd && hasVisit) {
+    if (!hoursOk(c, date, t, end, !!limits.holiday)) {
+      // Closed then (recorded hours), or a museum / garden reached after it usually closes.
+      if (trim) {
+        trimmed.push(c)
+        continue
+      }
+      warnings.add(c.openingHours ? 'closed_then' : 'museum_late')
+    }
+    // A shortened day (arrival, departure, free afternoon) has a hard end; a normal day keeps one long visit.
+    if (end > sightsEnd && (hasVisit || limits.bounds || limits.transfer)) {
       if (trim) {
         trimmed.push(c)
         continue
@@ -409,43 +631,450 @@ export function scheduleDay(
       totalKm += legKm
       if (legKm > LONG_LEG_KM) warnings.add('long_distance')
     }
-    const visit: VisitItem = { kind: 'visit', candidateId: c.id, start: hhmm(t), end: hhmm(end), visitMin: c.visitMin, legKm }
+    const visit: VisitItem = { kind: 'visit', candidateId: c.id, start: hhmm(t), end: hhmm(end), visitMin: len, legKm }
     if (leg) {
       visit.travelMin = leg.min
       visit.travelMode = leg.mode
       visit.travelSource = leg.source
     }
-    if (!lunchDone && t < 12 * 60 && end >= 14 * 60) {
+    if (!lunchDone && (eatHere || (t < 12 * 60 && end >= 14 * 60))) {
       visit.includesLunch = true
       lunchDone = true
       sinceBreak = 0
     }
     items.push(visit)
     if (c.categories.includes('museums') && end > MUSEUM_LATE) warnings.add('museum_late')
-    sinceBreak += c.visitMin
+    if (limits.hot && !c.indoor && t < 15 * 60 && end > 12 * 60) warnings.add('heat')
+    sinceBreak += len
     t = end + rule.buffer
     prev = c
   }
 
   const visitsDone = items.filter((i): i is VisitItem => i.kind === 'visit')
-  if (visitsDone.length > 0 || limits.transfer) {
-    if (!lunchDone) t = addLunch(Math.max(t - rule.buffer, 12 * 60), prev?.latlng ?? null)
+  if (visitsDone.length > 0 || limits.transfer || limits.arrival || limits.free) {
+    if (!lunchDone && (leaving === null || leaving >= 13 * 60)) t = addLunch(Math.max(t - rule.buffer, 12 * 60), prev?.latlng ?? null)
+    if (limits.free && t - rule.buffer < DINNER_FROM) {
+      const lastEnd = Math.max(0, ...items.map((i) => minutesOf(i.end)))
+      const from = Math.max(t - rule.buffer, lastEnd, limits.bounds?.start ?? rule.start)
+      items.push({ kind: 'rest', start: hhmm(from), end: hhmm(DINNER_FROM), free: true })
+      t = DINNER_FROM + rule.buffer
+    }
     const at = Math.max(t - rule.buffer, DINNER_FROM)
-    const s = mealSuggestion(food, prev?.latlng ?? null, 'dinner', usedFood, date ? { date, from: at, to: at + Math.min(rule.dinner, 60) } : undefined)
-    items.push({ kind: 'meal', meal: 'dinner', start: hhmm(at), end: hhmm(at + rule.dinner), suggestionId: s.id, suggestionKm: s.km })
+    if ((leaving === null || leaving >= at + 60) && at <= 21 * 60) {
+      const s = mealSuggestion(food, prev?.latlng ?? limits.home ?? null, 'dinner', usedFood, date ? { date, from: at, to: at + Math.min(rule.dinner, 60), holiday: !!limits.holiday } : undefined)
+      items.push({ kind: 'meal', meal: 'dinner', start: hhmm(at), end: hhmm(at + rule.dinner), suggestionId: s.id, suggestionKm: s.km })
+    }
   }
+  if (limits.departure) items.push(limits.departure)
   if (totalKm > LONG_DAY_KM) warnings.add('long_distance')
   if (trimmed.length) warnings.add('trimmed')
   return { items, trimmed, warnings: [...warnings], totalKm: Math.round(totalKm * 10) / 10 }
 }
 
-type Shell = Pick<PlanDay, 'date' | 'weather' | 'rainy' | 'sun' | 'transfer'>
+type Shell = Pick<PlanDay, 'date' | 'weather' | 'rainy' | 'sun' | 'transfer' | 'bounds' | 'arrival' | 'departure' | 'free' | 'hot' | 'holiday' | 'cold' | 'climate'>
 
-function dayShell(date: string, weather: Weather, latlng: [number, number], transfer: PlanDay['transfer'] = null): Shell {
+function dayShell(date: string, weather: Weather, latlng: [number, number], transfer: PlanDay['transfer'] = null, holiday?: string): Shell {
   const w = weather.byDate[date] ?? null
-  return { date, weather: w, rainy: w ? isWet(w.weatherCode, w.precipitationProbability) : false, sun: sunFor(date, latlng, weather), transfer }
+  const shell: Shell = { date, weather: w, rainy: w ? isWet(w.weatherCode, w.precipitationProbability) : false, sun: sunFor(date, latlng, weather), transfer, hot: isHot(date, weather) }
+  if (holiday) shell.holiday = holiday
+  return shell
 }
-const shellOf = (day: PlanDay): Shell => ({ date: day.date, weather: day.weather, rainy: day.rainy, sun: day.sun ?? null, transfer: day.transfer ?? null })
+const shellOf = (day: PlanDay): Shell => ({
+  date: day.date,
+  weather: day.weather,
+  rainy: day.rainy,
+  sun: day.sun ?? null,
+  transfer: day.transfer ?? null,
+  bounds: day.bounds ?? null,
+  arrival: day.arrival ?? null,
+  departure: day.departure ?? null,
+  free: day.free,
+  hot: day.hot,
+  holiday: day.holiday,
+  cold: day.cold,
+  climate: day.climate,
+})
+
+/**
+ * Arrival on the first day and departure on the last day of the whole trip, and travel days between
+ * cities: those days get bounds and are "light" (at most two easy places near the centre).
+ */
+function shapeEdges(input: PlanInput, rule: PaceRule, shells: Shell[], season: Season = { cold: false, dark: false }): boolean[] {
+  const edge = input.edgeDays ?? 'half'
+  const n = shells.length
+  return shells.map((s, i) => {
+    let light = false
+    let start = rule.start
+    let end = rule.latestEnd
+    if (i === 0 && input.tripStart !== false && (input.arriveAt || edge === 'half')) {
+      const at = input.arriveAt ? minutesOf(input.arriveAt) : ARRIVE_DEFAULT
+      start = Math.max(start, at + ARRIVE_AFTER_MIN)
+      s.arrival = { kind: 'transfer', edge: 'arrive', mode: 'flight', fromName: input.origin ?? '', toName: input.destination.name, minutes: ARRIVE_AFTER_MIN, km: 0, source: 'estimated', start: hhmm(at), end: hhmm(at + ARRIVE_AFTER_MIN), timeKnown: !!input.arriveAt }
+      light = true
+    }
+    if (i === n - 1 && input.tripEnd !== false && (input.leaveAt || edge === 'half')) {
+      const go = input.leaveAt ? minutesOf(input.leaveAt) : null
+      const leaveCity = go !== null ? go - LEAVE_BEFORE_MIN : LEAVE_DEFAULT
+      end = Math.min(end, leaveCity - rule.buffer)
+      s.departure = {
+        kind: 'transfer',
+        edge: 'leave',
+        mode: 'flight',
+        fromName: input.destination.name,
+        toName: input.origin ?? '',
+        minutes: LEAVE_BEFORE_MIN,
+        km: 0,
+        source: 'estimated',
+        start: hhmm(Math.max(0, leaveCity)),
+        end: hhmm(go ?? leaveCity + LEAVE_BEFORE_MIN),
+        timeKnown: go !== null,
+      }
+      light = true
+    }
+    // A flight, a long drive — or, in a cold / dark season, any drive over two hours — is a travel day.
+    if (s.transfer && (season.cold || season.dark)) s.transfer = { ...s.transfer, winter: true }
+    if (s.transfer && (s.transfer.mode === 'flight' || s.transfer.minutes >= (season.cold || season.dark ? 120 : 180))) light = true
+    if (light) s.bounds = { start: hhmm(start), end: hhmm(Math.max(start, end)) }
+    return light
+  })
+}
+
+/** Places the plan may use: not on the traveller's "no" list, and no theatres unless they want a show. */
+const SHOW_WORDS = /show|musical|theat|kabuki|opera|concert|演出|看戏|歌舞伎|音乐剧|剧场|剧院|音乐会|话剧/i
+const PARK_WORDS = /theme park|amusement|disney|universal|legoland|lotte world|everland|乐园|游乐|迪士尼|环球影城/i
+const HIKE_WORDS = /hik|trek|mountain|national park|徒步|爬山|登山|国家公园|健行/i
+
+export function usablePlaces(candidates: Candidate[], input: PlanInput, season: Season = { cold: false, dark: false }): Candidate[] {
+  const words = input.keywords.join(' ')
+  const wantShows = SHOW_WORDS.test(words)
+  const no = (input.avoidPlaces ?? []).map((x) => x.trim().toLowerCase()).filter(Boolean)
+  const avoided = (c: Candidate) =>
+    no.some((x) => x === c.id.toLowerCase() || [c.name.zh, c.name.en].some((n) => n && (n.toLowerCase() === x || (x.length >= 3 && n.toLowerCase().includes(x)))))
+  const centre = input.destination.latlng
+  return candidates.filter((c) => {
+    if (avoided(c)) return false
+    if (c.mealOnly) return true
+    const boosted = !!input.boostIds?.includes(c.id)
+    if (!wantShows && !boosted && isShowVenue(c)) return false
+    // Reachable as a day out from the city (a place the traveller asked for may be a little further).
+    if (haversineKm(centre, c.latlng) > (boosted ? MAX_FROM_CENTRE_KM * 2 : MAX_FROM_CENTRE_KM)) return false
+    // A lake's map point is the middle of the water; only very famous lakes, and not frozen or dark.
+    if (isWater(c) && (c.sitelinks < 25 || season.cold || season.dark)) return false
+    // Beaches, bathing sites and water parks are summer places.
+    if (season.cold && isSummerPlace(c)) return false
+    // Polar night / a few hours of light: no mountains, national parks, trails or waterfalls.
+    if (season.dark && (isWild(c) || isOuting(c))) return false
+    return true
+  })
+}
+
+function parkAllowance(input: PlanInput, pool: Candidate[], days: number): number {
+  const boosted = pool.some((c) => isFullDay(c) && input.boostIds?.includes(c.id))
+  const keen = boosted || input.preferences.some((p) => p === 'family' || p === 'adventure') || PARK_WORDS.test(input.keywords.join(' '))
+  if (days === 0) return 0
+  if (keen) return Math.min(2, Math.max(1, days - 1))
+  return days >= 4 ? 1 : 0
+}
+
+function outingAllowance(input: PlanInput, days: number): number {
+  const keen = input.preferences.some((p) => p === 'nature' || p === 'adventure') || HIKE_WORDS.test(input.keywords.join(' '))
+  if (days === 0) return 0
+  return keen ? Math.max(1, Math.floor(days / 3)) : days >= 4 ? 1 : 0
+}
+
+/** Theme-park days: dry days first, spread out (never two in a row), away from the first day in a city. */
+function pickParkDays(candidates: number[], shells: Shell[], count: number): number[] {
+  const mid = (candidates[0]! + candidates[candidates.length - 1]!) / 2
+  const order = [...candidates].sort((a, b) => Number(shells[a]!.rainy) - Number(shells[b]!.rainy) || Math.abs(a - mid) - Math.abs(b - mid) || a - b)
+  const out: number[] = []
+  for (const d of order) {
+    if (out.length >= count) break
+    if (out.some((x) => Math.abs(x - d) <= 1)) continue
+    out.push(d)
+  }
+  return out
+}
+
+/** Up to two easy places near the centre (where people stay) for a travel / arrival / departure day. */
+function lightPicks(pool: Candidate[], taken: Set<string>, input: PlanInput, shell: Shell, rule: PaceRule): Candidate[] {
+  const start = dayStartOf(shell, input.pace)
+  const end = shell.bounds ? minutesOf(shell.bounds.end) : rule.latestEnd
+  const window = end - start
+  if (window < 75) return []
+  // A departure day with a late flight has room for a third place; arrival and travel days stay light.
+  const want = window >= 300 && shell.departure && !shell.arrival ? 3 : window >= 240 ? 2 : 1
+  const centre = input.destination.latlng
+  const options = pool
+    .filter((c) => !taken.has(c.id) && !isFullDay(c) && !isOuting(c) && c.visitMin <= Math.min(120, window - rule.buffer) && worthy(c, input))
+    // Open then: no museum at 16:30 on a travel day.
+    .filter((c) => hoursOk(c, shell.date, start, start + c.visitMin, !!shell.holiday) && (!needsDaylight(c) || !shell.sun || typeof shell.sun !== 'object' || start + c.visitMin <= minutesOf(shell.sun.set) + DUSK_MIN))
+    .map((c) => ({ c, d: haversineKm(centre, c.latlng) }))
+    .filter((x) => x.d <= 4)
+    .map((x) => ({ c: x.c, v: scoreCandidate(x.c, input) * (1 - x.d / 5) * ((shell.rainy || shell.hot) && x.c.indoor ? 1.4 : 1) }))
+    .sort((a, b) => b.v - a.v)
+  const out: Candidate[] = []
+  for (const o of options) {
+    if (out.length >= want) break
+    if (out.length && haversineKm(out[0]!.latlng, o.c.latlng) > 2) continue
+    out.push(o.c)
+  }
+  return out
+}
+
+/** Top up a day that ended up with fewer than two places, with good unused places close by. */
+const FILL_RADIUS_KM = 2
+function fillThinDay(visits: Candidate[], pool: Candidate[], taken: Set<string>, input: PlanInput, food: Candidate[], usedFood: Set<string>, preferIndoor: boolean, limits: DayLimits, date?: string): Candidate[] {
+  const rule = PACE_RULES[input.pace]
+  let day = [...visits]
+  if (day.length === 0 || day.length >= 2 || day.some(isFullDay)) return day
+  for (let guard = 0; guard < rule.perDay && day.length < Math.min(3, rule.perDay); guard++) {
+    const trial = scheduleDay(day, input.pace, food, new Set(usedFood), true, date, undefined, limits)
+    const lastVisit = [...trial.items].reverse().find((i) => i.kind === 'visit') as VisitItem | undefined
+    if (!lastVisit) break
+    const end = Math.min(rule.latestEnd, limits.bounds?.end ?? rule.latestEnd)
+    const freeMin = end - minutesOf(lastVisit.end) - rule.buffer
+    if (freeMin < 120) break
+    const near = (c: Candidate) => Math.min(...day.map((v) => haversineKm(v.latlng, c.latlng)))
+    const options = pool
+      .filter((c) => !taken.has(c.id) && !isFullDay(c) && !isOuting(c) && c.visitMin <= freeMin && near(c) <= FILL_RADIUS_KM && worthy(c, input))
+      .filter((c) => input.preferences.length === 0 || c.categories.some((x) => input.preferences.includes(x)))
+      .map((c) => ({ c, v: scoreCandidate(c, input) * (1 - near(c) / (FILL_RADIUS_KM + 0.5)) * (preferIndoor && c.indoor ? 1.6 : 1) }))
+      .sort((a, b) => b.v - a.v)
+    if (options.length === 0) break
+    taken.add(options[0]!.c.id)
+    day = orderDay([...day, options[0]!.c], input.destination.latlng)
+  }
+  return day
+}
+
+export const ruleEngine: PlanningEngine = {
+  id: 'rules',
+  version: 2,
+
+  plan(input, candidates, weather) {
+    const rule = PACE_RULES[input.pace]
+    const dates = datesBetween(input.startDate, input.endDate)
+    const season = seasonOf(input, weather)
+    const usable = usablePlaces(candidates, input, season)
+    const pool = ranked(usable, input).filter((c) => worthy(c, input))
+    const food = usable.filter((c) => c.mealOnly || c.categories.includes('food'))
+    const warnings: PlanWarning[] = forecastWarning(dates, weather)
+    if (pool.length === 0) warnings.push('no_candidates')
+    else if (pool.length < dates.length * 2) warnings.push('few_candidates')
+    const base = new Map(pool.map((c) => [c.id, scoreCandidate(c, input)]))
+    const score = (c: Candidate) => base.get(c.id) ?? scoreCandidate(c, input)
+
+    const shells = dates.map((d, i) => dayShell(d, weather, input.destination.latlng, i === 0 ? (input.transferIn ?? null) : null, input.holidays?.[d]))
+    if (season.cold) shells.forEach((s) => (s.cold = true))
+    const light = shapeEdges(input, rule, shells, season)
+    const normal = shells.map((_, i) => i).filter((i) => !light[i])
+
+    // Theme parks: a whole day each, on normal days only, and only as many as the trip has room for.
+    const parks = pool.filter((c) => isFullDay(c)).slice(0, parkAllowance(input, pool, normal.length))
+    const parkDays = pickParkDays(normal, shells, parks.length)
+    const regular = normal.filter((i) => !parkDays.includes(i))
+    // Every third sightseeing day in a city of three or more gets a free afternoon.
+    regular.forEach((d, n) => {
+      if (regular.length >= 3 && n % 3 === 2) {
+        shells[d]!.free = true
+        shells[d]!.bounds = { start: hhmm(rule.start), end: hhmm(FREE_FROM) }
+      }
+    })
+
+    // Take the best places until the sightseeing days are full. Variety: each further place of the
+    // same main type counts a bit less, so a trip is not four palaces a day.
+    const capacity = regular.reduce((s, i) => s + (shells[i]!.free ? Math.max(1, rule.perDay - 1) : rule.perDay), 0)
+    const outingCap = outingAllowance(input, regular.length)
+    const chosen: Candidate[] = []
+    let used = 0
+    let outings = 0
+    const primary = (c: Candidate) => familyOf(c) ?? c.typeIds.find((t) => t in TYPE_WEIGHT_KEYS) ?? c.typeIds[0] ?? ''
+    const typeCount = new Map<string, number>()
+    const left = pool.filter((c) => !isFullDay(c))
+    while (left.length && used < capacity) {
+      let bi = -1
+      let bv = -Infinity
+      left.forEach((c, i) => {
+        if (isOuting(c) && outings >= outingCap) return
+        const v = score(c) * 0.8 ** (typeCount.get(primary(c)) ?? 0)
+        if (v > bv && used + slots(c, rule.perDay) <= capacity) {
+          bv = v
+          bi = i
+        }
+      })
+      if (bi < 0) break
+      const [c] = left.splice(bi, 1)
+      chosen.push(c!)
+      used += slots(c!, rule.perDay)
+      if (isOuting(c!)) outings++
+      typeCount.set(primary(c!), (typeCount.get(primary(c!)) ?? 0) + 1)
+    }
+    const groups = clusterize(chosen, Math.min(regular.length, chosen.length), rule.perDay, rule.perDay)
+    const groupScore = (g: Candidate[]) => g.reduce((s, c) => s + score(c), 0)
+    const indoorShare = (g: Candidate[]) => g.filter((c) => c.indoor).length / g.length
+    const remaining = [...groups].sort((a, b) => groupScore(b) - groupScore(a))
+    const dayVisits: Candidate[][] = shells.map(() => [])
+    parkDays.forEach((d, k) => (dayVisits[d] = [parks[k]!]))
+    // Rainy days first get the most indoor groups…
+    for (const i of regular) {
+      if (!shells[i]!.rainy || remaining.length === 0) continue
+      remaining.sort((a, b) => indoorShare(b) - indoorShare(a) || groupScore(b) - groupScore(a))
+      dayVisits[i] = remaining.shift()!
+    }
+    remaining.sort((a, b) => groupScore(b) - groupScore(a))
+    // …then the rest, best groups first; the smallest groups go to the free-afternoon days.
+    const freeLast = [...regular].sort((a, b) => Number(!!shells[a]!.free) - Number(!!shells[b]!.free) || a - b)
+    for (const i of freeLast) if (dayVisits[i]!.length === 0 && remaining.length) dayVisits[i] = remaining.shift()!
+
+    const taken = new Set([...chosen, ...parks].map((c) => c.id))
+    // Travel, arrival and departure days: one or two easy places near the centre.
+    shells.forEach((s, i) => {
+      if (!light[i]) return
+      const picks = lightPicks(pool, taken, input, s, rule)
+      picks.forEach((c) => taken.add(c.id))
+      dayVisits[i] = picks
+    })
+
+    const limits = shells.map((s) => limitsOf(s, input))
+    const dryRun = (i: number, v: Candidate[]) => scheduleDay(orderDay(v, input.destination.latlng), input.pace, food, new Set(taken), true, shells[i]!.date, undefined, limits[i]!)
+    for (const i of regular) {
+      dayVisits[i] = fillThinDay(orderDay(dayVisits[i]!, input.destination.latlng), pool, taken, input, food, new Set(taken), shells[i]!.rainy, limits[i]!, shells[i]!.date)
+    }
+
+    // The best-known places are never lost because one day ran out of time (closing hours, a short day):
+    // they move to the nearest sightseeing day, in place of that day's least-known place if needed.
+    const kept = new Set<string>()
+    const trimmedBy = dayVisits.map((v, i) => {
+      const r = dryRun(i, v)
+      for (const c of v) if (!r.trimmed.includes(c)) kept.add(c.id)
+      return r.trimmed
+    })
+    const anchors = pool.filter((c) => !isFullDay(c) && !isOuting(c)).slice(0, Math.max(3, regular.length))
+    const lost = [...anchors, ...trimmedBy.flat()].filter((c, i, all) => !kept.has(c.id) && all.findIndex((x) => x.id === c.id) === i && !isFullDay(c))
+    for (const c of lost) {
+      if (kept.has(c.id)) continue
+      const centreOf = (v: Candidate[]) => (v.length ? centroid(v) : input.destination.latlng)
+      const days = [...regular].sort((a, b) => haversineKm(centreOf(dayVisits[a]!), c.latlng) - haversineKm(centreOf(dayVisits[b]!), c.latlng)).slice(0, 3)
+      for (const d of days) {
+        const cur = dayVisits[d]!.filter((x) => kept.has(x.id))
+        const load = cur.reduce((s, x) => s + slots(x, rule.perDay), 0)
+        const weakest = [...cur].sort((a, b) => score(a) - score(b))[0]
+        let trial: Candidate[] | null = null
+        if (load + slots(c, rule.perDay) <= rule.perDay) trial = [...cur, c]
+        else if (weakest && score(weakest) < score(c) && !isOuting(weakest)) trial = [...cur.filter((x) => x !== weakest), c]
+        if (!trial) continue
+        const r = dryRun(d, trial)
+        if (r.trimmed.includes(c)) continue
+        for (const x of dayVisits[d]!) kept.delete(x.id)
+        dayVisits[d] = trial.filter((x) => !r.trimmed.includes(x))
+        for (const x of dayVisits[d]!) kept.add(x.id)
+        break
+      }
+    }
+
+    // A sightseeing day left with at most one place (a small town in winter) is mostly free time, said so.
+    if (pool.length > 0) for (const i of regular) if (dayVisits[i]!.length <= 1 && !shells[i]!.free) shells[i]!.free = true
+    const finalLimits = shells.map((s) => limitsOf(s, input))
+    // Final schedule. Places that are visited are never also offered as a meal.
+    const usedFood = new Set<string>(dayVisits.flat().map((c) => c.id))
+    const days = shells.map((shell, i) => {
+      const ordered = orderDay(dayVisits[i]!, input.destination.latlng)
+      const r = scheduleDay(ordered, input.pace, food, usedFood, true, shell.date, undefined, finalLimits[i]!)
+      return finishDay(shell, ordered, r, rule.perDay)
+    })
+    return { engine: { id: this.id, version: this.version }, days, warnings, bufferMin: rule.buffer }
+  },
+
+  regenerateDay(input, candidates, plan, dayIndex, variant) {
+    const rule = PACE_RULES[input.pace]
+    const day = plan.days[dayIndex]!
+    const shell = shellOf(day)
+    const isLight = !!(day.bounds && !day.free)
+    const others = new Set(plan.days.flatMap((d, i) => (i === dayIndex ? [] : visitIds(d))))
+    const current = new Set(visitIds(day))
+    const usable = usablePlaces(candidates, input, { cold: !!day.cold, dark: day.sun === 'polar_night' })
+    const usedFood = new Set(plan.days.flatMap((d, i) => (i === dayIndex ? [] : [...mealIds(d), ...visitIds(d)])))
+    const food = usable.filter((c) => c.mealOnly || c.categories.includes('food'))
+    // Theme parks and hikes only on a normal day; a regenerated day never doubles a park already on the trip.
+    const byId = new Map(usable.map((c) => [c.id, c]))
+    const parkElsewhere = [...others].some((id) => {
+      const c = byId.get(id)
+      return !!c && isFullDay(c)
+    })
+    const free = ranked(usable, input).filter((c) => worthy(c, input) && !others.has(c.id) && !(isFullDay(c) && (isLight || parkElsewhere)) && !(isLight && isOuting(c)))
+    if (isLight) {
+      const taken = new Set([...others])
+      const picks = lightPicks(free.filter((c) => !current.has(c.id) || variant % 2 === 1), taken, input, shell, rule)
+      const days = [...plan.days]
+      const ordered = orderDay(picks, input.destination.latlng)
+      days[dayIndex] = finishDay(shell, ordered, scheduleDay(ordered, input.pace, food, new Set([...usedFood, ...picks.map((c) => c.id)]), true, shell.date, undefined, limitsOf(shell, input)), rule.perDay)
+      return { ...plan, days }
+    }
+    let pool = free.filter((c) => !current.has(c.id) && !isFullDay(c))
+    if (pool.length < rule.perDay) pool = free.filter((c) => !isFullDay(c))
+    if (pool.length === 0) return plan
+    if (day.rainy) pool = [...pool].sort((a, b) => Number(b.indoor) - Number(a.indoor))
+    // Different variants start from different well-ranked places, so "regenerate" really changes the day.
+    const seed = pool[variant % Math.min(6, pool.length)]!
+    const near = pool
+      .filter((c) => c.id !== seed.id && haversineKm(seed.latlng, c.latlng) <= 6)
+      .map((c) => ({ c, v: scoreCandidate(c, input) * (1 - haversineKm(seed.latlng, c.latlng) / 7) * (day.rainy && c.indoor ? 1.6 : 1) }))
+      .sort((a, b) => b.v - a.v)
+      .map((x) => x.c)
+    const picked = [seed]
+    let load = slots(seed, rule.perDay)
+    const cap = day.free ? Math.max(1, rule.perDay - 1) : rule.perDay
+    // Same variety rule as full plans: prefer a mix of place types within the day.
+    const mainType = (c: Candidate) => c.typeIds.find((t) => t in TYPE_WEIGHT_KEYS) ?? ''
+    const rest = [...near]
+    while (rest.length && load < cap) {
+      const counts = new Map<string, number>()
+      for (const p of picked) counts.set(mainType(p), (counts.get(mainType(p)) ?? 0) + 1)
+      let bi = -1
+      let bv = -Infinity
+      rest.forEach((c, i) => {
+        if (load + slots(c, rule.perDay) > cap) return
+        if (isOuting(c) && picked.some(isOuting)) return
+        const v = (rest.length - i) * 0.7 ** (counts.get(mainType(c)) ?? 0)
+        if (v > bv) {
+          bv = v
+          bi = i
+        }
+      })
+      if (bi < 0) break
+      const [c] = rest.splice(bi, 1)
+      picked.push(c!)
+      load += slots(c!, rule.perDay)
+    }
+    const taken = new Set([...others, ...picked.map((c) => c.id)])
+    const limits = limitsOf(shell, input)
+    const ordered = fillThinDay(orderDay(picked, input.destination.latlng), free, taken, input, food, usedFood, day.rainy, limits, shell.date)
+    const days = [...plan.days]
+    days[dayIndex] = finishDay(shell, ordered, scheduleDay(ordered, input.pace, food, new Set([...usedFood, ...ordered.map((c) => c.id)]), true, shell.date, undefined, limits), rule.perDay)
+    return { ...plan, days }
+  },
+
+  reschedule(input, candidates, plan, visitsByDay, travel) {
+    const rule = PACE_RULES[input.pace]
+    const byId = new Map(candidates.map((c) => [c.id, c]))
+    const food = candidates.filter((c) => c.mealOnly || c.categories.includes('food'))
+    const usedFood = new Set<string>(visitsByDay.flat())
+    const seen = new Set<string>()
+    const days = plan.days.map((day, i) => {
+      const visits: Candidate[] = []
+      for (const id of visitsByDay[i] ?? []) {
+        const c = byId.get(id)
+        if (!c || c.mealOnly || seen.has(id)) continue
+        seen.add(id)
+        visits.push(c)
+      }
+      const shell = shellOf(day)
+      // The user chose this order and these places: keep them all, warn if the day runs late or into the dark.
+      return finishDay(shell, visits, scheduleDay(visits, input.pace, food, usedFood, false, shell.date, travel, limitsOf({ ...shell, segment: day.segment }, input)), rule.perDay)
+    })
+    return { ...plan, days }
+  },
+}
 
 function finishDay(shell: Shell, visits: Candidate[], r: ScheduleResult, perDay: number): PlanDay {
   const warnings = [...r.warnings]
@@ -455,9 +1084,15 @@ function finishDay(shell: Shell, visits: Candidate[], r: ScheduleResult, perDay:
     const allMin = kept.reduce((s, v) => s + v.visitMin, 0)
     if (indoorMin / allMin < 0.5) warnings.push('rain_outdoor')
   }
-  if (kept.length < Math.min(2, perDay) && !(shell.transfer && kept.length > 0)) warnings.push('few_places')
+  const shortDay = !!(shell.transfer || shell.arrival || shell.departure || shell.bounds)
+  if (kept.length < Math.min(2, perDay) && !(shortDay && kept.length > 0) && !kept.some(isFullDay) && !(shortDay && kept.length === 0 && shell.bounds)) warnings.push('few_places')
   const out: PlanDay = { ...shell, items: r.items, totalKm: r.totalKm, warnings }
-  if (!out.transfer) delete out.transfer
+  for (const k of ['transfer', 'arrival', 'departure', 'bounds'] as const) if (!out[k]) delete out[k]
+  if (!out.free) delete out.free
+  if (!out.holiday) delete out.holiday
+  if (!out.hot) delete out.hot
+  if (!out.cold) delete out.cold
+  if (!out.climate) delete out.climate
   return out
 }
 
@@ -471,196 +1106,6 @@ function mealIds(day: PlanDay): string[] {
 function forecastWarning(dates: string[], weather: Weather): PlanWarning[] {
   const covered = dates.filter((d) => weather.byDate[d]).length
   return covered === 0 ? ['forecast_none'] : covered < dates.length ? ['forecast_partial'] : []
-}
-
-
-const FILL_RADIUS_KM = 3
-/** A flight between cities: half a day, without guessing the exact time. */
-const FLIGHT_DAY_MIN = 4 * 60
-
-/**
- * Top up a day that finishes early with the best unused places close to the day's route,
- * as long as they still fit before the pace's latest finish. Keeps days in one area.
- */
-function fillDay(
-  visits: Candidate[],
-  pool: Candidate[],
-  taken: Set<string>,
-  input: PlanInput,
-  food: Candidate[],
-  usedFood: Set<string>,
-  preferIndoor: boolean,
-  limits: DayLimits = {},
-): Candidate[] {
-  const rule = PACE_RULES[input.pace]
-  let day = [...visits]
-  if (day.length === 0) return day
-  for (let guard = 0; guard < rule.perDay + 4; guard++) {
-    const trial = scheduleDay(day, input.pace, food, new Set(usedFood), true, undefined, undefined, limits)
-    const lastVisit = [...trial.items].reverse().find((i) => i.kind === 'visit') as VisitItem | undefined
-    if (!lastVisit) break
-    const [h, m] = lastVisit.end.split(':').map(Number)
-    const freeMin = rule.latestEnd - (h * 60 + m) - rule.buffer
-    // perDay is the usual number of places; short visits (45-minute temples) leave whole afternoons
-    // empty, so a day keeps filling while there is real time left, up to two extra places.
-    const extra = day.length >= rule.perDay
-    // Extra places only for a real gap (2 h+), never the last few spare places (kept as alternatives),
-    // and on a rainy day only indoor ones.
-    if (freeMin < 45 || day.length >= rule.perDay + 2 || (extra && freeMin < 120)) break
-    if (extra && pool.filter((c) => !taken.has(c.id) && !c.mealOnly).length <= 4) break
-    const near = (c: Candidate) => Math.min(...day.map((v) => haversineKm(v.latlng, c.latlng)))
-    const options = pool
-      .filter((c) => !taken.has(c.id) && c.visitMin <= freeMin && near(c) <= FILL_RADIUS_KM)
-      .filter((c) => !extra || !preferIndoor || c.indoor)
-      .filter((c) => input.preferences.length === 0 || c.categories.some((x) => input.preferences.includes(x)))
-      .map((c) => ({ c, v: scoreCandidate(c, input) * (1 - near(c) / (FILL_RADIUS_KM + 0.5)) * (preferIndoor && c.indoor ? 1.6 : 1) }))
-      .sort((a, b) => b.v - a.v)
-    if (options.length === 0) break
-    const add = options[0].c
-    taken.add(add.id)
-    day = orderDay([...day, add], input.destination.latlng)
-  }
-  return day
-}
-
-export const ruleEngine: PlanningEngine = {
-  id: 'rules',
-  version: 1,
-
-  plan(input, candidates, weather) {
-    const rule = PACE_RULES[input.pace]
-    const dates = datesBetween(input.startDate, input.endDate)
-    const pool = ranked(candidates, input)
-    const food = candidates.filter((c) => c.mealOnly || c.categories.includes('food'))
-    const warnings: PlanWarning[] = forecastWarning(dates, weather)
-    if (pool.length === 0) warnings.push('no_candidates')
-    else if (pool.length < dates.length * 2) warnings.push('few_candidates')
-
-    // Take the best places until every day's capacity is used.
-    const capacity = dates.length * rule.perDay
-    const chosen: Candidate[] = []
-    let used = 0
-    // Greedy pick with variety: each further place of the same main type counts a bit less,
-    // so a trip is not four parks a day.
-    const primary = (c: Candidate) => c.typeIds.find((t) => t in TYPE_WEIGHT_KEYS) ?? c.typeIds[0] ?? ''
-    const base = new Map(pool.map((c) => [c.id, scoreCandidate(c, input)]))
-    const typeCount = new Map<string, number>()
-    const left = [...pool]
-    while (left.length && used < capacity) {
-      let bi = -1
-      let bv = -Infinity
-      left.forEach((c, i) => {
-        const v = base.get(c.id)! * 0.8 ** (typeCount.get(primary(c)) ?? 0)
-        if (v > bv && used + slots(c, rule.perDay) <= capacity) {
-          bv = v
-          bi = i
-        }
-      })
-      if (bi < 0) break
-      const [c] = left.splice(bi, 1)
-      chosen.push(c)
-      used += slots(c, rule.perDay)
-      typeCount.set(primary(c), (typeCount.get(primary(c)) ?? 0) + 1)
-    }
-    const groups = clusterize(chosen, Math.min(dates.length, chosen.length), rule.perDay, rule.perDay)
-    const groupScore = (g: Candidate[]) => g.reduce((s, c) => s + scoreCandidate(c, input), 0)
-    const indoorShare = (g: Candidate[]) => g.filter((c) => c.indoor).length / g.length
-    const remaining = [...groups].sort((a, b) => groupScore(b) - groupScore(a))
-    const shells = dates.map((d, i) => dayShell(d, weather, input.destination.latlng, i === 0 ? (input.transferIn ?? null) : null))
-    const assigned: Candidate[][] = shells.map(() => [])
-    // Rainy days first get the most indoor groups…
-    shells.forEach((s, i) => {
-      if (!s.rainy || remaining.length === 0) return
-      remaining.sort((a, b) => indoorShare(b) - indoorShare(a) || groupScore(b) - groupScore(a))
-      assigned[i] = remaining.shift()!
-    })
-    remaining.sort((a, b) => groupScore(b) - groupScore(a))
-    // …then the rest, best groups first.
-    shells.forEach((_, i) => {
-      if (assigned[i].length === 0 && remaining.length) assigned[i] = remaining.shift()!
-    })
-
-    const usedFood = new Set<string>()
-    const taken = new Set(chosen.map((c) => c.id))
-    const days = shells.map((shell, i) => {
-      const ordered = fillDay(orderDay(assigned[i], input.destination.latlng), pool, taken, input, food, usedFood, shell.rainy, limitsOf(shell))
-      const r = scheduleDay(ordered, input.pace, food, usedFood, true, shell.date, undefined, limitsOf(shell))
-      for (const c of r.trimmed) taken.delete(c.id)
-      return finishDay(shell, ordered, r, rule.perDay)
-    })
-    return { engine: { id: this.id, version: this.version }, days, warnings, bufferMin: rule.buffer }
-  },
-
-  regenerateDay(input, candidates, plan, dayIndex, variant) {
-    const rule = PACE_RULES[input.pace]
-    const day = plan.days[dayIndex]
-    const others = new Set(plan.days.flatMap((d, i) => (i === dayIndex ? [] : visitIds(d))))
-    const current = new Set(visitIds(day))
-    const usedFood = new Set(plan.days.flatMap((d, i) => (i === dayIndex ? [] : mealIds(d))))
-    const food = candidates.filter((c) => c.mealOnly || c.categories.includes('food'))
-    const free = ranked(candidates, input).filter((c) => !others.has(c.id))
-    let pool = free.filter((c) => !current.has(c.id))
-    if (pool.length < rule.perDay) pool = free
-    if (pool.length === 0) return plan
-    if (day.rainy) pool = [...pool].sort((a, b) => Number(b.indoor) - Number(a.indoor))
-    // Different variants start from different well-ranked places, so "regenerate" really changes the day.
-    const seed = pool[variant % Math.min(6, pool.length)]
-    const near = pool
-      .filter((c) => c.id !== seed.id && haversineKm(seed.latlng, c.latlng) <= 6)
-      .map((c) => ({ c, v: scoreCandidate(c, input) * (1 - haversineKm(seed.latlng, c.latlng) / 7) * (day.rainy && c.indoor ? 1.6 : 1) }))
-      .sort((a, b) => b.v - a.v)
-      .map((x) => x.c)
-    const picked = [seed]
-    let load = slots(seed, rule.perDay)
-    // Same variety rule as full plans: prefer a mix of place types within the day.
-    const mainType = (c: Candidate) => c.typeIds.find((t) => t in TYPE_WEIGHT_KEYS) ?? ''
-    const rest = [...near]
-    while (rest.length && load < rule.perDay) {
-      const counts = new Map<string, number>()
-      for (const p of picked) counts.set(mainType(p), (counts.get(mainType(p)) ?? 0) + 1)
-      let bi = -1
-      let bv = -Infinity
-      rest.forEach((c, i) => {
-        if (load + slots(c, rule.perDay) > rule.perDay) return
-        const v = (rest.length - i) * 0.7 ** (counts.get(mainType(c)) ?? 0)
-        if (v > bv) {
-          bv = v
-          bi = i
-        }
-      })
-      if (bi < 0) break
-      const [c] = rest.splice(bi, 1)
-      picked.push(c)
-      load += slots(c, rule.perDay)
-    }
-    const taken = new Set([...others, ...picked.map((c) => c.id)])
-    const shell = shellOf(day)
-    const ordered = fillDay(orderDay(picked, input.destination.latlng), free, taken, input, food, usedFood, day.rainy, limitsOf(shell))
-    const days = [...plan.days]
-    days[dayIndex] = finishDay(shell, ordered, scheduleDay(ordered, input.pace, food, usedFood, true, shell.date, undefined, limitsOf(shell)), rule.perDay)
-    return { ...plan, days }
-  },
-
-  reschedule(input, candidates, plan, visitsByDay, travel) {
-    const rule = PACE_RULES[input.pace]
-    const byId = new Map(candidates.map((c) => [c.id, c]))
-    const food = candidates.filter((c) => c.mealOnly || c.categories.includes('food'))
-    const usedFood = new Set<string>()
-    const seen = new Set<string>()
-    const days = plan.days.map((day, i) => {
-      const visits: Candidate[] = []
-      for (const id of visitsByDay[i] ?? []) {
-        const c = byId.get(id)
-        if (!c || c.mealOnly || seen.has(id)) continue
-        seen.add(id)
-        visits.push(c)
-      }
-      const shell = shellOf(day)
-      // The user chose this order and these places: keep them all, warn if the day runs late or into the dark.
-      return finishDay(shell, visits, scheduleDay(visits, input.pace, food, usedFood, false, shell.date, travel, limitsOf(shell)), rule.perDay)
-    })
-    return { ...plan, days }
-  },
 }
 
 export const engines: Record<string, PlanningEngine> = { [ruleEngine.id]: ruleEngine }

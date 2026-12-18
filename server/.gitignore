@@ -11,3 +11,14 @@ dist/
 
 # Database
 server/data/
+
+# Database
+server/data/*.db
+server/data/*.db-journal
+server/data/backups/
+
+# Cache
+server/data/cache/
+
+# Uploaded files
+server/data/uploads/

@@ -287,6 +287,27 @@ function Converter({ tripCurrency }: { tripCurrency: string }) {
 }
 
 /** The full budget for one trip (budget page). */
+/** Cost categories with no amount yet: the app has no price data, so it never fills them in by itself. */
+export function missingCategories(s: BudgetSummary): ExpenseCategory[] {
+  const filled = new Set(s.byCategory.filter((c) => c.planned > 0 || c.actual > 0).map((c) => c.category))
+  return EXPENSE_CATEGORIES.filter((c) => c !== 'other' && !filled.has(c))
+}
+
+/** "Budget not checked yet": which kinds of cost have no amount, so a budget is not mistaken for a costing. */
+export function BudgetUnchecked({ s, className }: { s: BudgetSummary; className?: string }) {
+  const { t, lang } = useI18n()
+  const missing = missingCategories(s)
+  if (missing.length === 0) return null
+  return (
+    <div className={cn('rounded-xl bg-amber-50 px-4 py-3 text-xs text-warning', className)}>
+      <p className="flex items-center gap-2 font-bold">
+        <TriangleAlert className="size-4 shrink-0" aria-hidden /> {t('budget.uncheckedTitle')}
+      </p>
+      <p className="mt-1 text-ink-soft">{t('budget.uncheckedBody', { list: missing.map((c) => t(expenseCategoryLabel[c])).join(lang === 'zh' ? '、' : ', ') })}</p>
+    </div>
+  )
+}
+
 export function BudgetView({ tripId }: { tripId: string }) {
   const { t, lang } = useI18n()
   const q = useBudget(tripId)
@@ -299,6 +320,7 @@ export function BudgetView({ tripId }: { tripId: string }) {
   return (
     <div className="space-y-5">
       <BudgetTiles s={s} />
+      <BudgetUnchecked s={s} />
       {(s.unconverted > 0 || s.stale > 0) && (
         <div className="flex flex-wrap items-center gap-3 rounded-xl bg-amber-50 px-4 py-3 text-xs text-warning">
           <TriangleAlert className="size-4" aria-hidden />

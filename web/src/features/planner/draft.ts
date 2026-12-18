@@ -12,6 +12,11 @@ export type PlannerDraft = {
   preferences: Category[]
   keywords: string
   pace: Pace
+  /** Local times ("HH:MM") of landing on the first day and of the flight home, when known. */
+  arriveAt: string
+  leaveAt: string
+  /** The first and last days are whole days (arriving the day before / leaving late at night). */
+  edgeFull: boolean
 }
 
 export const emptyDraft = (): PlannerDraft => ({
@@ -24,11 +29,14 @@ export const emptyDraft = (): PlannerDraft => ({
   preferences: [],
   keywords: '',
   pace: 'moderate',
+  arriveAt: '',
+  leaveAt: '',
+  edgeFull: false,
 })
 
 export type DraftErrors = Partial<Record<'destination' | 'startDate' | 'endDate' | 'travellers' | 'budget', MessageKey>>
 
-export const MAX_PLAN_DAYS = 30
+export const MAX_PLAN_DAYS = 60
 
 export function validateDraft(d: PlannerDraft): DraftErrors {
   const e: DraftErrors = {}
@@ -58,5 +66,8 @@ export function toInput(d: PlannerDraft): PlanInput {
       .filter(Boolean)
       .slice(0, 10),
     pace: d.pace,
+    arriveAt: d.arriveAt || null,
+    leaveAt: d.leaveAt || null,
+    edgeDays: d.edgeFull ? 'full' : 'half',
   }
 }

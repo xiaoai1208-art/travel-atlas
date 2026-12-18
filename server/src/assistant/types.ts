@@ -1,15 +1,28 @@
 import type { Category, Pace } from '../planner/types.js'
 import type { PastClimate } from '../planner/climate.js'
 
+/** One city of the trip, in visiting order. A trip may cross borders (Tokyo, then Seoul). */
+export type CityStop = {
+  name: string
+  /** The city's own country (ISO 3166-1 alpha-2), so a city abroad is looked up in the right country. */
+  countryCode: string | null
+  /** Nights / days the traveller wants there, when they said so. */
+  days: number | null
+}
+
 /** What the assistant has understood about the trip so far. Every field may still be unknown. */
 export type Brief = {
+  /** The first (main) country; each city carries its own. */
   countryCode: string | null
-  cities: string[]
+  cities: CityStop[]
   startDate: string | null
   endDate: string | null
   days: number | null
   travellers: number | null
+  /** The amount as the traveller said it; see budgetBasis. */
   budget: number | null
+  /** Whether `budget` is for each person or for the whole group (null: not said, treated as the whole group). */
+  budgetBasis: 'per_person' | 'total' | null
   currency: string | null
   interests: Category[]
   avoid: Category[]
@@ -19,6 +32,15 @@ export type Brief = {
   pace: Pace | null
   foodFocus: boolean
   notes: string | null
+  /** Where the traveller flies from ("Kuala Lumpur"). */
+  origin: string | null
+  /** Local "HH:MM" of landing on day 1 / of the flight home on the last day, when known. */
+  arriveAt: string | null
+  leaveAt: string | null
+  /** "full" when the first and last days are whole days (arriving the night before, leaving late). */
+  edgeDays: 'half' | 'full' | null
+  /** Places the traveller does not want to visit (as they named them). */
+  avoidPlaces: string[]
 }
 
 export const emptyBrief = (): Brief => ({
@@ -29,6 +51,7 @@ export const emptyBrief = (): Brief => ({
   days: null,
   travellers: null,
   budget: null,
+  budgetBasis: null,
   currency: null,
   interests: [],
   avoid: [],
@@ -38,6 +61,11 @@ export const emptyBrief = (): Brief => ({
   pace: null,
   foodFocus: false,
   notes: null,
+  origin: null,
+  arriveAt: null,
+  leaveAt: null,
+  edgeDays: null,
+  avoidPlaces: [],
 })
 
 export type CitySuggestion = {
@@ -85,7 +113,8 @@ export type ChatMessage = {
   detail?: string
 }
 
-export type ConversationState = { brief: Brief; planId: string | null; suggestions: CitySuggestion[] }
+/** `askedLogistics`: the assistant has asked once where they fly from, flight times and pace (never twice). */
+export type ConversationState = { brief: Brief; planId: string | null; suggestions: CitySuggestion[]; askedLogistics?: boolean }
 
 export type Conversation = {
   id: string
@@ -101,7 +130,7 @@ export type Understanding = {
   brief: Partial<Brief>
   action: 'ask' | 'suggest_cities' | 'plan' | 'modify' | 'answer'
   consider_cities?: string[]
-  chosen_cities?: string[]
+  chosen_cities?: Array<string | Partial<CityStop>>
   modify?: {
     op: 'regenerate_day' | 'remove_place' | 'replan' | ''
     day?: number | null

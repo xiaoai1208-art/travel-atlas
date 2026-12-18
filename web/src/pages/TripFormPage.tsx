@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router'
-import { Briefcase, Save } from 'lucide-react'
+import { Briefcase, Save, X } from 'lucide-react'
 import { Container } from '../components/layout/Container'
 import { Button, ButtonLink } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
+import { Flag } from '../components/ui/Flag'
 import { SelectField, TextAreaField, TextField } from '../components/ui/Field'
 import { PageHeader } from '../components/ui/PageHeader'
 import { ErrorState, LoadingState } from '../components/ui/States'
@@ -18,6 +19,8 @@ import { currencyName, tripLength } from '../lib/format'
 type Draft = {
   name: string
   countryCode: string
+  /** Further countries of a trip across borders, in visiting order. */
+  otherCountries: string[]
   cityName: string
   destinationName: string
   destinationTouched: boolean
@@ -34,7 +37,7 @@ type Errors = Partial<Record<keyof Draft, MessageKey>>
 function validate(d: Draft): Errors {
   const e: Errors = {}
   if (!d.name.trim()) e.name = 'form.required'
-  if (!d.countryCode && !d.cityName.trim()) e.countryCode = 'trip.form.destinationRequired'
+  if (!d.countryCode && !d.otherCountries.length && !d.cityName.trim()) e.countryCode = 'trip.form.destinationRequired'
   if (!d.startDate) e.startDate = 'form.required'
   if (!d.endDate) e.endDate = 'form.required'
   if (d.startDate && d.endDate && d.endDate < d.startDate) e.endDate = 'trip.form.endBeforeStart'
@@ -56,6 +59,7 @@ function TripForm({ initial }: { initial?: TripDetail }) {
   const [draft, setDraft] = useState<Draft>(() => ({
     name: initial?.name ?? '',
     countryCode: initial?.countryCode ?? '',
+    otherCountries: (initial?.countryCodes ?? []).filter((c) => c !== initial?.countryCode),
     cityName: initial?.cityName ?? '',
     destinationName: initial?.destinationName ?? '',
     destinationTouched: !!initial,
@@ -96,7 +100,8 @@ function TripForm({ initial }: { initial?: TripDetail }) {
     const input: TripInput = {
       name: draft.name.trim(),
       destinationName: destination.trim() || autoDestination,
-      countryCode: draft.countryCode || null,
+      countryCode: draft.countryCode || draft.otherCountries[0] || null,
+      countryCodes: [...new Set([draft.countryCode, ...draft.otherCountries].filter(Boolean))],
       cityName: city || null,
       latlng: isCapital && capital ? capital.latlng : (initial?.latlng ?? null),
       startDate: draft.startDate,
@@ -126,6 +131,47 @@ function TripForm({ initial }: { initial?: TripDetail }) {
           ))}
         </SelectField>
         <TextField label={t('trip.form.city')} value={draft.cityName} onChange={(e) => set('cityName', e.target.value)} placeholder={t('trip.form.cityPlaceholder')} />
+        <div className="sm:col-span-2">
+          <SelectField
+            label={t('trip.form.otherCountries')}
+            hint={t('trip.form.otherCountriesHint')}
+            value=""
+            onChange={(e) => {
+              const code = e.target.value
+              if (code && code !== draft.countryCode && !draft.otherCountries.includes(code)) set('otherCountries', [...draft.otherCountries, code])
+            }}
+          >
+            <option value="">{t('trip.form.addCountry')}</option>
+            {sorted
+              .filter((c) => c.code !== draft.countryCode && !draft.otherCountries.includes(c.code))
+              .map((c) => (
+                <option key={c.code} value={c.code}>
+                  {lang === 'zh' ? `${c.name.zh} · ${c.name.en}` : c.name.en}
+                </option>
+              ))}
+          </SelectField>
+          {draft.otherCountries.length > 0 && (
+            <ul className="mt-2 flex flex-wrap gap-1.5">
+              {draft.otherCountries.map((code) => {
+                const c = list.find((x) => x.code === code)
+                const label = c ? (lang === 'zh' ? c.name.zh : c.name.en) : code
+                return (
+                  <li key={code} className="inline-flex items-center gap-1.5 rounded-full bg-sage-100 py-1 pr-1 pl-3 text-xs font-bold text-forest-700">
+                    <Flag code={code} className="!h-3 !w-4" /> {label}
+                    <button
+                      type="button"
+                      aria-label={t('trip.form.removeCountry', { name: label })}
+                      onClick={() => set('otherCountries', draft.otherCountries.filter((x) => x !== code))}
+                      className="rounded-full p-0.5 hover:bg-sage-200"
+                    >
+                      <X className="size-3.5" aria-hidden />
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </div>
         <TextField
           label={t('trip.form.destinationName')}
           hint={t('trip.form.destinationHint')}

@@ -8,7 +8,8 @@ import { itemNames } from './wikimedia.js'
  */
 export type Essentials = {
   wikidataId: string
-  emergency: Array<{ number: string; uses: Array<{ zh: string | null; en: string | null }> }>
+  /** `addedFrom`: uses that Wikidata leaves out, added from the country's tourism office (named, linked). */
+  emergency: Array<{ number: string; uses: Array<{ zh: string | null; en: string | null }>; addedFrom?: { name: string; url: string } }>
   /** IEC letter ("C") from Wikidata's aliases, plus the plug's name. */
   plugs: Array<{ type: string | null; zh: string | null; en: string | null }>
   voltage: Array<{ volts: number; hertz: number | null }>
@@ -20,6 +21,21 @@ export type Essentials = {
 type Snak = { datavalue?: { value?: unknown } }
 type Claim = { rank: 'preferred' | 'normal' | 'deprecated'; mainsnak: Snak; qualifiers?: Record<string, Snak[]> }
 type Entity = { claims?: Record<string, Claim[]> }
+
+/**
+ * What Wikidata leaves out about a number, from the country's own tourism office. Japan: Wikidata lists
+ * 119 only as the fire department, but 119 is also the number for an ambulance — what visitors most
+ * need to know (JNTO, "Fire/Ambulance 119").
+ */
+const EMERGENCY_ADDITIONS: Record<string, Array<{ number: string; uses: Array<{ zh: string; en: string }>; source: { name: string; url: string } }>> = {
+  Q17: [
+    {
+      number: '119',
+      uses: [{ zh: '救护车', en: 'ambulance' }],
+      source: { name: 'JNTO', url: 'https://www.japan.travel/en/plan/hotline/' },
+    },
+  ],
+}
 
 const LEFT = 'Q11920728'
 const RIGHT = 'Q14565199'
@@ -82,6 +98,16 @@ export async function countryEssentials(fetcher: ProviderFetcher, qid: string): 
     const existing = emergency.find((e) => e.number === label.trim())
     if (existing) existing.uses.push(...uses)
     else emergency.push({ number: label.trim(), uses })
+  }
+
+  for (const add of EMERGENCY_ADDITIONS[qid] ?? []) {
+    const e = emergency.find((x) => x.number === add.number)
+    if (!e) continue
+    const missing = add.uses.filter((u) => !e.uses.some((x) => x.en?.toLowerCase() === u.en.toLowerCase()))
+    if (missing.length) {
+      e.uses.push(...missing)
+      e.addedFrom = add.source
+    }
   }
 
   const voltage: Essentials['voltage'] = []
@@ -176,7 +202,8 @@ export async function monthlyClimate(fetcher: ProviderFetcher, lat: number, lng:
   const url =
     `https://archive-api.open-meteo.com/v1/archive?latitude=${la}&longitude=${lo}&start_date=${years[0]}-01-01&end_date=${last}-12-31` +
     '&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,daylight_duration&timezone=auto'
-  const { data } = await fetcher.fetchJson<ArchiveDaily>('openmeteo', { url, ttlSeconds: 30 * 86_400 })
+  // Three years of daily observations: the archive can take half a minute the first time (kept 30 days).
+  const { data } = await fetcher.fetchJson<ArchiveDaily>('openmeteo', { url, ttlSeconds: 30 * 86_400, timeoutMs: 60_000, retries: 1 })
   if (!data.daily) return null
   const months = summariseMonths(data.daily, years.length)
   if (months.length < 12) return null

@@ -21,6 +21,8 @@ import { useLocalizedTripText } from '../features/trips/useLocalized'
 import { useI18n } from '../i18n/I18nProvider'
 import { formatDateRange } from '../lib/format'
 import { guideUrl, monthsLabel } from './GuidePage'
+import { countryParam, tripCountries } from '../features/trips/countries'
+import { useCountryName } from '../features/trips/CountryChips'
 
 function matches(c: Country, q: string, capitalZh: string | null | undefined) {
   const hay = foldText([c.name.en, c.name.zh, c.name.officialEn, c.name.officialZh, c.code, c.cca3, ...c.capital, capitalZh ?? ''].join(' '))
@@ -28,23 +30,26 @@ function matches(c: Country, q: string, capitalZh: string | null | undefined) {
 }
 
 /** One card per trip: the guide for that trip's city and months. */
-function TripGuideCard({ trip }: { trip: TripSummary }) {
+function TripGuideCard({ trip, code }: { trip: TripSummary; code: string }) {
   const { t, lang } = useI18n()
   const media = useCountryMedia()
-  const text = useLocalizedTripText(trip.name, trip.destinationName, trip.countryCode)
+  const countryName = useCountryName()
+  const text = useLocalizedTripText(trip.name, trip.destinationName, countryParam(trip))
   const months = tripMonths(trip.startDate, trip.endDate)
-  const city = text.destination.split(' · ')[0] ?? text.destination
-  const landmark = trip.countryCode ? media.data?.landmarks[trip.countryCode] : null
+  // The trip's own city is in its main country; a further country of the trip gets the country guide.
+  const main = code === trip.countryCode
+  const city = main ? (text.destination.split(' · ')[0] ?? text.destination) : countryName(code)
+  const landmark = media.data?.landmarks[code]
   return (
     <li>
       <Link
-        to={guideUrl(trip.countryCode!, trip.latlng ? { name: city, latlng: trip.latlng } : null, months)}
+        to={guideUrl(code, main && trip.latlng ? { name: city, latlng: trip.latlng } : null, months)}
         className="group block overflow-hidden rounded-card border border-line bg-surface shadow-card hover:border-sage-200"
       >
-        <SmartImage variant="card" image={landmark?.image ?? null} alt={city} fallback={<Flag code={trip.countryCode!} className="!h-10 !w-14" />} />
+        <SmartImage variant="card" image={landmark?.image ?? null} alt={city} fallback={<Flag code={code} className="!h-10 !w-14" />} />
         <div className="p-4">
           <div className="flex items-center gap-2 text-lg font-medium text-ink">
-            <Flag code={trip.countryCode!} className="!h-4 !w-6" />
+            <Flag code={code} className="!h-4 !w-6" />
             <span className="min-w-0 truncate">{city}</span>
           </div>
           <p className="mt-1 truncate text-xs text-ink-soft">{text.name}</p>
@@ -88,11 +93,13 @@ export function GuidesPage() {
   const [placeQ, setPlaceQ] = useState('')
   const q = useDeferredValue(foldText(query.trim()))
 
+  // One card per country of each upcoming trip (Tokyo then Seoul → Japan and Korea).
   const tripCards = (trips.data ?? [])
     .filter((x) => x.countryCode && tripPhase(x) !== 'completed')
     .sort((a, b) => a.startDate.localeCompare(b.startDate))
-  const past: TripSummary[] = []
-  for (const x of trips.data ?? []) if (x.countryCode && tripPhase(x) === 'completed' && !past.some((p) => p.countryCode === x.countryCode)) past.push(x)
+    .flatMap((trip) => tripCountries(trip).map((code) => ({ trip, code })))
+  const past: string[] = []
+  for (const x of trips.data ?? []) if (tripPhase(x) === 'completed') for (const code of tripCountries(x)) if (!past.includes(code)) past.push(code)
   const found = q.length >= 1 ? (countries.data?.countries ?? []).filter((c) => matches(c, q, media.data?.media[c.code]?.capital?.nameZh)).slice(0, 18) : []
 
   return (
@@ -151,8 +158,8 @@ export function GuidesPage() {
           </Card>
         ) : (
           <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {tripCards.map((trip) => (
-              <TripGuideCard key={trip.id} trip={trip} />
+            {tripCards.map(({ trip, code }) => (
+              <TripGuideCard key={`${trip.id}-${code}`} trip={trip} code={code} />
             ))}
           </ul>
         )}
@@ -162,12 +169,12 @@ export function GuidesPage() {
         <section className="mb-6">
           <CardTitle icon={<CalendarDays />}>{t('guides.visited')}</CardTitle>
           <ul className="flex flex-wrap gap-1.5">
-            {past.map((x) => {
-              const c = countries.data?.countries.find((k) => k.code === x.countryCode)
+            {past.map((code) => {
+              const c = countries.data?.countries.find((k) => k.code === code)
               return (
-                <li key={x.countryCode}>
-                  <Link to={guideUrl(x.countryCode!)} className="inline-flex items-center gap-1.5 rounded-full bg-sage-100 px-3 py-1 text-xs font-bold text-forest-700 hover:bg-sage-200">
-                    <Flag code={x.countryCode!} className="!h-3 !w-4" /> {c ? (lang === 'zh' ? c.name.zh : c.name.en) : x.countryCode}
+                <li key={code}>
+                  <Link to={guideUrl(code)} className="inline-flex items-center gap-1.5 rounded-full bg-sage-100 px-3 py-1 text-xs font-bold text-forest-700 hover:bg-sage-200">
+                    <Flag code={code} className="!h-3 !w-4" /> {c ? (lang === 'zh' ? c.name.zh : c.name.en) : code}
                   </Link>
                 </li>
               )

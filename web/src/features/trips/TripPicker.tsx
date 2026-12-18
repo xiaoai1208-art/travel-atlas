@@ -6,6 +6,7 @@ import { todayIso } from '../../lib/format'
 import { useTrips } from './queries'
 import { useLocalizedTripText } from './useLocalized'
 import type { TripSummary } from './types'
+import { countryParam } from './countries'
 
 /** Default trip: the next or current one, otherwise the most recent. */
 function defaultTrip(trips: TripSummary[]): TripSummary | undefined {
@@ -30,8 +31,8 @@ export function useSelectedTrip() {
 }
 
 /** A trip in a <select>, its name in the reader's language. */
-export function TripOption({ trip }: { trip: Pick<TripSummary, 'id' | 'name' | 'destinationName' | 'countryCode'> }) {
-  const text = useLocalizedTripText(trip.name, trip.destinationName, trip.countryCode)
+export function TripOption({ trip }: { trip: Pick<TripSummary, 'id' | 'name' | 'destinationName' | 'countryCode'> & Partial<Pick<TripSummary, 'countryCodes'>> }) {
+  const text = useLocalizedTripText(trip.name, trip.destinationName, countryParam(trip))
   return <option value={trip.id}>{text.name}</option>
 }
 

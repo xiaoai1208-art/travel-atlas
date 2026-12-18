@@ -3,6 +3,7 @@ import { useI18n } from '../../i18n/I18nProvider'
 import { api } from '../../lib/api'
 import { joinTripName, localizeNotes, localizeTitle, splitTripName } from './localize'
 import type { Activity, TripDay, TripDetail } from './types'
+import { countryParam } from './countries'
 
 const CJK = /[㐀-鿿]/
 const DAY = 24 * 3_600_000
@@ -100,8 +101,8 @@ export function useActivityLocalizer(days: TripDay[] | undefined, country: strin
 /** A read-only copy of the trip with the app's own text in the reader's language (for the handbook). */
 export function useLocalizedTrip(trip: TripDetail | undefined): TripDetail | undefined {
   const { lang } = useI18n()
-  const text = useLocalizedTripText(trip?.name ?? '', trip?.destinationName ?? '', trip?.countryCode ?? null)
-  const loc = useActivityLocalizer(trip?.days, trip?.countryCode ?? null)
+  const text = useLocalizedTripText(trip?.name ?? '', trip?.destinationName ?? '', countryParam(trip))
+  const loc = useActivityLocalizer(trip?.days, countryParam(trip))
   if (!trip) return trip
   return {
     ...trip,

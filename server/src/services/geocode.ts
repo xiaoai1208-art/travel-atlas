@@ -76,7 +76,7 @@ const AREA_TYPES = new Set(['island', 'archipelago', 'islet', 'peninsula'])
 export async function searchCities(fetcher: ProviderFetcher, q: string, lang: 'zh' | 'en', opts: { broad?: boolean; country?: string } = {}): Promise<CityResult[]> {
   const query = q.trim()
   const urls: string[] = []
-  const base = `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&extratags=1&namedetails=1&accept-language=${lang === 'zh' ? 'zh-Hans,zh-CN,zh,en' : 'en'}${opts.country && /^[a-z]{2}$/i.test(opts.country) ? `&countrycodes=${opts.country.toLowerCase()}` : ''}`
+  const base = `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&extratags=1&namedetails=1&accept-language=${lang === 'zh' ? 'zh-Hans,zh-CN,zh,en' : 'en'}${opts.country && /^[a-z]{2}(,[a-z]{2})*$/i.test(opts.country) ? `&countrycodes=${opts.country.toLowerCase()}` : ''}`
   const texts = [query]
   if (/[\u3400-\u9fff]/.test(query) && !/[市州省県县区岛島]$/.test(query)) texts.push(`${query}市`)
   for (const text of texts) urls.push(`${base}&limit=8&featureType=settlement&q=${encodeURIComponent(text)}`)

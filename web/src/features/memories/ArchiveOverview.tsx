@@ -13,17 +13,26 @@ import { useCountries } from '../explore/queries'
 import { useArchive, useMemoryMutations } from './queries'
 import { useLocalizedTripText } from '../trips/useLocalized'
 import type { ArchiveTrip } from './types'
+import { countryParam, tripCountries } from '../trips/countries'
 
 function TripRow({ trip }: { trip: ArchiveTrip }) {
   const { t, lang } = useI18n()
-  const text = useLocalizedTripText(trip.name, trip.destinationName, trip.countryCode)
+  const text = useLocalizedTripText(trip.name, trip.destinationName, countryParam(trip))
   return (
     <li className="flex gap-3 py-3">
       {trip.cover ? (
         <img src={trip.cover} alt="" loading="lazy" className="size-16 shrink-0 rounded-lg object-cover" />
       ) : (
         <div className="flex size-16 shrink-0 items-center justify-center rounded-lg bg-sage-100 text-sage-500">
-          {trip.countryCode ? <Flag code={trip.countryCode} className="!h-5 !w-7" /> : <Luggage className="size-5" aria-hidden />}
+          {trip.countryCode ? (
+            <span className="flex flex-wrap items-center justify-center gap-1">
+              {tripCountries(trip).slice(0, 4).map((code) => (
+                <Flag key={code} code={code} className={tripCountries(trip).length > 1 ? '!h-3 !w-4' : '!h-5 !w-7'} />
+              ))}
+            </span>
+          ) : (
+            <Luggage className="size-5" aria-hidden />
+          )}
         </div>
       )}
       <div className="min-w-0 flex-1">

@@ -1,3 +1,4 @@
+import { isImplausibleHours } from '../planner/openingHours.js'
 import type { ProviderFetcher } from '../providers/fetcher.js'
 
 /** What a traveller looks for around a city. Each maps to Geoapify (OpenStreetMap) categories. */
@@ -8,7 +9,7 @@ const CATEGORIES: Record<PoiKind, string> = {
   food: 'catering.restaurant,catering.food_court',
   cafe: 'catering.cafe',
   stay: 'accommodation.hotel,accommodation.guest_house,accommodation.hostel,accommodation.motel,accommodation.apartment,accommodation.chalet',
-  sights: 'tourism.sights,tourism.attraction,heritage,entertainment.museum,entertainment.culture,entertainment.zoo,entertainment.aquarium,leisure.park',
+  sights: 'tourism.sights,tourism.attraction,heritage,entertainment.museum,entertainment.culture,entertainment.zoo,entertainment.aquarium,entertainment.theme_park,entertainment.water_park,leisure.park',
 }
 
 /** A real place from OpenStreetMap, served by Geoapify. Fields are only what the source records. */
@@ -55,6 +56,7 @@ type Feature = {
 
 const OSM_TYPES: Record<string, string> = { n: 'node', w: 'way', r: 'relation', node: 'node', way: 'way', relation: 'relation' }
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null)
+const plausible = (h: string | null) => (h && !isImplausibleHours(h) ? h : null)
 
 /** Latin or Chinese script (plus digits and punctuation): what this app's readers can read. */
 const READABLE = /^[\p{Script=Latin}\p{Script=Han}\d\s\p{P}\p{S}\p{M}]+$/u
@@ -62,13 +64,16 @@ const READABLE = /^[\p{Script=Latin}\p{Script=Han}\d\s\p{P}\p{S}\p{M}]+$/u
 function toPoi(f: Feature, kind: PoiKind): Poi | null {
   const p = f.properties
   const raw = p.datasource?.raw ?? {}
-  const signName = str(p.name) ?? str(raw.name)
+  // OpenStreetMap sometimes keeps two spellings in one name ("Ramen-tei;ramentei"): the first is the sign.
+  const signName = (str(p.name) ?? str(raw.name))?.split(';')[0]?.trim() || null
   if (!signName) return null
   // "ร้านขจร" means nothing to most readers: use OpenStreetMap's English / international name when
   // there is one, and keep the original next to it.
   let name = signName
   if (!READABLE.test(signName)) {
-    const alt = [raw['name:en'], raw['int_name'], raw['name:latin']].map(str).find((x): x is string => !!x && READABLE.test(x))
+    const alt = [raw['name:en'], raw['int_name'], raw['name:latin']]
+      .map((x) => str(x)?.split(';')[0]?.trim() || null)
+      .find((x): x is string => !!x && READABLE.test(x))
     if (alt) name = alt
   }
   const osmType = OSM_TYPES[String(raw.osm_type ?? '')]
@@ -87,7 +92,8 @@ function toPoi(f: Feature, kind: PoiKind): Poi | null {
     latlng: [p.lat, p.lon],
     distanceM: typeof p.distance === 'number' ? Math.round(p.distance) : null,
     address: str(p.address_line2) ?? str(p.formatted),
-    openingHours: str(p.opening_hours) ?? str(raw.opening_hours),
+    // Impossible records ("15:00-13:00") are dropped: unknown is better than wrong.
+    openingHours: plausible(str(p.opening_hours) ?? str(raw.opening_hours)),
     website: str(p.website) ?? str(raw.website) ?? str(raw['contact:website']),
     phone: str(p.contact?.phone) ?? str(raw.phone) ?? str(raw['contact:phone']),
     cuisine,

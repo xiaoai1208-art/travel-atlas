@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useIsFetching } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { ArrowLeft, BedDouble, CalendarDays, Clock, Hourglass, Info, MapPin, Printer, Users, Utensils, Wallet } from 'lucide-react'
@@ -8,6 +9,7 @@ import { Flag } from '../components/ui/Flag'
 import { ErrorState, LoadingState } from '../components/ui/States'
 import { expenseCategoryColor, expenseCategoryLabel } from '../features/budget/labels'
 import { useBudget } from '../features/budget/queries'
+import { BudgetUnchecked } from '../features/budget/BudgetView'
 import type { BudgetSummary } from '../features/budget/types'
 import { checklistCategoryLabel } from '../features/checklist/ChecklistView'
 import { useChecklist } from '../features/checklist/queries'
@@ -22,16 +24,20 @@ import { nameOf } from '../features/places/PlaceCards'
 import { readableHours } from '../features/places/poiLabels'
 import { areaTarget, useAreaPlaces } from '../features/places/queries'
 import type { Place } from '../features/planner/types'
+import { PlanChecks } from '../features/planner/PlanChecks'
 import { transportLabel } from '../features/trips/ActivityEditor'
 import { activityKind } from '../features/trips/activityKind'
-import { useTrip } from '../features/trips/queries'
-import type { Activity, TripDay, TripDetail } from '../features/trips/types'
+import { useDayDirections, useTrip, useTripChecks } from '../features/trips/queries'
+import { LegBlock } from '../features/trips/LegBlock'
+import type { Activity, DayLeg, TripDay, TripDetail } from '../features/trips/types'
 import { LangOverride, useI18n } from '../i18n/I18nProvider'
 import { ApiError } from '../lib/api'
 import { cn } from '../lib/cn'
 import { formatDate, formatMoney, todayIso } from '../lib/format'
 import { haversineKm } from '../lib/geo'
 import { useLocalizedTrip } from '../features/trips/useLocalized'
+import { tripCountries } from '../features/trips/countries'
+import { useCountryName } from '../features/trips/CountryChips'
 import { NotFoundPage } from './NotFoundPage'
 
 type Cover = { url: string; fallbackUrl: string; caption: string | null; credit: string; sourceUrl: string } | null
@@ -45,20 +51,23 @@ const isStay = (a: Activity) => activityKind(a) === 'stay'
  * Planner notes repeat the same disclaimers on every stop; the handbook states them once instead.
  * Recorded opening hours are pulled out and shown as a tag.
  */
-const BOILERPLATE = [/^开放时间：未核实/, /^Opening hours: not verified/, /^营业时间与价格未核实/, /^Opening hours and prices not verified/, /^距离上一站直线约/, /^About [\d.]+ km in a straight line/, /^附近没有可靠的餐厅数据/, /^No reliable restaurant data/, /^营业时间：信息不可用/, /^Opening hours: information unavailable/]
-function cleanNotes(notes: string): { hours: string | null; travel: { walk: boolean; min: number } | null; rest: string } {
+const BOILERPLATE = [/^开放时间：未核实/, /^Opening hours: not verified/, /^营业时间与价格未核实/, /^Opening hours and prices not verified/, /^距离上一站直线约/, /^About [\d.]+ km in a straight line/, /^营业时间：信息不可用/, /^Opening hours: information unavailable/]
+type Travel = { mode: 'walk' | 'drive' | 'transit'; min: number }
+function cleanNotes(notes: string): { hours: string | null; travel: Travel | null; rest: string } {
   let hours: string | null = null
-  let travel: { walk: boolean; min: number } | null = null
+  let travel: Travel | null = null
   const rest = notes
     .split('\n')
     .filter((line) => {
-      const tz = /^从上一站(步行|打车 \/ 开车)约 (\d+) 分钟/.exec(line.trim())
-      const te = /^About (\d+) min (on foot|by taxi \/ car) from the previous stop/.exec(line.trim())
+      const tz = /^从上一站(步行|打车 \/ 开车|坐地铁 \/ 公交)约 (\d+) 分钟/.exec(line.trim())
+      const te = /^About (\d+) min (on foot|by taxi \/ car|by metro \/ bus) from the previous stop/.exec(line.trim())
       if (tz || te) {
-        travel = tz ? { walk: tz[1] === '步行', min: Number(tz[2]) } : { walk: te![2] === 'on foot', min: Number(te![1]) }
+        const word = tz ? tz[1] : te![2]
+        const mode = word === '步行' || word === 'on foot' ? 'walk' : word === '坐地铁 / 公交' || word === 'by metro / bus' ? 'transit' : 'drive'
+        travel = { mode, min: Number(tz ? tz[2] : te![1]) }
         return false
       }
-      const m = /^(?:营业时间（OpenStreetMap 记录，可能已变动）：|Opening hours \(OpenStreetMap record, may have changed\): )(.+?)[。.]\s*(?:价格未核实|Prices not verified).*$/.exec(line.trim())
+      const m = /^(?:(?:营业|开放)时间（OpenStreetMap 记录，可能已变动）：|Opening hours \(OpenStreetMap record, may have changed\): )(.+?)[。.]\s*(?:价格未核实|Prices not verified|出发前请确认|Check before you go).*$/.exec(line.trim())
       if (m) {
         hours = m[1]
         return false
@@ -139,7 +148,26 @@ function CoverSheet({ trip, cover, stops }: { trip: TripDetail; cover: Cover; st
   )
 }
 
-function OverviewSheet({ trip }: { trip: TripDetail }) {
+/** Waits until every image inside `root` has loaded or failed (or the time is up). */
+function imagesLoaded(root: Element | null, timeoutMs: number): Promise<void> {
+  if (!root) return Promise.resolve()
+  const pending = [...root.querySelectorAll('img')].filter((img) => !img.complete)
+  if (pending.length === 0) return Promise.resolve()
+  return new Promise((resolve) => {
+    let left = pending.length
+    const done = () => {
+      left--
+      if (left <= 0) resolve()
+    }
+    for (const img of pending) {
+      img.addEventListener('load', done, { once: true })
+      img.addEventListener('error', done, { once: true })
+    }
+    setTimeout(resolve, timeoutMs)
+  })
+}
+
+function OverviewSheet({ trip, budget }: { trip: TripDetail; budget?: BudgetSummary }) {
   const { t, lang } = useI18n()
   const all = trip.days.flatMap((d) => d.activities.filter((a) => a.latlng && !isMeal(a)).map((a) => ({ latlng: a.latlng!, label: String(d.dayIndex + 1) })))
   return (
@@ -160,6 +188,7 @@ function OverviewSheet({ trip }: { trip: TripDetail }) {
           </div>
         ))}
       </div>
+      {budget && trip.budget !== null && <BudgetUnchecked s={budget} className="mt-3" />}
       {all.length > 0 && (
         <div className="mt-6">
           <StopMap stops={all} h={380} />
@@ -189,7 +218,7 @@ function OverviewSheet({ trip }: { trip: TripDetail }) {
   )
 }
 
-function Stop({ a, trip, n }: { a: Activity; trip: TripDetail; n: number | null }) {
+function Stop({ a, trip, n, leg, legLoading }: { a: Activity; trip: TripDetail; n: number | null; leg?: DayLeg; legLoading?: boolean }) {
   const { t, lang } = useI18n()
   const meal = isMeal(a)
   const stay = isStay(a)
@@ -216,8 +245,12 @@ function Stop({ a, trip, n }: { a: Activity; trip: TripDetail; n: number | null 
       </div>
       <div className="flex min-w-0 gap-3">
         <div className="min-w-0 flex-1">
-          {travel ? (
-            <div className="mb-0.5 text-[10px] font-bold text-sage-500">{t(travel.walk ? 'handbook.travelWalk' : 'handbook.travelDrive', { n: travel.min })}</div>
+          {leg ? (
+            <LegBlock leg={leg} toLabel={a.placeName ?? a.title} className="mb-1.5" />
+          ) : legLoading && n !== 1 && a.latlng ? (
+            <div className="mb-0.5 text-[10px] text-muted">{t('leg.loading')}</div>
+          ) : travel ? (
+            <div className="mb-0.5 text-[10px] font-bold text-sage-500">{t(travel.mode === 'walk' ? 'handbook.travelWalk' : travel.mode === 'transit' ? 'handbook.travelTransit' : 'handbook.travelDrive', { n: travel.min })}</div>
           ) : (
             a.transportMode && n !== 1 && <div className="mb-0.5 text-[10px] font-bold text-sage-500">{t('handbook.by', { mode: t(transportLabel[a.transportMode]) })}</div>
           )}
@@ -259,6 +292,10 @@ function DaySheet({ day, trip, fallbackAt, forecastOn }: { day: TripDay; trip: T
   const numbered = day.activities.map((a) => (isMeal(a) || isStay(a) ? null : ++n))
   const mapStops = day.activities.flatMap((a, i) => (a.latlng && numbered[i] !== null ? [{ latlng: a.latlng, label: String(numbered[i]) }] : []))
   const hi = sights(day).slice(0, 3)
+  const dirs = useDayDirections(trip.id, day.id, day.activities.some((a) => a.latlng))
+  const legTo = new Map<string, DayLeg>((dirs.data?.legs ?? []).filter((l) => l.toId).map((l) => [l.toId!, l] as const))
+  const home = dirs.data?.legs.find((l) => l.toId === null)
+  const timetable = dirs.data?.legs.find((l) => l.dir.timetableDate)?.dir.timetableDate ?? null
   return (
     <Sheet>
       <div className="flex items-end justify-between gap-4 border-b border-line pb-4">
@@ -294,10 +331,31 @@ function DaySheet({ day, trip, fallbackAt, forecastOn }: { day: TripDay; trip: T
       ) : (
         <ol className="mt-6">
           {day.activities.map((a, i) => (
-            <Stop key={a.id} a={a} trip={trip} n={numbered[i]} />
+            <Stop key={a.id} a={a} trip={trip} n={numbered[i]} leg={legTo.get(a.id)} legLoading={dirs.isLoading} />
           ))}
         </ol>
       )}
+      {home && (
+        <div className="mb-4 grid grid-cols-[3.25rem_1.75rem_minmax(0,1fr)] gap-x-2">
+          <div />
+          <div className="flex justify-center pt-1">
+            <BedDouble className="size-4 text-sage-500" aria-hidden />
+          </div>
+          <div>
+            <div className="mb-1 text-[12px] font-bold text-ink">{t('leg.backTo', { place: home.toName })}</div>
+            <LegBlock leg={home} />
+          </div>
+        </div>
+      )}
+      {dirs.data && dirs.data.legs.length > 0 && (
+        <p className="mb-2 text-[10px] leading-relaxed text-muted">
+          {timetable
+            ? t('leg.source', { date: formatDate(timetable, lang, { month: 'long', day: 'numeric', weekday: 'short' }) })
+            : t('leg.sourceNoTransit')}
+          {!dirs.data.hasStay && ` ${t('leg.noStay')}`}
+        </p>
+      )}
+      {dirs.isError && <p className="mb-2 text-[10px] text-muted">{t('leg.failed')}</p>}
       {day.notes && (
         <div className="handbook-avoid mt-2 rounded-xl bg-sage-50 px-4 py-3 text-[12px] whitespace-pre-line text-ink">
           <span className="font-bold text-forest-700">{t('trip.dayNotes')}：</span>
@@ -399,7 +457,9 @@ function HandbookBody() {
   const q = useTrip(id)
   const budget = useBudget(id)
   const checklist = useChecklist(id)
+  const checks = useTripChecks(id)
   const media = useCountryMedia()
+  const countryName = useCountryName()
   const trip = useLocalizedTrip(q.data)
   const centre = trip?.latlng ?? null
   const area = useAreaPlaces(
@@ -411,6 +471,8 @@ function HandbookBody() {
   const weatherAt = q.data?.latlng ?? country.data?.media?.capital?.latlng ?? null
   const daysAway = q.data ? (new Date(`${q.data.startDate}T00:00:00`).getTime() - Date.now()) / 86_400_000 : Infinity
   const forecastOn = daysAway < 15 && !!q.data && q.data.endDate >= todayIso()
+  const fetching = useIsFetching()
+  const [printing, setPrinting] = useState(false)
 
   if (q.isError && q.error instanceof ApiError && q.error.status === 404) return <NotFoundPage />
   if (q.isPending) return <LoadingState />
@@ -446,6 +508,18 @@ function HandbookBody() {
     }
   }
   const coverPending = !!centre && area.isPending
+  // Print only once every page has its data (each country's essentials, weather) and every map / photo has
+  // loaded: printing earlier gave "not recorded" everywhere, a missing country page and blank maps.
+  const notReady = coverPending || fetching > 0 || printing
+  const printWhenReady = async () => {
+    setPrinting(true)
+    try {
+      await imagesLoaded(document.querySelector('.handbook-pages'), 20_000)
+    } finally {
+      setPrinting(false)
+    }
+    window.print()
+  }
 
   const stops = trip.days.reduce((s, d) => s + sights(d).length, 0)
   const credits: Credit[] = [
@@ -479,24 +553,41 @@ function HandbookBody() {
               </button>
             ))}
           </div>
-          <Button icon={<Printer className="size-4" />} onClick={() => window.print()} disabled={coverPending}>
-            {coverPending ? t('handbook.preparing') : t('handbook.print')}
+          <Button icon={<Printer className="size-4" />} onClick={() => void printWhenReady()} disabled={notReady}>
+            {notReady ? t('handbook.preparing') : t('handbook.print')}
           </Button>
         </div>
       </div>
       <p className="no-print mx-auto mb-6 max-w-[210mm] text-xs text-ink-soft">{t('handbook.printHint')}</p>
 
+      <div className="handbook-pages">
       <CoverSheet key={cover?.url ?? 'none'} trip={trip} cover={cover} stops={stops} />
-      <OverviewSheet trip={trip} />
-      {trip.countryCode && (
+      <OverviewSheet trip={trip} budget={budget.data} />
+      {/* Trips made by the planner: what to fix or verify before going, right after the overview. */}
+      {checks.data?.planUpdatedAt && (
         <Sheet>
-          <HandbookEssentials
-            trip={trip}
-            kicker={<Kicker>{t('handbook.essentialsKicker')}</Kicker>}
-            title={<h2 className="mt-2 font-display text-3xl font-bold text-ink">{t('handbook.essentialsTitle')}</h2>}
-          />
+          <Kicker>{t('check.kicker')}</Kicker>
+          <h2 className="mt-2 font-display text-3xl font-bold text-ink">{t('check.title')}</h2>
+          <p className="mt-3 mb-5 text-xs leading-relaxed text-ink-soft">{t('check.intro')}</p>
+          <PlanChecks checks={checks.data.checks} />
         </Sheet>
       )}
+      {/* One "before you go" page per country of the trip. */}
+      {tripCountries(trip).map((code, _, all) => (
+        <Sheet key={code}>
+          <HandbookEssentials
+            trip={trip}
+            code={code}
+            kicker={<Kicker>{t('handbook.essentialsKicker')}</Kicker>}
+            title={
+              <h2 className="mt-2 font-display text-3xl font-bold text-ink">
+                {t('handbook.essentialsTitle')}
+                {all.length > 1 && <span className="ml-2 inline-flex items-center gap-2 align-middle text-xl"><Flag code={code} className="!h-5 !w-7" /> {countryName(code)}</span>}
+              </h2>
+            }
+          />
+        </Sheet>
+      ))}
       {trip.days.map((d) => (
         <DaySheet key={d.id} day={d} trip={trip} fallbackAt={weatherAt} forecastOn={forecastOn} />
       ))}
@@ -531,6 +622,7 @@ function HandbookBody() {
         )}
         <p className="mt-8 border-t border-line pt-3 text-[10px] text-muted">{t('handbook.footer', { date: formatDate(todayIso(), lang, { year: 'numeric', month: 'long', day: 'numeric' }) })}</p>
       </Sheet>
+      </div>
     </Container>
   )
 }

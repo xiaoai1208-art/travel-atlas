@@ -11,7 +11,7 @@ import { cn } from '../../lib/cn'
 import { formatDate, formatMoney, todayIso, tripLength } from '../../lib/format'
 import { emptyDraft, MAX_PLAN_DAYS, validateDraft } from './draft'
 import type { PlannerDraft } from './draft'
-import { CurrencySelect, PacePicker, PreferencePicker } from './fields'
+import { CurrencySelect, FlightTimes, PacePicker, PreferencePicker } from './fields'
 import { GeneratingNotice } from './GeneratingNotice'
 import { categoryLabel, paceLabel } from './labels'
 import { searchCities } from './queries'
@@ -158,6 +158,9 @@ export function GuidedPlanner() {
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
             <TextField type="date" label={t('trip.form.start')} value={draft.startDate} min={todayIso()} onChange={(e) => set('startDate', e.target.value)} />
             <TextField type="date" label={t('trip.form.end')} value={draft.endDate} min={draft.startDate || todayIso()} onChange={(e) => set('endDate', e.target.value)} />
+            <div className="sm:col-span-2">
+              <FlightTimes arriveAt={draft.arriveAt} leaveAt={draft.leaveAt} edgeFull={draft.edgeFull} onChange={(p) => setDraft((d) => ({ ...d, ...p }))} />
+            </div>
             <div className="sm:col-span-2">
               <Button size="sm" disabled={Boolean(bad)} onClick={next}>
                 {t('planner.guided.ok')}

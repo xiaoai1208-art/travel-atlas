@@ -14,6 +14,7 @@ import type { TripSummary } from '../features/trips/types'
 import { useI18n } from '../i18n/I18nProvider'
 import { useLocalizedTripText } from '../features/trips/useLocalized'
 import type { MessageKey } from '../i18n/zh'
+import { countryParam, tripCountries } from '../features/trips/countries'
 
 const SECTIONS: Array<{ phase: TripPhase; title: MessageKey }> = [
   { phase: 'ongoing', title: 'trips.section.ongoing' },
@@ -23,11 +24,11 @@ const SECTIONS: Array<{ phase: TripPhase; title: MessageKey }> = [
 
 function Summary({ trips }: { trips: TripSummary[] }) {
   const { t } = useI18n()
-  const countries = new Set(trips.map((x) => x.countryCode).filter(Boolean)).size
+  const countries = new Set(trips.flatMap((x) => tripCountries(x))).size
   const days = trips.reduce((s, x) => s + x.dayCount, 0)
   const next = trips.filter((x) => tripPhase(x) !== 'completed').sort((a, b) => a.startDate.localeCompare(b.startDate))[0]
   const cd = next ? tripCountdown(next) : null
-  const nextName = useLocalizedTripText(next?.name ?? '', next?.destinationName ?? '', next?.countryCode ?? null).name
+  const nextName = useLocalizedTripText(next?.name ?? '', next?.destinationName ?? '', countryParam(next)).name
   return (
     <div className="mb-6 grid grid-cols-2 gap-2.5 md:grid-cols-4">
       <StatTile label={t('trips.stat.trips')} value={<span className="inline-flex items-center gap-1"><Briefcase className="size-3.5" />{trips.length}</span>} />

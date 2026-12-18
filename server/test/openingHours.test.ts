@@ -18,7 +18,18 @@ test('OpenStreetMap opening hours: common forms read, unknown forms give null', 
   assert.equal(isOpenDuring('24/7', tue, 1, 2), true)
   assert.equal(isOpenDuring('11:00-22:00', tue, 12 * 60, 13 * 60), true)
   assert.equal(isOpenDuring('Mo-Fr 09:00-17:00; PH off', tue, 12 * 60, 13 * 60), true)
-  assert.equal(isOpenDuring('Jan-Mar Mo-Fr 09:00-17:00', tue, 12 * 60, 13 * 60), null)
+  // Seasons: closed outside them (a December Tuesday is not in Jan-Mar), the times apply inside.
+  assert.equal(isOpenDuring('Jan-Mar Mo-Fr 09:00-17:00', tue, 12 * 60, 13 * 60), false)
+  assert.equal(isOpenDuring('Jan-Mar Mo-Fr 09:00-17:00', '2027-02-02', 12 * 60, 13 * 60), true)
+  assert.equal(isOpenDuring('Nov-Feb 10:00-16:00', tue, 12 * 60, 13 * 60), true, 'a season across the new year')
+  // Linnanmäki as recorded in OpenStreetMap: open only some autumn weekends — closed on 21 December.
+  const linnanmaki = 'Aug 31-Sep 13 Sa 13:00-21:00; Aug 31-Sep 13 Su 13:00-20:00; Sep 14-Oct 04 Sa 13:00-21:00; Oct 05-11 Sa-Su 13:00-22:00; Oct 12-18 Mo-Su 13:00-22:00'
+  assert.equal(isOpenDuring(linnanmaki, '2027-12-21', 12 * 60, 13 * 60), false)
+  assert.equal(isOpenDuring(linnanmaki, '2027-10-14', 14 * 60, 15 * 60), true)
+  // A dated closure and public holidays.
+  assert.equal(isOpenDuring('Mo-Su 10:00-18:00; Dec 25 off', '2027-12-25', 12 * 60, 13 * 60), false)
+  assert.equal(isOpenDuring('Mo-Su 10:00-18:00; Dec 25 off', '2027-12-23', 12 * 60, 13 * 60), true)
+  assert.equal(isOpenDuring('Mo-Fr 09:00-17:00; PH off', tue, 12 * 60, 13 * 60, true), false, 'closed on a public holiday')
   assert.equal(isOpenDuring('Mo-Fr 09:00-17:00 "by appointment"', tue, 12 * 60, 13 * 60), null)
   assert.equal(isOpenDuring(null, tue, 1, 2), null)
   assert.equal(isOpenDuring('Fr 18:00-02:00', sat, 60, 90), true)
