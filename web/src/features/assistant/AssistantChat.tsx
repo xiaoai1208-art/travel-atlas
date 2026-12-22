@@ -8,8 +8,11 @@ import { Flag } from '../../components/ui/Flag'
 import { useI18n } from '../../i18n/I18nProvider'
 import { cn } from '../../lib/cn'
 import { formatCompact, formatDate } from '../../lib/format'
+import { ApiError } from '../../lib/api'
 import { useConversation, useConversations, useCreateConversation, useDeleteConversation, useSendMessage } from './queries'
 import type { Card, ChatMessage, Conversation } from './types'
+import { CheckCard, PlacesCard } from './TripCheckCards'
+import { FestiveBox, FestiveInput } from './FestiveDecor'
 
 const STORE_KEY = 'travel-atlas.assistant.conversation'
 
@@ -104,6 +107,8 @@ function PlanCard({ card }: { card: Extract<Card, { type: 'plan' }> }) {
             )}
             <div className="text-ink-soft">{d.places.length ? d.places.join(' → ') : t('assistant.emptyDay')}</div>
             {d.meals.length > 0 && <div className="text-[11px] text-muted">{t('assistant.meals', { names: d.meals.join(lang === 'zh' ? '、' : ', ') })}</div>}
+            {d.extras && d.extras.length > 0 && <div className="text-[11px] font-bold text-forest-700">{t('assistant.extras', { names: d.extras.join(lang === 'zh' ? '、' : ', ') })}</div>}
+            {d.aurora && <div className="text-[11px] text-forest-700">{t('assistant.auroraEvening')}</div>}
             {d.daylight && (
               <div className="text-[11px] text-muted">
                 {d.daylight === 'polar_night' ? t('planner.plan.polarNight') : d.daylight === 'midnight_sun' ? t('planner.plan.midnightSun') : t('assistant.daylight', { h: d.daylight.hours })}
@@ -145,7 +150,17 @@ function Message({ m, onPick, busy }: { m: ChatMessage; onPick: (name: string) =
             <p className="mt-1 break-words font-mono">{m.detail}</p>
           </details>
         )}
-        {m.cards?.map((c, i) => (c.type === 'cities' ? <CitiesCard key={i} card={c} onPick={onPick} disabled={busy} /> : <PlanCard key={i} card={c} />))}
+        {m.cards?.map((c, i) =>
+          c.type === 'cities' ? (
+            <CitiesCard key={i} card={c} onPick={onPick} disabled={busy} />
+          ) : c.type === 'check' ? (
+            <CheckCard key={i} card={c} />
+          ) : c.type === 'places' ? (
+            <PlacesCard key={i} card={c} />
+          ) : (
+            <PlanCard key={i} card={c} />
+          ),
+        )}
       </div>
     </div>
   )
@@ -199,6 +214,8 @@ export function AssistantChat({ model, provider }: { model: string; provider: st
       await send.mutateAsync({ id, text: msg, lang })
     } catch {
       setText(msg)
+      // The server may still have finished (or be finishing): look at the conversation again.
+      void conv.refetch()
     } finally {
       setPending(null)
     }
@@ -245,21 +262,26 @@ export function AssistantChat({ model, provider }: { model: string; provider: st
         {pending && (
           <>
             <Message m={{ id: 'pending', role: 'user', text: pending, createdAt: '' }} busy onPick={() => {}} />
-            <div className="flex items-center gap-2 pl-9 text-xs text-ink-soft" role="status">
-              <LoaderCircle className="size-4 animate-spin text-sage-500" aria-hidden /> {t('assistant.thinking')}
-            </div>
+            <Thinking />
           </>
+        )}
+        {!pending && send.error && (
+          <p className="ml-9 rounded-lg bg-amber-50 px-3 py-2 text-xs text-warning" role="alert">
+            {send.error instanceof ApiError && send.error.code === 'timeout' ? t('assistant.timeout') : t('assistant.sendFailed', { message: send.error.message })}
+          </p>
         )}
         <div ref={end} />
       </div>
 
+      <FestiveInput>
       <form
-        className="mt-4 flex gap-2"
+        className="flex gap-2"
         onSubmit={(e) => {
           e.preventDefault()
           void submit(text)
         }}
       >
+        <FestiveBox className="flex flex-1">
         <textarea
           className="field-control min-h-11 flex-1 resize-none !rounded-2xl !py-2.5"
           rows={1}
@@ -275,10 +297,12 @@ export function AssistantChat({ model, provider }: { model: string; provider: st
           placeholder={t('assistant.placeholder')}
           aria-label={t('assistant.inputLabel')}
         />
+        </FestiveBox>
         <Button type="submit" icon={<Send className="size-4" />} loading={busy} disabled={!text.trim()} className="!rounded-full">
           {t('planner.guided.send')}
         </Button>
       </form>
+      </FestiveInput>
       <div className="mt-2 flex flex-wrap gap-1.5">
         {[t('assistant.example1'), t('assistant.example2'), t('assistant.example3')].map((ex) => (
           <button key={ex} type="button" disabled={busy} onClick={() => setText(ex)} className="rounded-full border border-line px-3 py-1 text-[11px] text-ink-soft hover:border-sage-300 hover:text-ink">
@@ -306,6 +330,25 @@ export function AssistantChat({ model, provider }: { model: string; provider: st
           })
         }
       />
+    </div>
+  )
+}
+
+/** "Thinking…" with the time so far, and what to expect when it takes long (multi-city trips take minutes). */
+function Thinking() {
+  const { t } = useI18n()
+  const [sec, setSec] = useState(0)
+  useEffect(() => {
+    const id = setInterval(() => setSec((x) => x + 1), 1000)
+    return () => clearInterval(id)
+  }, [])
+  const mm = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`
+  return (
+    <div className="pl-9 text-xs text-ink-soft" role="status">
+      <div className="flex items-center gap-2">
+        <LoaderCircle className="size-4 animate-spin text-sage-500" aria-hidden /> {t('assistant.thinking')} <span className="tabular-nums text-muted">{mm}</span>
+      </div>
+      {sec >= 45 && <p className="mt-1 text-muted">{t('assistant.thinkingLong')}</p>}
     </div>
   )
 }

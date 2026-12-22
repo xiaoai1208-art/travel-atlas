@@ -9,8 +9,10 @@ import { TripsPage } from './pages/TripsPage'
 import { TripEditPage, TripNewPage } from './pages/TripFormPage'
 import { TripWorkspacePage } from './pages/TripWorkspacePage'
 import { TripHandbookPage } from './pages/TripHandbookPage'
+import { TripMemoryBookPage } from './pages/TripMemoryBookPage'
 import { ImageLabPage } from './pages/ImageLabPage'
 import { NotFoundPage } from './pages/NotFoundPage'
+import { DecorPreviewPage } from './pages/DecorPreviewPage'
 import { PlannerPage } from './pages/PlannerPage'
 import { BudgetPage } from './pages/BudgetPage'
 import { ChecklistPage } from './pages/ChecklistPage'
@@ -36,6 +38,8 @@ export const router = createBrowserRouter([
       { path: 'forgot-password', element: <ForgotPasswordPage /> },
       { path: 'reset-password/:token', element: <ResetPasswordPage /> },
       { path: 'invite/:token', element: <InvitePage /> },
+      // All AI-input decorations at once (no data, open to everyone).
+      { path: 'decor-preview', element: <DecorPreviewPage /> },
       // Everything else needs an account.
       {
         element: <RequireAuth />,
@@ -48,6 +52,7 @@ export const router = createBrowserRouter([
           { path: 'trips/:id', element: <TripWorkspacePage /> },
           { path: 'trips/:id/edit', element: <TripEditPage /> },
           { path: 'trips/:id/handbook', element: <TripHandbookPage /> },
+          { path: 'trips/:id/memory-book', element: <TripMemoryBookPage /> },
           { path: 'planner', element: <PlannerPage /> },
           { path: 'planner/:id', element: <PlanPage /> },
           { path: 'guides', element: <GuidesPage /> },

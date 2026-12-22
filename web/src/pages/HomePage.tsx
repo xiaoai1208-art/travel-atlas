@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react'
 import { BookOpen, CalendarDays, Camera, ChevronRight, Earth, FileText, LogIn, MapPin, UserPlus, Users, Wallet, WandSparkles, Sparkles, Compass } from 'lucide-react'
-import { CreditLine } from '../components/ui/CommonsImage'
-import { heroImage } from '../content/media'
+import { HeroSlides } from '../features/home/HeroSlides'
 import { CountryCard } from '../features/explore/CountryCard'
 import { useCountries, useCountryMedia } from '../features/explore/queries'
 import { Container } from '../components/layout/Container'
@@ -22,21 +21,14 @@ import { countryParam } from '../features/trips/countries'
 function Hero({ guest = false }: { guest?: boolean }) {
   const t = useT()
   return (
-    <section
-      className="relative isolate overflow-hidden bg-forest-700"
-      style={{
-        backgroundImage: `linear-gradient(90deg, rgb(20 32 25 / 0.62) 0%, rgb(20 32 25 / 0.28) 55%, rgb(20 32 25 / 0.05) 100%), url("${heroImage.url}"), linear-gradient(135deg, #7a9c84 0%, #395b46 100%)`,
-        backgroundSize: 'cover',
-        backgroundPosition: 'center',
-      }}
-    >
-      <Container className="flex min-h-[420px] flex-col justify-center py-16 sm:min-h-[460px]">
+    <HeroSlides>
+      <Container className="flex min-h-[460px] flex-col justify-center pt-16 pb-24 sm:min-h-[520px]">
         <div className="max-w-xl">
           <Eyebrow icon={<Sparkles />} tone="light">
             {t('home.hero.eyebrow')}
           </Eyebrow>
-          <h1 className="mt-5 text-4xl leading-tight font-medium text-white sm:text-[2.75rem]">{t('home.hero.title')}</h1>
-          <p className="mt-4 max-w-md text-[15px] leading-relaxed text-white/90">{t('home.hero.subtitle')}</p>
+          <h1 className="mt-5 text-4xl leading-tight font-medium text-white drop-shadow-sm sm:text-[2.75rem]">{t('home.hero.title')}</h1>
+          <p className="mt-4 max-w-md text-[15px] leading-relaxed text-white/90 drop-shadow-sm">{t('home.hero.subtitle')}</p>
           <div className="mt-7 flex flex-wrap gap-3">
             {guest ? (
               <>
@@ -60,10 +52,7 @@ function Hero({ guest = false }: { guest?: boolean }) {
           </div>
         </div>
       </Container>
-      <div className="absolute right-3 bottom-2 max-w-[70%]">
-        <CreditLine credit={heroImage.credit} tone="light" />
-      </div>
-    </section>
+    </HeroSlides>
   )
 }
 

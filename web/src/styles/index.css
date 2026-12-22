@@ -46,6 +46,93 @@
   --shadow-pop: 0 12px 32px rgb(29 43 35 / 0.12);
 }
 
+/*
+ * Dark mode: black, white and smoke greys only (the greens become greys). On screen only — printed
+ * handbooks and the A4 previews keep the light paper.
+ */
+@media screen {
+  html.dark {
+    color-scheme: dark;
+    --color-page: #111214;
+    --color-nav: #151618;
+    --color-surface: #1b1c1f;
+    --color-sage-50: #1e1f22;
+    --color-sage-100: #26282b;
+    --color-sage-200: #36393d;
+    --color-sage-300: #6f7378;
+    --color-sage-500: #5f646a;
+    --color-sage-600: #71767c;
+    --color-forest-700: #d8dadd; /* used for accent text: light on dark */
+    --color-forest-800: #eceef0;
+    --color-ink: #e8e9eb;
+    --color-ink-soft: #a6aaaf;
+    --color-muted: #7f848a;
+    --color-placeholder: #5c6066;
+    --color-line: #2a2c30;
+    --color-line-strong: #3a3d42;
+    --color-danger: #e2867c;
+    --color-warning: #e0b06a;
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4), 0 6px 18px rgb(0 0 0 / 0.35);
+    --shadow-button: 0 1px 2px rgb(0 0 0 / 0.4), 0 3px 8px rgb(0 0 0 / 0.3);
+    --shadow-pop: 0 12px 32px rgb(0 0 0 / 0.55);
+  }
+  /* Where the dark green was a background (footer, photo frames, chips), it becomes near-black. */
+  html.dark .bg-forest-700 {
+    background-color: #0c0d0e;
+  }
+  html.dark .bg-forest-800 {
+    background-color: #08090a;
+  }
+  html.dark .bg-amber-50 {
+    background-color: rgb(224 176 106 / 0.12);
+  }
+  html.dark .bg-sky-50,
+  html.dark .bg-sky-100 {
+    background-color: rgb(140 180 215 / 0.14);
+  }
+  html.dark .text-sky-700,
+  html.dark .text-sky-800 {
+    color: #a9c9e4;
+  }
+  html.dark .field-control:focus {
+    box-shadow: 0 0 0 3px rgb(200 204 210 / 0.18);
+  }
+  html.dark img:not([src$=".svg"]) {
+    /* photos a touch softer on black */
+    filter: brightness(0.94);
+  }
+  /* Paper stays paper: the handbook / memory-book sheets are previews of print. */
+  html.dark .handbook-pages {
+    color-scheme: light;
+    --color-page: #f7f9f6;
+    --color-nav: #f8f9f6;
+    --color-surface: #ffffff;
+    --color-sage-50: #eff5f0;
+    --color-sage-100: #e5efe7;
+    --color-sage-200: #cfdfd3;
+    --color-sage-300: #9cb6a4;
+    --color-sage-500: #7a9c84;
+    --color-sage-600: #6a8b74;
+    --color-forest-700: #395b46;
+    --color-forest-800: #2e4a39;
+    --color-ink: #1d2b23;
+    --color-ink-soft: #5c6b61;
+    --color-muted: #8f9792;
+    --color-placeholder: #b0b5b2;
+    --color-line: #e8eae9;
+    --color-line-strong: #dfe2e0;
+    --color-danger: #b4463c;
+    --color-warning: #a26b1f;
+    color: var(--color-ink);
+  }
+  html.dark .handbook-pages .bg-forest-700 {
+    background-color: #395b46;
+  }
+  html.dark .handbook-pages .bg-amber-50 {
+    background-color: #fffbeb;
+  }
+}
+
 @layer base {
   html {
     background: var(--color-page);
@@ -108,6 +195,259 @@
   .scrollbar-none::-webkit-scrollbar {
     display: none;
   }
+}
+
+/* Home cover slideshow: a slow zoom on the photo shown, and the active dot filling up meanwhile. */
+@keyframes hero-slide-zoom {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.07);
+  }
+}
+.hero-slide-zoom {
+  animation: hero-slide-zoom 9s ease-out forwards;
+}
+@keyframes hero-slide-progress {
+  from {
+    width: 0%;
+  }
+  to {
+    width: 100%;
+  }
+}
+.hero-slide-progress {
+  animation: hero-slide-progress linear forwards;
+}
+
+/* AI input decorations (features/assistant/FestiveDecor.tsx). Ink-coloured shapes turn moonlit in the dark. */
+.festive-ink {
+  fill: #2b3550;
+}
+html.dark .festive-ink {
+  fill: #cfd8ea;
+}
+/* Ornaments that answer a click or a hover (the rest of the decoration never catches the pointer). */
+[data-poke] {
+  pointer-events: auto;
+  cursor: pointer;
+  transition: filter 0.2s;
+}
+[data-poke]:hover {
+  filter: brightness(1.15) drop-shadow(0 0 4px rgb(255 220 150 / 0.55));
+}
+.festive-moon:hover {
+  filter: brightness(1.3) drop-shadow(0 0 10px rgb(247 215 122 / 0.9));
+}
+.festive-sway[data-poke]:hover {
+  animation-name: festive-sway-big;
+  animation-duration: 1.1s;
+}
+@keyframes festive-sway-big {
+  0%,
+  100% {
+    transform: rotate(-12deg);
+  }
+  50% {
+    transform: rotate(12deg);
+  }
+}
+@keyframes festive-wiggle {
+  0%,
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+  20% {
+    transform: rotate(-10deg) scale(1.1);
+  }
+  45% {
+    transform: rotate(8deg) scale(1.06);
+  }
+  70% {
+    transform: rotate(-5deg) scale(1.03);
+  }
+}
+.festive-poke {
+  animation: festive-wiggle 0.6s ease-in-out !important;
+}
+.festive-poke .festive-twinkle {
+  animation-duration: 0.25s;
+}
+.festive-poke .festive-clink-l,
+.festive-poke .festive-clink-r {
+  animation-duration: 0.5s;
+}
+.festive-waves:hover .festive-wave {
+  animation-duration: 0.6s;
+}
+@keyframes festive-hop {
+  0% {
+    transform: translate(10px, 10px) scale(0.6);
+    opacity: 0;
+  }
+  15% {
+    transform: translate(0, -10px) scale(1);
+    opacity: 1;
+  }
+  30% {
+    transform: translate(-8px, 0);
+  }
+  45% {
+    transform: translate(-16px, -8px);
+  }
+  60% {
+    transform: translate(-24px, 0);
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-30px, 0);
+    opacity: 0;
+  }
+}
+.festive-hop {
+  animation: festive-hop 2.8s ease-out forwards;
+}
+@keyframes festive-twinkle {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+.festive-twinkle {
+  animation: festive-twinkle 1.6s ease-in-out infinite;
+}
+@keyframes festive-sway {
+  0%,
+  100% {
+    transform: rotate(-5deg);
+  }
+  50% {
+    transform: rotate(5deg);
+  }
+}
+.festive-sway {
+  animation: festive-sway 3.2s ease-in-out infinite;
+}
+@keyframes festive-flap {
+  0% {
+    transform: translate(0, 0) scaleY(1);
+  }
+  25% {
+    transform: translate(12px, -4px) scaleY(0.6);
+  }
+  50% {
+    transform: translate(24px, 0) scaleY(1);
+  }
+  75% {
+    transform: translate(12px, 4px) scaleY(0.6);
+  }
+  100% {
+    transform: translate(0, 0) scaleY(1);
+  }
+}
+.festive-flap {
+  animation: festive-flap 2.4s ease-in-out infinite;
+}
+@keyframes festive-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+.festive-bob {
+  animation: festive-bob 3s ease-in-out infinite;
+}
+@keyframes festive-steam {
+  0% {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  40% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+.festive-steam {
+  animation: festive-steam 2.4s ease-out infinite;
+}
+@keyframes festive-clink-l {
+  0%,
+  70%,
+  100% {
+    transform: rotate(0deg);
+  }
+  82% {
+    transform: rotate(12deg) translateX(2px);
+  }
+}
+@keyframes festive-clink-r {
+  0%,
+  70%,
+  100% {
+    transform: rotate(0deg);
+  }
+  82% {
+    transform: rotate(-12deg) translateX(-2px);
+  }
+}
+.festive-clink-l,
+.festive-clink-r {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+.festive-clink-l {
+  animation: festive-clink-l 2.6s ease-in-out infinite;
+}
+.festive-clink-r {
+  animation: festive-clink-r 2.6s ease-in-out infinite;
+}
+@keyframes festive-glow {
+  0%,
+  100% {
+    text-shadow: 0 0 6px rgb(232 178 58 / 0.5);
+  }
+  50% {
+    text-shadow:
+      0 0 14px rgb(232 178 58 / 0.9),
+      0 0 2px #fff6d6;
+  }
+}
+.festive-glow {
+  animation: festive-glow 2s ease-in-out infinite;
+}
+@keyframes festive-wave {
+  to {
+    transform: translateX(-50px);
+  }
+}
+.festive-wave {
+  animation: festive-wave 2s linear infinite;
+}
+@keyframes festive-beat {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.12);
+  }
+}
+.festive-beat {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: festive-beat 1.4s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -187,6 +527,14 @@
   .handbook-sheet:not(.handbook-cover) {
     width: 186mm;
     max-width: 186mm;
+  }
+  /* Compact print: days follow on from each other instead of each starting a new page (fewer pages,
+     no half-empty ones); a stop is still never split across pages. */
+  .handbook-compact .handbook-day {
+    break-after: auto;
+    break-before: auto;
+    padding-top: 6mm;
+    border-top: 1px solid var(--color-line, #dfe6df);
   }
   .handbook-cover {
     aspect-ratio: auto;

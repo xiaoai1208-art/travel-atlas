@@ -6,6 +6,7 @@ import { useT } from '../../i18n/I18nProvider'
 import { Container } from './Container'
 import { Logo } from './Logo'
 import { LanguageToggle } from './LanguageToggle'
+import { ThemeToggle } from './ThemeToggle'
 import { moreNav, primaryNav } from './navigation'
 import { buttonClasses } from '../ui/Button'
 import { useLogout, useMe } from '../../features/auth/queries'
@@ -169,8 +170,9 @@ function MobileMenu({ onClose }: { onClose: () => void }) {
             {t(item.label)}
           </NavLink>
         ))}
-        <div className="pt-2">
+        <div className="flex items-center gap-2 pt-2">
           <LanguageToggle />
+          <ThemeToggle />
         </div>
       </Container>
     </div>
@@ -193,6 +195,7 @@ export function Navbar() {
           </Link>
           <div className="flex items-center gap-2">
             <LanguageToggle />
+            <ThemeToggle />
             {!me.isPending && <GuestActions />}
           </div>
         </Container>
@@ -222,8 +225,9 @@ export function Navbar() {
         </nav>
 
         <div className="flex items-center gap-2">
-          <div className="hidden lg:block">
+          <div className="hidden items-center gap-2 lg:flex">
             <LanguageToggle />
+            <ThemeToggle />
           </div>
           <UserMenu user={user} />
           <button
