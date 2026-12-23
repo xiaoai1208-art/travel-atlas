@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { aiTarget } from '../assistant/llm.js'
-import { createConversation, deleteConversation, getConversation, listConversations, requireConversationOwner, sendMessage } from '../assistant/service.js'
+import { createConversation, deleteConversation, getConversation, getProgress, listConversations, requireConversationOwner, sendMessage } from '../assistant/service.js'
 import { userOf } from '../lib/session.js'
 import type { AppContext } from '../context.js'
 import { AppError } from '../lib/errors.js'
@@ -36,6 +36,9 @@ export function assistantRoutes(ctx: AppContext) {
   })
 
   r.get('/conversations/:id', (c) => c.json(getConversation(ctx, c.req.param('id'))))
+
+  // What the assistant is doing right now for this conversation (while a reply is being made).
+  r.get('/conversations/:id/progress', (c) => c.json({ progress: getProgress(c.req.param('id')!) }))
 
   r.delete('/conversations/:id', (c) => {
     deleteConversation(ctx, c.req.param('id'))

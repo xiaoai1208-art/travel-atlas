@@ -19,6 +19,16 @@ export type Expense = {
   plannedInTrip: number | null
   actualInTrip: number | null
   converted: 'same' | 'rate' | 'missing'
+  /** A cost typed on an itinerary activity (hotel, flight, ticket): planned, edited in the itinerary. */
+  fromItinerary?: boolean
+}
+
+/** Who pays whom so the shared costs come out even (server: repos/expenses.ts settle). */
+export type Settlement = {
+  share: number
+  people: Array<{ name: string; paid: number; balance: number }>
+  transfers: Array<{ from: string; to: string; amount: number }>
+  unnamed: number
 }
 
 export type ExpenseInput = {
@@ -49,6 +59,7 @@ export type BudgetSummary = {
   byDay: Array<{ date: string | null; actual: number; planned: number }>
   byPayer: Array<{ payer: string; paid: number }>
   sharedTotal: number
+  settlement: Settlement | null
   unconverted: number
   stale: number
   expenses: Expense[]

@@ -1,6 +1,6 @@
 import type { Essentials, MonthClimate } from './queries'
 
-export type TipKind = 'freezing' | 'cold' | 'hot' | 'rainy' | 'dark' | 'bright' | 'drive' | 'plug'
+export type TipKind = 'freezing' | 'cold' | 'cool' | 'warm' | 'hot' | 'rainy' | 'dark' | 'bright' | 'drive' | 'plug'
 
 /** A packing / planning tip and the measured number it rests on. */
 export type Tip = { kind: TipKind; vars: Record<string, string | number> }
@@ -18,7 +18,9 @@ export function guideTips(months: MonthClimate[], essentials: Essentials | null 
     const light = months.map((m) => m.daylightH).filter((x): x is number => x !== null)
     if (minC <= 0) tips.push({ kind: 'freezing', vars: { c: Math.round(minC) } })
     else if (minC <= 10) tips.push({ kind: 'cold', vars: { c: Math.round(minC) } })
+    else if (minC <= 18) tips.push({ kind: 'cool', vars: { c: Math.round(minC) } })
     if (maxC >= 32) tips.push({ kind: 'hot', vars: { c: Math.round(maxC) } })
+    else if (maxC >= 27) tips.push({ kind: 'warm', vars: { c: Math.round(maxC) } })
     if (wet >= 12) tips.push({ kind: 'rainy', vars: { n: wet } })
     if (light.length && Math.min(...light) < 8) tips.push({ kind: 'dark', vars: { h: Math.min(...light).toFixed(1) } })
     if (light.length && Math.max(...light) > 17) tips.push({ kind: 'bright', vars: { h: Math.max(...light).toFixed(1) } })

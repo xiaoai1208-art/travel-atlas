@@ -33,6 +33,7 @@ export const dayWarningLabel: Record<DayWarning, MessageKey> = {
 
 export const planWarningLabel: Record<PlanWarning, MessageKey> = {
   forecast_partial: 'planner.warn.forecast_partial',
+  forecast_failed: 'planner.warn.forecast_failed',
   forecast_none: 'planner.warn.forecast_none',
   few_candidates: 'planner.warn.few_candidates',
   no_candidates: 'planner.warn.no_candidates',

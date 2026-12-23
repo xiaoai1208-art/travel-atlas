@@ -13,6 +13,8 @@ import { TripMemoryBookPage } from './pages/TripMemoryBookPage'
 import { ImageLabPage } from './pages/ImageLabPage'
 import { NotFoundPage } from './pages/NotFoundPage'
 import { DecorPreviewPage } from './pages/DecorPreviewPage'
+import { DesignPreviewPage } from './pages/DesignPreviewPage'
+import { HatPreviewPage } from './pages/HatPreviewPage'
 import { PlannerPage } from './pages/PlannerPage'
 import { BudgetPage } from './pages/BudgetPage'
 import { ChecklistPage } from './pages/ChecklistPage'
@@ -40,6 +42,9 @@ export const router = createBrowserRouter([
       { path: 'invite/:token', element: <InvitePage /> },
       // All AI-input decorations at once (no data, open to everyone).
       { path: 'decor-preview', element: <DecorPreviewPage /> },
+      // Every hat the logo can wear (no data, open to everyone).
+      { path: 'hat-preview', element: <HatPreviewPage /> },
+      { path: 'design-preview', element: <DesignPreviewPage /> },
       // Everything else needs an account.
       {
         element: <RequireAuth />,

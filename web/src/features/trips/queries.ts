@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api } from '../../lib/api'
+import { api, limited } from '../../lib/api'
 import type { Activity, ActivityInput, DayLeg, TripDetail, TripInput, TripSummary } from './types'
 import type { PlanCheck } from '../planner/types'
 
@@ -16,11 +16,24 @@ export function useTripChecks(id: string) {
   return useQuery({ queryKey: ['trip', id, 'checks'], queryFn: () => api<{ checks: PlanCheck[]; planUpdatedAt: string | null }>(`/trips/${id}/checks`) })
 }
 
+/** Each place's name and address as written locally (for a taxi driver); cached on the server. */
+export function useLocalNames(tripId: string) {
+  return useQuery({
+    queryKey: ['trip', tripId, 'local-names'],
+    queryFn: () => api<{ places: Record<string, { name: string | null; address: string | null }> }>(`/trips/${tripId}/local-names`),
+    staleTime: 60 * 60_000,
+    retry: 1,
+  })
+}
+
+/** Two days' directions at a time: they are slow, and must leave connections free for maps and photos. */
+const directionsSlot = limited(2)
+
 /** Directions between the places of one day (public transport looked up live, cached on the server for a week). */
 export function useDayDirections(tripId: string, dayId: string, enabled = true) {
   return useQuery({
     queryKey: ['trip', tripId, 'directions', dayId],
-    queryFn: () => api<{ legs: DayLeg[]; hasStay: boolean }>(`/trips/${tripId}/days/${dayId}/directions`),
+    queryFn: () => directionsSlot(() => api<{ legs: DayLeg[]; hasStay: boolean }>(`/trips/${tripId}/days/${dayId}/directions`)),
     enabled,
     staleTime: 60 * 60_000,
     retry: 1,

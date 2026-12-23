@@ -109,6 +109,9 @@ export function cuisinesOf(list: string[] | null | undefined, lang: Lang): strin
 const DAYS_ZH: Record<string, string> = { Mo: '周一', Tu: '周二', We: '周三', Th: '周四', Fr: '周五', Sa: '周六', Su: '周日', PH: '公众假期', off: '休息', closed: '休息' }
 
 /** OpenStreetMap opening_hours, lightly readable ("Mo-Fr 09:00-18:00" → "周一-周五 09:00-18:00"); original kept in English. */
+/** "Mo-Su 10:00-22:00" → "Mon–Sun 10:00-22:00": the OpenStreetMap codes, readably. */
+const DAYS_EN: Record<string, string> = { Mo: 'Mon', Tu: 'Tue', We: 'Wed', Th: 'Thu', Fr: 'Fri', Sa: 'Sat', Su: 'Sun', PH: 'public holidays', off: 'closed', closed: 'closed' }
+
 export function readableHours(raw: string, lang: Lang): string {
   // "15:00-13:00" (closing before opening, not a late-night place) is a mistake in the record: say so.
   for (const m of raw.matchAll(/(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})/g)) {
@@ -116,7 +119,10 @@ export function readableHours(raw: string, lang: Lang): string {
     const to = Number(m[3]) * 60 + Number(m[4])
     if (to <= from && to > 6 * 60) return lang === 'zh' ? '记录有误，请自行确认' : 'recorded wrongly — please check'
   }
-  if (lang !== 'zh') return raw.replace(/;\s*/g, '; ')
+  if (lang !== 'zh') {
+    if (raw.trim() === '24/7') return 'Open 24 hours'
+    return raw.replace(/\b(Mo|Tu|We|Th|Fr|Sa|Su|PH|off|closed)\b/g, (m) => DAYS_EN[m] ?? m).replace(/;\s*/g, '; ')
+  }
   if (raw.trim() === '24/7') return '24 小时营业'
   return raw.replace(/\b(Mo|Tu|We|Th|Fr|Sa|Su|PH|off|closed)\b/g, (m) => DAYS_ZH[m]).replace(/;\s*/g, '；')
 }

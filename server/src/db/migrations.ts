@@ -380,4 +380,16 @@ UPDATE trips SET other_countries = COALESCE((
 ), '');
 `,
   },
+  {
+    version: 10,
+    name: 'stays with nights, app-written facts apart from notes',
+    sql: `
+-- A stay ("住宿：…") covers several nights from the day it is on: check-in that day, check-out
+-- nights later. NULL for everything else (and for stays where it was not given).
+ALTER TABLE activities ADD COLUMN nights INTEGER;
+-- What the app wrote about a place (opening hours, phone, website, travel times), shown read-only;
+-- notes are the traveller's own from now on.
+ALTER TABLE activities ADD COLUMN info TEXT NOT NULL DEFAULT '';
+`,
+  },
 ]

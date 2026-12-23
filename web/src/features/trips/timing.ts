@@ -55,7 +55,10 @@ const isLunch = (a: Activity) => /^(午餐|Lunch)/.test(a.title)
 const isDinner = (a: Activity) => /^(晚餐|Dinner)/.test(a.title)
 const durationOf = (a: Activity) => a.durationMin ?? (activityKind(a) === 'stay' ? 0 : 60)
 
-export type DayIssues = { outOfOrder: boolean; overlaps: number; untimed: number; endsAt: number | null; inDark: Activity[] }
+export type DayIssues = { outOfOrder: boolean; overlaps: number; untimed: number; endsAt: number | null; inDark: Activity[]; afterLeaving: Activity[] }
+
+/** The planner's "leave the city for the airport" entry (or the traveller's own departure entry). */
+const isLeaving = (a: Activity) => activityKind(a) === 'transfer' && /^(离开.+前往机场|Leave .+ for the airport)/.test(a.title)
 
 /** Problems with the times of one day, in the order the activities are listed. */
 export function dayIssues(acts: Activity[], daylight: { rise: number; set: number } | null): DayIssues {
@@ -66,7 +69,11 @@ export function dayIssues(acts: Activity[], daylight: { rise: number; set: numbe
   let prevEnd: number | null = null
   let endsAt: number | null = null
   const inDark: Activity[] = []
+  const afterLeaving: Activity[] = []
+  let left = false
   for (const a of acts) {
+    if (left && activityKind(a) === 'visit') afterLeaving.push(a)
+    if (isLeaving(a)) left = true
     if (activityKind(a) === 'stay') continue
     const s = toMin(a.startTime)
     if (s === null) {
@@ -81,7 +88,7 @@ export function dayIssues(acts: Activity[], daylight: { rise: number; set: numbe
     endsAt = Math.max(endsAt ?? 0, e)
     if (daylight && (s < daylight.rise - 20 || e > daylight.set + 20) && activityKind(a) === 'visit' && looksOutdoor(a)) inDark.push(a)
   }
-  return { outOfOrder, overlaps, untimed, endsAt, inDark }
+  return { outOfOrder, overlaps, untimed, endsAt, inDark, afterLeaving }
 }
 
 /**
@@ -98,9 +105,17 @@ export function retimeDay(acts: Activity[]): Map<string, string> {
   let t = starts.length ? Math.min(...starts) : 9 * 60
   let prev: Activity | null = null
   for (const a of timed) {
+    // Flights and transfers are fixed by their tickets: keep their time, carry on after them.
+    const fixed = activityKind(a) === 'transfer' ? toMin(a.startTime) : null
+    if (fixed !== null) {
+      t = fixed + durationOf(a)
+      prev = null
+      continue
+    }
     if (prev) t += gapMin(prev, a)
     if (isLunch(a)) t = Math.max(t, 11 * 60 + 30)
     if (isDinner(a)) t = Math.max(t, 18 * 60)
+    t = Math.ceil(t / 5) * 5
     const next = hhmm(t)
     if (a.startTime !== next) out.set(a.id, next)
     t += durationOf(a)

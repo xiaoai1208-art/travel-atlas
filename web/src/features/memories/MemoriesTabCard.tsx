@@ -1,4 +1,5 @@
-import { Camera } from 'lucide-react'
+import { BookImage, Camera } from 'lucide-react'
+import { ButtonLink } from '../../components/ui/Button'
 import { Card, CardTitle } from '../../components/ui/Card'
 import { ErrorState, LoadingState } from '../../components/ui/States'
 import { useI18n } from '../../i18n/I18nProvider'
@@ -12,7 +13,18 @@ export function MemoriesTabCard({ tripId }: { tripId: string }) {
   const photos = list.flatMap((m) => m.photos).slice(0, 8)
   return (
     <Card className="p-5">
-      <CardTitle icon={<Camera />}>{t('trip.tab.memories')}</CardTitle>
+      <CardTitle
+        icon={<Camera />}
+        actions={
+          list.length > 0 ? (
+            <ButtonLink to={`/trips/${tripId}/memory-book`} size="sm" variant="secondary" icon={<BookImage className="size-3.5" />}>
+              {t('memoryBook.open')}
+            </ButtonLink>
+          ) : undefined
+        }
+      >
+        {t('trip.tab.memories')}
+      </CardTitle>
       {q.isPending ? (
         <LoadingState />
       ) : q.isError ? (

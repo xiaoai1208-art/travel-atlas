@@ -218,6 +218,29 @@ export function familyOf(c: Typed): string | null {
 }
 export const NEIGHBORHOOD = 'Q123705'
 
+type Named = Typed & { name: { zh: string | null; en: string | null } }
+const nameText = (c: Named) => `${c.name.en ?? ''} ${c.name.zh ?? ''}`
+
+/** Hotels, stations and airports are where people sleep and change trains, not sights. */
+const NOT_A_SIGHT = new Set(['Q27686', 'Q55488', 'Q1339195', 'Q928830', 'Q494829', 'Q1248784', 'Q18543139', 'Q644371', 'Q4663385', 'Q1195942'])
+const NOT_A_SIGHT_NAME = /\b(hotel|hostel|railway station|central station|train station|bus station|metro station|airport|terminal)\b|酒店|饭店|旅馆|火车站|中央车站|汽车站|地铁站|机场/i
+export const notASight = (c: Named) => has(c, NOT_A_SIGHT) || NOT_A_SIGHT_NAME.test(nameText(c))
+
+/** Churches and chapels (not temples or shrines): a trip sees a few, not six. */
+const CHURCH_NAME = /\b(church|cathedral|chapel|basilica|kirke|kirkko|kyrka|kirche|dom|église|chiesa|iglesia|igreja)\b|教堂|礼拜堂/i
+export const isChurch = (c: Named) => familyOf(c) === 'worship' && CHURCH_NAME.test(nameText(c))
+
+/**
+ * Places that close for the winter: amusement parks and outdoor botanical gardens (Linnanmäki, an
+ * arctic-alpine garden under snow). Kept only when their recorded hours show them open.
+ */
+const SEASONAL = new Set(['Q194195', 'Q167346', 'Q1144661'])
+const SEASONAL_NAME = /amusement park|theme park|botanic|botanisk|botaninen|tivoli|linnanmäki|游乐园|植物园/i
+/** Winter-themed parks are made for the cold (Santa Claus Village, snow castles). */
+const WINTER_THEMED = /santa|christmas|joulu|weihnacht|圣诞|snow ?(castle|village|land|park)|ice ?(hotel|park|bar)|snowman|winter ?(land|park|wonderland)|husky|reindeer|驯鹿|雪/i
+export const closedInWinter = (c: Named & { openingHours?: string | null }) =>
+  !c.openingHours && !WINTER_THEMED.test(nameText(c)) && (has(c, SEASONAL) || SEASONAL_NAME.test(nameText(c)))
+
 /** Lakes and ponds: their map point is the middle of the water; only very famous ones are sights. */
 const WATER = new Set(['Q23397', 'Q104093746', 'Q3253281', 'Q131681'])
 export const isWater = (c: Typed) => has(c, WATER)
@@ -253,3 +276,67 @@ const OPEN_ACCESS = new Set([
   'Q4022', // river
 ])
 export const isOpenAccess = (c: Typed) => c.typeIds.length > 0 && c.typeIds.every((t) => OPEN_ACCESS.has(t) || ADMIN_AREA.has(t))
+
+/** Cuisine tags (OpenStreetMap) that count as the country's own food; seafood and "regional" count anywhere. */
+const LOCAL_CUISINE: Record<string, string[]> = {
+  FI: ['finnish', 'sami', 'karelian', 'nordic', 'scandinavian'],
+  NO: ['norwegian', 'sami', 'nordic', 'scandinavian'],
+  SE: ['swedish', 'sami', 'nordic', 'scandinavian'],
+  DK: ['danish', 'nordic', 'scandinavian', 'smorrebrod'],
+  IS: ['icelandic', 'nordic'],
+  JP: ['japanese', 'sushi', 'ramen', 'udon', 'soba', 'izakaya', 'yakitori', 'tempura', 'okonomiyaki', 'teppanyaki', 'kaiseki', 'tonkatsu'],
+  KR: ['korean', 'bbq'],
+  CN: ['chinese', 'cantonese', 'sichuan', 'hunan', 'dim_sum', 'noodle', 'hotpot'],
+  TW: ['taiwanese', 'chinese', 'noodle'],
+  HK: ['cantonese', 'chinese', 'dim_sum', 'noodle'],
+  VN: ['vietnamese', 'pho', 'noodle'],
+  TH: ['thai', 'noodle'],
+  MY: ['malaysian', 'malay', 'chinese', 'indian', 'nyonya', 'noodle'],
+  SG: ['singaporean', 'malay', 'chinese', 'indian', 'nyonya', 'noodle'],
+  ID: ['indonesian', 'balinese'],
+  PH: ['filipino'],
+  IN: ['indian'],
+  IT: ['italian', 'pizza', 'pasta', 'regional_italian'],
+  FR: ['french', 'crepe', 'brasserie'],
+  ES: ['spanish', 'tapas', 'catalan', 'basque'],
+  PT: ['portuguese'],
+  DE: ['german', 'bavarian'],
+  AT: ['austrian', 'german'],
+  CH: ['swiss'],
+  GB: ['british', 'english', 'scottish', 'fish_and_chips', 'pub'],
+  IE: ['irish', 'pub'],
+  US: ['american', 'burger', 'bbq', 'diner'],
+  AU: ['australian', 'modern_australian'],
+  NZ: ['new_zealand', 'kiwi'],
+  TR: ['turkish', 'kebab'],
+  GR: ['greek'],
+  MX: ['mexican', 'tacos'],
+}
+const ANYWHERE_LOCAL = ['regional', 'local', 'traditional', 'seafood', 'fish', 'coffee_shop', 'cafe', 'bakery']
+/** Fast food and dishes from elsewhere, read from the name when no cuisine is recorded. */
+const FOREIGN_NAME: Array<[RegExp, string]> = [
+  [/burger/i, 'burger'],
+  [/pizz/i, 'pizza'],
+  [/kebab|shawarma|falafel|habibi/i, 'kebab'],
+  [/\bph[oở]\b|việt|vietnam/i, 'vietnamese'],
+  [/sushi/i, 'sushi'],
+  [/teppanyaki|ramen/i, 'japanese'],
+  [/\btaco|burrito/i, 'mexican'],
+  [/dragon|panda|\bwok\b|china/i, 'chinese'],
+  [/thai/i, 'thai'],
+  [/curry|tandoori|masala/i, 'indian'],
+]
+
+/**
+ * A place to eat that serves the country's own food (or seafood, a café, a bakery) — or at least nothing
+ * marked as coming from elsewhere. Used when the traveller wants local food: Phở, burgers and pizza in
+ * Helsinki do not count.
+ */
+export function servesLocalFood(c: { name: { zh: string | null; en: string | null }; cuisine?: string[] }, country: string | null): boolean {
+  const own = [...(country ? (LOCAL_CUISINE[country] ?? []) : []), ...ANYWHERE_LOCAL]
+  const tags = (c.cuisine ?? []).map((x) => x.toLowerCase())
+  if (tags.length) return tags.some((t) => own.some((o) => t === o || t.includes(o)))
+  const name = `${c.name.en ?? ''} ${c.name.zh ?? ''}`
+  const foreign = FOREIGN_NAME.find(([re]) => re.test(name))
+  return !foreign || own.includes(foreign[1])
+}

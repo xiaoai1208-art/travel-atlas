@@ -26,7 +26,8 @@ export async function api<T>(path: string, init?: Omit<RequestInit, 'body'> & { 
       headers: isForm || body === undefined ? init?.headers : { 'Content-Type': 'application/json', ...init?.headers },
       body: isForm ? body : body === undefined ? undefined : JSON.stringify(body),
     })
-  } catch {
+  } catch (e) {
+    if (e instanceof DOMException && (e.name === 'TimeoutError' || e.name === 'AbortError')) throw new ApiError(0, 'timeout', 'The server took too long to answer.')
     throw new ApiError(0, 'network', 'Cannot reach the Travel Atlas server. Is it running (npm run dev in /server)?')
   }
 
@@ -60,4 +61,23 @@ export async function untilReady<T extends object>(get: () => Promise<T & { pend
     await new Promise((res) => setTimeout(res, waitMs))
   }
   return null
+}
+
+/**
+ * Run at most `max` of these requests at once. Browsers open only ~6 connections to one server; slow
+ * look-ups (a day's directions) must not take them all, or the handbook's maps and photos wait behind them.
+ */
+export function limited(max: number) {
+  let running = 0
+  const queue: Array<() => void> = []
+  return async function run<T>(fn: () => Promise<T>): Promise<T> {
+    if (running >= max) await new Promise<void>((res) => queue.push(res))
+    running++
+    try {
+      return await fn()
+    } finally {
+      running--
+      queue.shift()?.()
+    }
+  }
 }

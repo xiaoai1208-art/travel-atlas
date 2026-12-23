@@ -25,10 +25,15 @@ export function useCreateConversation() {
   })
 }
 
+/** After this the page stops waiting (the server may still finish: the conversation is checked again). */
+export const SEND_TIMEOUT_MS = 10 * 60_000
+
 export function useSendMessage() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, ...body }: { id: string; text: string; lang: 'zh' | 'en' }) => api<Conversation>(`/assistant/conversations/${id}/messages`, { method: 'POST', body }),
+    // Planning a long multi-city trip can take a few minutes; never wait for ever.
+    mutationFn: ({ id, ...body }: { id: string; text: string; lang: 'zh' | 'en' }) =>
+      api<Conversation>(`/assistant/conversations/${id}/messages`, { method: 'POST', body, signal: AbortSignal.timeout(SEND_TIMEOUT_MS) }),
     onSuccess: (c) => {
       qc.setQueryData(['assistant', 'conversation', c.id], c)
       void qc.invalidateQueries({ queryKey: ['assistant', 'conversations'] })

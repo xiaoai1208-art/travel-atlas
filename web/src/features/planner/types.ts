@@ -82,9 +82,9 @@ export type VisitItem = {
 export type MealItem = { kind: 'meal'; meal: 'lunch' | 'dinner'; start: string; end: string; suggestionId: string | null; suggestionKm: number | null }
 /** `free` = an afternoon left open on purpose. */
 export type RestItem = { kind: 'rest'; start: string; end: string; free?: boolean }
-export type Transfer = { fromName: string; toName: string; minutes: number; km: number; mode: 'drive' | 'flight'; source: 'routed' | 'estimated'; long?: boolean; winter?: boolean }
+export type Transfer = { fromName: string; toName: string; minutes: number; km: number; mode: 'drive' | 'flight'; source: 'routed' | 'estimated'; long?: boolean; winter?: boolean; rail?: boolean }
 /** `edge`: landing at the start / going home at the end of the trip; `timeKnown`: the traveller gave the time. */
-export type TransferItem = Transfer & { kind: 'transfer'; start: string; end: string; edge?: 'arrive' | 'leave'; timeKnown?: boolean }
+export type TransferItem = Transfer & { kind: 'transfer'; start: string; end: string; edge?: 'arrive' | 'leave'; timeKnown?: boolean; flightDay?: boolean }
 export type PlanItem = VisitItem | MealItem | RestItem | TransferItem
 export type DaySun = { rise: string; set: string } | 'polar_night' | 'midnight_sun'
 
@@ -101,7 +101,7 @@ export type DayWarning =
   | 'heat'
   | 'closed_then'
   | 'too_far'
-export type PlanWarning = 'forecast_partial' | 'forecast_none' | 'few_candidates' | 'no_candidates'
+export type PlanWarning = 'forecast_partial' | 'forecast_none' | 'forecast_failed' | 'few_candidates' | 'no_candidates'
 
 export type PlanDay = {
   date: string
@@ -118,6 +118,20 @@ export type PlanDay = {
   climate?: { minC: number; maxC: number; wetDayShare: number; years: number[] }
 }
 
+/** A real place to stay near a city's centre (asked for in the chat); not booked, price unknown. */
+export type StaySuggestion = {
+  dayIndex: number
+  nights: number
+  name: string
+  latlng: [number, number]
+  address: string | null
+  phone: string | null
+  website: string | null
+  stars: number | null
+  osmUrl: string | null
+  alternatives: Array<{ name: string; address: string | null; website: string | null }>
+}
+
 /** One item of the "before you go" check (server: planner/checks.ts). */
 export type PlanCheck = {
   level: 'fail' | 'verify'
@@ -125,6 +139,7 @@ export type PlanCheck = {
   day: number | null
   date?: string
   names?: Array<{ zh: string | null; en: string | null }>
+  ids?: string[]
   from?: string
   to?: string
   km?: number
@@ -138,7 +153,7 @@ export type PlanView = {
   id: string
   engine: { id: string; version: number; kind: 'rule-based' }
   input: PlanInput
-  plan: { engine: { id: string; version: number }; days: PlanDay[]; warnings: PlanWarning[]; bufferMin: number }
+  plan: { engine: { id: string; version: number }; days: PlanDay[]; warnings: PlanWarning[]; bufferMin: number; stays?: StaySuggestion[] }
   places: Record<string, Place>
   alternatives: string[]
   candidateCount: number

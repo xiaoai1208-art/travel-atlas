@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { createContext, useContext, useEffect, useState } from 'react'
 import { useIsFetching } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
-import { ArrowLeft, BedDouble, CalendarDays, Clock, Hourglass, Info, MapPin, Printer, Users, Utensils, Wallet } from 'lucide-react'
+import { ArrowLeft, BedDouble, CalendarDays, CarTaxiFront, Clock, Hourglass, Info, MapPin, Printer, Users, Utensils, Wallet } from 'lucide-react'
 import { Container } from '../components/layout/Container'
 import { Button } from '../components/ui/Button'
 import { Flag } from '../components/ui/Flag'
@@ -27,7 +27,7 @@ import type { Place } from '../features/planner/types'
 import { PlanChecks } from '../features/planner/PlanChecks'
 import { transportLabel } from '../features/trips/ActivityEditor'
 import { activityKind } from '../features/trips/activityKind'
-import { useDayDirections, useTrip, useTripChecks } from '../features/trips/queries'
+import { useDayDirections, useLocalNames, useTrip, useTripChecks } from '../features/trips/queries'
 import { LegBlock } from '../features/trips/LegBlock'
 import type { Activity, DayLeg, TripDay, TripDetail } from '../features/trips/types'
 import { LangOverride, useI18n } from '../i18n/I18nProvider'
@@ -45,6 +45,41 @@ type Credit = { what: string; credit: string; url: string | null }
 type Chip = { icon: ReactNode; text: string }
 
 const pad2 = (n: number) => String(n).padStart(2, '0')
+/** After this long the handbook stops waiting: anything still loading prints as "not found". */
+const GIVE_UP_MS = 25_000
+const GaveUp = createContext(false)
+const Compact = createContext(false)
+type LocalNames = Record<string, { name: string | null; address: string | null }>
+const Local = createContext<LocalNames>({})
+
+/** "☎ +84 24 3824 9494" kept in a place's notes when it was added. */
+const phoneOf = (notes: string) => /☎\s*([+\d][\d\s().-]{5,}\d)/.exec(notes)?.[1]?.trim() ?? null
+
+/**
+ * Where the night of `day` is spent: a stay entered on that day, else the last one entered before it —
+ * unless the trip has moved to another city since (a flight / drive entry after it). The last day of
+ * the trip has no night.
+ */
+function tonightOf(trip: TripDetail, day: TripDay): Activity | null {
+  const isMove = (a: Activity) => activityKind(a) === 'transfer'
+  // A stay with its number of nights covers exactly those nights.
+  for (let i = day.dayIndex; i >= 0; i--) {
+    const s = [...(trip.days[i]?.activities ?? [])].reverse().find((a) => isStay(a) && a.nights)
+    if (s && i + s.nights! > day.dayIndex) return s
+  }
+  for (let i = day.dayIndex; i >= 0; i--) {
+    const acts = trip.days[i]?.activities ?? []
+    const stay = [...acts].reverse().find(isStay)
+    // A stay with nights that does not reach this day is over.
+    if (stay?.nights) return null
+    // A move after the stay on the same day, or on any later day up to this one, ends it.
+    if (stay) {
+      const moved = trip.days.slice(i, day.dayIndex + 1).some((d, k) => d.activities.some((a, j) => isMove(a) && (k > 0 || j > acts.indexOf(stay))))
+      return moved ? null : stay
+    }
+  }
+  return null
+}
 const isMeal = (a: Activity) => activityKind(a) === 'meal'
 const isStay = (a: Activity) => activityKind(a) === 'stay'
 /**
@@ -105,16 +140,28 @@ function StopMap({ stops, h = 360, className }: { stops: Array<{ latlng: [number
 
 function CoverSheet({ trip, cover, stops }: { trip: TripDetail; cover: Cover; stops: number }) {
   const { t, lang } = useI18n()
-  const [src, setSrc] = useState(cover?.url ?? null)
+  // Largest first; Wikimedia refuses a thumbnail wider than the original, so fall back step by step.
+  const sources = cover ? [...new Set([cover.url.replace(/\/\d+px-/, '/1920px-'), cover.url, cover.fallbackUrl])] : []
+  const [at, setAt] = useState(0)
+  const src = sources[at] ?? null
+  // A wide panorama stretched over a whole portrait page is a blur: then it fills only the top half.
+  const [wide, setWide] = useState(false)
   const nights = Math.max(0, trip.days.length - 1)
   return (
     <Sheet bleed className="handbook-cover relative">
       <div className="handbook-cover relative flex h-full flex-col justify-end overflow-hidden">
         {src ? (
-          <img src={src} alt="" onError={() => setSrc(src !== cover?.fallbackUrl ? (cover?.fallbackUrl ?? null) : null)} className="absolute inset-0 size-full object-cover" />
+          <img
+            src={src}
+            alt=""
+            onLoad={(e) => setWide(e.currentTarget.naturalWidth / Math.max(1, e.currentTarget.naturalHeight) > 1.6)}
+            onError={() => setAt((i) => i + 1)}
+            className={cn('absolute inset-x-0 top-0 w-full object-cover', wide ? 'h-1/2' : 'h-full')}
+          />
         ) : (
           <div className="logo-tile absolute inset-0 flex items-center justify-center">{trip.countryCode && <Flag code={trip.countryCode} className="!h-20 !w-28 opacity-90" />}</div>
         )}
+        {wide && <div className="absolute inset-x-0 bottom-0 h-1/2 bg-forest-800" aria-hidden />}
         <div className="absolute inset-0 bg-gradient-to-t from-forest-800/90 via-forest-800/35 to-transparent" />
         <div className="relative p-10 pb-12 text-white sm:p-14">
           <div className="font-display text-[11px] font-bold tracking-[0.25em] uppercase opacity-85">{t('handbook.title')}</div>
@@ -220,10 +267,12 @@ function OverviewSheet({ trip, budget }: { trip: TripDetail; budget?: BudgetSumm
 
 function Stop({ a, trip, n, leg, legLoading }: { a: Activity; trip: TripDetail; n: number | null; leg?: DayLeg; legLoading?: boolean }) {
   const { t, lang } = useI18n()
+  const gaveUp = useContext(GaveUp)
+  const local = useContext(Local)[a.id]
   const meal = isMeal(a)
   const stay = isStay(a)
   const place = a.placeName && !a.title.includes(a.placeName) ? a.placeName : null
-  const { hours, travel, rest } = cleanNotes(a.notes)
+  const { hours, travel, rest } = cleanNotes([a.info, a.notes].filter(Boolean).join('\n'))
   const chips = ([
     hours ? { icon: <Clock className="size-3" />, text: t('handbook.hours', { hours: readableHours(hours, lang) }) } : null,
     a.durationMin ? { icon: <Hourglass className="size-3" />, text: `${t('handbook.duration', { n: a.durationMin })}${a.durationProvenance === 'estimated' ? t('handbook.estimated') : ''}` } : null,
@@ -248,7 +297,7 @@ function Stop({ a, trip, n, leg, legLoading }: { a: Activity; trip: TripDetail; 
           {leg ? (
             <LegBlock leg={leg} toLabel={a.placeName ?? a.title} className="mb-1.5" />
           ) : legLoading && n !== 1 && a.latlng ? (
-            <div className="mb-0.5 text-[10px] text-muted">{t('leg.loading')}</div>
+            <div className="mb-0.5 text-[10px] text-muted">{t(gaveUp ? 'leg.notFound' : 'leg.loading')}</div>
           ) : travel ? (
             <div className="mb-0.5 text-[10px] font-bold text-sage-500">{t(travel.mode === 'walk' ? 'handbook.travelWalk' : travel.mode === 'transit' ? 'handbook.travelTransit' : 'handbook.travelDrive', { n: travel.min })}</div>
           ) : (
@@ -256,6 +305,16 @@ function Stop({ a, trip, n, leg, legLoading }: { a: Activity; trip: TripDetail; 
           )}
           <div className={cn('text-[15px] leading-snug', meal || stay ? 'font-medium text-ink-soft' : 'font-bold text-ink')}>{a.title}</div>
           {(place || a.address) && <div className="mt-0.5 text-[12px] text-ink-soft">{[place, a.address].filter(Boolean).join(' · ')}</div>}
+          {local && (local.name || local.address) && (
+            <div className="mt-1 flex items-start gap-1.5 rounded-lg border border-line bg-white px-2 py-1 text-[12.5px] leading-snug text-ink">
+              <CarTaxiFront className="mt-0.5 size-3.5 shrink-0 text-sage-500" aria-label={t('handbook.forDriver')} />
+              <span>
+                {local.name && <span className="font-bold">{local.name}</span>}
+                {local.name && local.address && ' · '}
+                {local.address}
+              </span>
+            </div>
+          )}
           {a.description && <div className="mt-0.5 text-[12px] text-ink-soft">{a.description}</div>}
           {chips.length > 0 && (
             <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -283,8 +342,38 @@ function dayCentre(day: TripDay): [number, number] | null {
   return [Math.round(la * 10) / 10, Math.round(lo * 10) / 10]
 }
 
+/** "Tonight": where the night is spent, with the local address and phone for the taxi. */
+function Tonight({ trip, day }: { trip: TripDetail; day: TripDay }) {
+  const { t } = useI18n()
+  const local = useContext(Local)
+  if (day.dayIndex === trip.days.length - 1) return null
+  const stay = tonightOf(trip, day)
+  if (!stay) return null
+  const l = local[stay.id]
+  const phone = phoneOf(`${stay.info}\n${stay.notes}`)
+  return (
+    <div className="handbook-avoid mt-2 mb-2 flex items-start gap-2 rounded-xl border border-sage-200 px-4 py-2.5 text-[12px] text-ink">
+      <BedDouble className="mt-0.5 size-4 shrink-0 text-sage-500" aria-hidden />
+      <div className="min-w-0">
+        <div>
+          <span className="font-bold text-forest-700">{t('handbook.tonight')}</span> {stay.placeName ?? stay.title.replace(/^(住宿：|Stay: )/, '')}
+          {stay.address && <span className="text-ink-soft"> · {stay.address}</span>}
+        </div>
+        {l && (l.name || l.address) && (
+          <div className="mt-0.5 font-medium">
+            <CarTaxiFront className="mr-1 inline size-3.5 text-sage-500" aria-label={t('handbook.forDriver')} />
+            {[l.name, l.address].filter(Boolean).join(' · ')}
+          </div>
+        )}
+        {phone && <div className="mt-0.5 text-ink-soft">☎ {phone}</div>}
+      </div>
+    </div>
+  )
+}
+
 function DaySheet({ day, trip, fallbackAt, forecastOn }: { day: TripDay; trip: TripDetail; fallbackAt: [number, number] | null; forecastOn: boolean }) {
   const { t, lang } = useI18n()
+  const compact = useContext(Compact)
   const at = dayCentre(day) ?? fallbackAt
   const forecast = useForecast(at, forecastOn)
   const weather: Forecast['daily'][number] | null = forecast.data?.daily.find((w) => w.date === day.date) ?? null
@@ -297,7 +386,7 @@ function DaySheet({ day, trip, fallbackAt, forecastOn }: { day: TripDay; trip: T
   const home = dirs.data?.legs.find((l) => l.toId === null)
   const timetable = dirs.data?.legs.find((l) => l.dir.timetableDate)?.dir.timetableDate ?? null
   return (
-    <Sheet>
+    <Sheet className="handbook-day">
       <div className="flex items-end justify-between gap-4 border-b border-line pb-4">
         <div>
           <Kicker>{t('handbook.dayKicker')}</Kicker>
@@ -322,7 +411,7 @@ function DaySheet({ day, trip, fallbackAt, forecastOn }: { day: TripDay; trip: T
       {hi.length > 0 && <p className="mt-4 text-sm text-ink-soft">{t('handbook.todayHighlights', { list: hi.map((a) => a.placeName ?? a.title).join(lang === 'zh' ? '、' : ', ') })}</p>}
       {mapStops.length > 0 && (
         <div className="mt-4">
-          <StopMap stops={mapStops} h={300} />
+          <StopMap stops={mapStops} h={compact ? 200 : mapStops.length <= 2 ? 220 : 300} />
           <p className="mt-1 text-[10px] text-muted">{t('handbook.mapNote')}</p>
         </div>
       )}
@@ -356,6 +445,7 @@ function DaySheet({ day, trip, fallbackAt, forecastOn }: { day: TripDay; trip: T
         </p>
       )}
       {dirs.isError && <p className="mb-2 text-[10px] text-muted">{t('leg.failed')}</p>}
+      <Tonight trip={trip} day={day} />
       {day.notes && (
         <div className="handbook-avoid mt-2 rounded-xl bg-sage-50 px-4 py-3 text-[12px] whitespace-pre-line text-ink">
           <span className="font-bold text-forest-700">{t('trip.dayNotes')}：</span>
@@ -458,6 +548,7 @@ function HandbookBody() {
   const budget = useBudget(id)
   const checklist = useChecklist(id)
   const checks = useTripChecks(id)
+  const localNames = useLocalNames(id)
   const media = useCountryMedia()
   const countryName = useCountryName()
   const trip = useLocalizedTrip(q.data)
@@ -473,6 +564,13 @@ function HandbookBody() {
   const forecastOn = daysAway < 15 && !!q.data && q.data.endDate >= todayIso()
   const fetching = useIsFetching()
   const [printing, setPrinting] = useState(false)
+  // Never wait for ever: after GIVE_UP_MS printing is allowed and what is missing prints as "not found".
+  const [gaveUp, setGaveUp] = useState(false)
+  const compact = params.get('compact') === '1'
+  useEffect(() => {
+    const timer = setTimeout(() => setGaveUp(true), GIVE_UP_MS)
+    return () => clearTimeout(timer)
+  }, [])
 
   if (q.isError && q.error instanceof ApiError && q.error.status === 404) return <NotFoundPage />
   if (q.isPending) return <LoadingState />
@@ -510,11 +608,12 @@ function HandbookBody() {
   const coverPending = !!centre && area.isPending
   // Print only once every page has its data (each country's essentials, weather) and every map / photo has
   // loaded: printing earlier gave "not recorded" everywhere, a missing country page and blank maps.
-  const notReady = coverPending || fetching > 0 || printing
+  const notReady = printing || (!gaveUp && (coverPending || fetching > 0))
+  const stillLoading = gaveUp && fetching > 0
   const printWhenReady = async () => {
     setPrinting(true)
     try {
-      await imagesLoaded(document.querySelector('.handbook-pages'), 20_000)
+      await imagesLoaded(document.querySelector('.handbook-pages'), gaveUp ? 5_000 : 20_000)
     } finally {
       setPrinting(false)
     }
@@ -553,14 +652,31 @@ function HandbookBody() {
               </button>
             ))}
           </div>
+          <label className="inline-flex items-center gap-1.5 text-xs font-bold text-ink-soft">
+            <input
+              type="checkbox"
+              checked={compact}
+              onChange={(e) => {
+                const p = new URLSearchParams(params)
+                if (e.target.checked) p.set('compact', '1')
+                else p.delete('compact')
+                setParams(p, { replace: true })
+              }}
+            />
+            {t('handbook.compact')}
+          </label>
           <Button icon={<Printer className="size-4" />} onClick={() => void printWhenReady()} disabled={notReady}>
-            {notReady ? t('handbook.preparing') : t('handbook.print')}
+            {notReady ? t('handbook.preparing') : stillLoading ? t('handbook.printAnyway') : t('handbook.print')}
           </Button>
         </div>
       </div>
       <p className="no-print mx-auto mb-6 max-w-[210mm] text-xs text-ink-soft">{t('handbook.printHint')}</p>
+      {stillLoading && <p className="no-print mx-auto -mt-4 mb-6 max-w-[210mm] text-xs text-warning">{t('handbook.stillLoading', { n: fetching })}</p>}
 
-      <div className="handbook-pages">
+      <GaveUp.Provider value={gaveUp}>
+      <Local.Provider value={localNames.data?.places ?? {}}>
+      <Compact.Provider value={compact}>
+      <div className={cn('handbook-pages', compact && 'handbook-compact')}>
       <CoverSheet key={cover?.url ?? 'none'} trip={trip} cover={cover} stops={stops} />
       <OverviewSheet trip={trip} budget={budget.data} />
       {/* Trips made by the planner: what to fix or verify before going, right after the overview. */}
@@ -623,6 +739,9 @@ function HandbookBody() {
         <p className="mt-8 border-t border-line pt-3 text-[10px] text-muted">{t('handbook.footer', { date: formatDate(todayIso(), lang, { year: 'numeric', month: 'long', day: 'numeric' }) })}</p>
       </Sheet>
       </div>
+      </Compact.Provider>
+      </Local.Provider>
+      </GaveUp.Provider>
     </Container>
   )
 }

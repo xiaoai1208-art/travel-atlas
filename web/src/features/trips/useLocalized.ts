@@ -48,6 +48,8 @@ export function useLocalizedTripText(name: string, destination: string, country:
 
 /** App-written lines that name a city: the journey to the next city and "no sights near X". */
 const CITY_LINES = [
+  /^(?:航班落地，前往|Land and head into )(.+?)(?:（暂定|\s\(provisional|$)/,
+  /^(?:离开(.+?)，前往机场|Leave (.+?) for the airport)/,
   /^(?:前往|To )(.+)$/,
   /^从(.+?)开车约 /,
   /^About .+? by car from (.+?), about /,
@@ -56,15 +58,16 @@ const CITY_LINES = [
   /^(.+?)附近没有找到可靠的景点数据/,
   /^No reliable sights were found around (.+?) \(/,
 ]
+const cityOf = (m: RegExpExecArray | null) => m?.[1] ?? m?.[2]
 function citiesIn(text: string): string[] {
-  return text.split('\n').flatMap((l) => CITY_LINES.map((r) => r.exec(l.trim())?.[1]).filter((x): x is string => !!x))
+  return text.split('\n').flatMap((l) => CITY_LINES.map((r) => cityOf(r.exec(l.trim()))).filter((x): x is string => !!x))
 }
 
 /** Activities the app wrote (titles, notes, Wikidata place names) in the reader's language. */
 export function useActivityLocalizer(days: TripDay[] | undefined, country: string | null = null) {
   const { lang } = useI18n()
   const cityNames = usePartNames(
-    (days ?? []).flatMap((d) => [...citiesIn(d.notes), ...d.activities.flatMap((a) => [...citiesIn(a.title), ...citiesIn(a.notes)])]),
+    (days ?? []).flatMap((d) => [...citiesIn(d.notes), ...d.activities.flatMap((a) => [...citiesIn(a.title), ...citiesIn(a.info ?? ''), ...citiesIn(a.notes)])]),
     country,
   )
   /** Swap city names, but only inside the app's own lines (never in text the user typed). */
@@ -72,7 +75,7 @@ export function useActivityLocalizer(days: TripDay[] | undefined, country: strin
     text
       .split('\n')
       .map((l) => {
-        const city = CITY_LINES.map((r) => r.exec(l.trim())?.[1]).find((x): x is string => !!x)
+        const city = CITY_LINES.map((r) => cityOf(r.exec(l.trim()))).find((x): x is string => !!x)
         const to = city ? cityNames.get(city) : null
         return city && to ? l.split(city).join(to) : l
       })
@@ -112,7 +115,7 @@ export function useLocalizedTrip(trip: TripDetail | undefined): TripDetail | und
     days: trip.days.map((d) => ({
       ...d,
       notes: d.notes ? loc.notes(d.notes) : d.notes,
-      activities: d.activities.map((a) => ({ ...a, title: loc.title(a), placeName: loc.placeName(a), notes: a.notes ? loc.notes(a.notes) : a.notes })),
+      activities: d.activities.map((a) => ({ ...a, title: loc.title(a), placeName: loc.placeName(a), info: a.info ? loc.notes(a.info) : a.info, notes: a.notes })),
     })),
   }
 }

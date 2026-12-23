@@ -10,6 +10,8 @@ import { providerName, rateParts, useClimate, useTimeZone, useEssentials, useRat
 import type { Named } from './queries'
 import { useTipText } from './TipsCard'
 import { guideTips, tripMonths } from './tips'
+import { tripCities } from '../trips/tripCities'
+import { tripCountries } from '../trips/countries'
 
 const pick = (n: Named, lang: 'zh' | 'en') => (lang === 'zh' ? (n.zh ?? n.en) : (n.en ?? n.zh)) ?? ''
 
@@ -123,6 +125,8 @@ export function HandbookEssentials({ trip, code = trip.countryCode, kicker, titl
         </div>
       )}
 
+      {code === trip.countryCode && tripCountries(trip).length <= 1 && <OtherCities trip={trip} months={months} />}
+
       {tips.length > 0 && (
         <div className="handbook-avoid mt-6">
           <h3 className="text-base font-bold text-ink">{t('handbook.tipsTitle')}</h3>
@@ -141,5 +145,44 @@ export function HandbookEssentials({ trip, code = trip.countryCode, kicker, titl
         {t('handbook.essentialsSource', { from: climate.data?.years[0] ?? '—', to: climate.data?.years.at(-1) ?? '—' })}
       </p>
     </>
+  )
+}
+
+/**
+ * The trip's other cities (multi-city trips): each one's measured weather in the travel months and
+ * the packing tips that follow — Da Nang's rainy December is not Hanoi's.
+ */
+export function OtherCities({ trip, months }: { trip: TripDetail; months: number[] }) {
+  const { t } = useI18n()
+  const cities = tripCities(trip).slice(1)
+  if (cities.length === 0) return null
+  return (
+    <div className="handbook-avoid mt-6">
+      <h3 className="text-base font-bold text-ink">{t('handbook.cityClimate')}</h3>
+      <ul className="mt-2 space-y-2">
+        {cities.map((c) => (
+          <CityClimate key={c.key} name={c.name} latlng={c.latlng} months={months} />
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function CityClimate({ name, latlng, months }: { name: string; latlng: [number, number]; months: number[] }) {
+  const { t, lang } = useI18n()
+  const climate = useClimate(latlng)
+  const tipText = useTipText()
+  const inTrip = (climate.data?.months ?? []).filter((m) => months.includes(m.month))
+  const detail = climate.isPending
+    ? t('guide.loading')
+    : inTrip.length
+      ? inTrip.map((m) => t('guide.monthDetail', { month: monthShort(m.month, lang), hi: m.maxC, lo: m.minC, rain: m.wetDays, mm: m.precipMm, light: m.daylightH ?? '—' })).join(lang === 'zh' ? '；' : '; ')
+      : t('guide.notRecorded')
+  const tips = guideTips(inTrip, null)
+  return (
+    <li className="text-sm text-ink">
+      <div>{t('handbook.cityClimateRow', { place: name, detail })}</div>
+      {tips.length > 0 && <div className="mt-0.5 text-[12px] text-ink-soft">{tips.map((tip) => tipText(tip).text).join(' ')}</div>}
+    </li>
   )
 }

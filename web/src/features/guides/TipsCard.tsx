@@ -12,6 +12,8 @@ import type { Tip, TipKind } from './tips'
 const ICON: Record<TipKind, LucideIcon> = {
   freezing: Snowflake,
   cold: ThermometerSnowflake,
+  cool: ThermometerSnowflake,
+  warm: ThermometerSun,
   hot: ThermometerSun,
   rainy: CloudRain,
   dark: Moon,
@@ -22,6 +24,8 @@ const ICON: Record<TipKind, LucideIcon> = {
 const CATEGORY: Record<TipKind, ChecklistCategory> = {
   freezing: 'packing',
   cold: 'packing',
+  cool: 'packing',
+  warm: 'packing',
   hot: 'packing',
   rainy: 'packing',
   dark: 'todo',

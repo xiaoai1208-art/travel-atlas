@@ -11,6 +11,7 @@ import { PageHeader } from '../components/ui/PageHeader'
 import { ErrorState, LoadingState } from '../components/ui/States'
 import { useCountries, useCountryMedia } from '../features/explore/queries'
 import { useCreateTrip, useTrip, useUpdateTrip } from '../features/trips/queries'
+import { celebrateFirstTrip } from '../lib/celebrate'
 import type { TripDetail, TripInput } from '../features/trips/types'
 import { useI18n } from '../i18n/I18nProvider'
 import type { MessageKey } from '../i18n/zh'
@@ -30,6 +31,7 @@ type Draft = {
   budget: string
   currency: string
   notes: string
+  status: 'planning' | 'ongoing' | 'completed'
 }
 
 type Errors = Partial<Record<keyof Draft, MessageKey>>
@@ -69,6 +71,7 @@ function TripForm({ initial }: { initial?: TripDetail }) {
     budget: initial?.budget !== null && initial?.budget !== undefined ? String(initial.budget) : '',
     currency: initial?.currency ?? 'MYR',
     notes: initial?.notes ?? '',
+    status: initial?.status ?? 'planning',
   }))
 
   const list = countries.data?.countries ?? []
@@ -110,9 +113,16 @@ function TripForm({ initial }: { initial?: TripDetail }) {
       budget: draft.budget.trim() ? Number(draft.budget) : null,
       currency: draft.currency,
       notes: draft.notes,
+      ...(initial ? { status: draft.status } : {}),
     }
     if (initial) update.mutate(input, { onSuccess: () => navigate(`/trips/${initial.id}`) })
-    else create.mutate(input, { onSuccess: (trip) => navigate(`/trips/${trip.id}`) })
+    else
+      create.mutate(input, {
+        onSuccess: (trip) => {
+          celebrateFirstTrip()
+          navigate(`/trips/${trip.id}`)
+        },
+      })
   }
 
   const busy = create.isPending || update.isPending
@@ -192,6 +202,16 @@ function TripForm({ initial }: { initial?: TripDetail }) {
             ))}
           </SelectField>
         </div>
+        {/* "Completed" counts the trip in the travel footprint even before its end date. */}
+        {initial && (
+          <SelectField label={t('trip.form.status')} hint={t('trip.form.statusHint')} value={draft.status} onChange={(e) => set('status', e.target.value as Draft['status'])}>
+            {(['planning', 'ongoing', 'completed'] as const).map((st) => (
+              <option key={st} value={st}>
+                {t(`trip.phase.${st}`)}
+              </option>
+            ))}
+          </SelectField>
+        )}
         <TextAreaField label={t('trip.form.notes')} value={draft.notes} onChange={(e) => set('notes', e.target.value)} wrapperClassName="sm:col-span-2" />
         {initial && <p className="text-xs text-muted sm:col-span-2">{t('trip.form.dateChangeHint')}</p>}
         {serverError && (

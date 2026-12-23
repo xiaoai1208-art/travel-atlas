@@ -121,3 +121,29 @@ test('a trip can cross borders: every country is kept, main one first', async ()
   db3.exec(backfill)
   assert.deepEqual(getTripDetail(db3, old.id).countryCodes, ['JP', 'KR'])
 })
+
+test('a day stays in time order: new timed activities, changed times and moves to another day (owner Vietnam test)', () => {
+  const db = testDb()
+  const t = createTrip(db, base)
+  const [d1, d2] = t.days
+  createActivity(db, t.id, d1.id, { title: '早上', startTime: '09:00' })
+  createActivity(db, t.id, d1.id, { title: 'note without time' })
+  createActivity(db, t.id, d1.id, { title: '晚餐', startTime: '18:30' })
+  // A stay checked in at 14:00 goes before dinner, not to the end.
+  const stay = createActivity(db, t.id, d1.id, { title: '住宿：Hotel', startTime: '14:00', nights: 3, info: '☎ +84 24 1234 5678' })
+  const titles = () => getTripDetail(db, t.id).days[0]!.activities.map((a) => a.title)
+  assert.deepEqual(titles(), ['早上', 'note without time', '住宿：Hotel', '晚餐'])
+  assert.equal(stay.nights, 3)
+  assert.equal(stay.info, '☎ +84 24 1234 5678')
+  assert.equal(stay.notes, '')
+  // A changed time moves the activity.
+  const first = getTripDetail(db, t.id).days[0]!.activities[0]!
+  updateActivity(db, t.id, first.id, { startTime: '20:00' })
+  assert.deepEqual(titles(), ['住宿：Hotel', '晚餐', '早上', 'note without time'], 'the untimed note follows the activity it was after')
+  // Moved to another day: it goes where its time puts it there.
+  createActivity(db, t.id, d2.id, { title: 'A', startTime: '10:00' })
+  createActivity(db, t.id, d2.id, { title: 'C', startTime: '16:00' })
+  const temple = createActivity(db, t.id, d1.id, { title: 'Temple', startTime: '13:00' })
+  moveActivity(db, t.id, temple.id, d2.id, 99)
+  assert.deepEqual(getTripDetail(db, t.id).days[1]!.activities.map((a) => a.title), ['A', 'Temple', 'C'])
+})

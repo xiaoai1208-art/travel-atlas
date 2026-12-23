@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { BookOpen, CalendarDays, Camera, ChevronRight, Earth, FileText, LogIn, MapPin, UserPlus, Users, Wallet, WandSparkles, Sparkles, Compass } from 'lucide-react'
 import { HeroSlides } from '../features/home/HeroSlides'
+import { BoardingPass } from '../features/home/BoardingPass'
 import { CountryCard } from '../features/explore/CountryCard'
 import { useCountries, useCountryMedia } from '../features/explore/queries'
 import { Container } from '../components/layout/Container'
@@ -155,6 +156,34 @@ function NextTrip() {
   const text = useLocalizedTripText(next?.name ?? '', next?.destinationName ?? '', countryParam(next))
   if (!next) return null
   const cd = tripCountdown(next)
+  // Not started yet: the trip as a boarding pass with the days to go and the usual weather there.
+  if (tripPhase(next) === 'planning')
+    return (
+      <Container className="-mt-10 relative z-10">
+        <BoardingPass
+          name={text.name}
+          destination={text.destination}
+          startDate={next.startDate}
+          endDate={next.endDate}
+          travellers={next.travellers}
+          latlng={next.latlng}
+          daysToGo={cd.n}
+          actions={
+            <>
+              <ButtonLink to={`/trips/${next.id}`} size="sm" icon={<ChevronRight className="size-4" />}>
+                {t('home.next.open')}
+              </ButtonLink>
+              <ButtonLink to={`/trips/${next.id}?tab=guide`} size="sm" variant="secondary" icon={<BookOpen className="size-4" />}>
+                {t('nav.guides')}
+              </ButtonLink>
+              <ButtonLink to={`/trips/${next.id}/handbook`} size="sm" variant="secondary" icon={<FileText className="size-4" />}>
+                {t('nav.handbook')}
+              </ButtonLink>
+            </>
+          }
+        />
+      </Container>
+    )
   return (
     <Container className="-mt-10 relative z-10">
       <Card className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">

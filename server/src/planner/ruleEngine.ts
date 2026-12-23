@@ -1,4 +1,4 @@
-import { classify, closesEarly, familyOf, isFullDay, isLateFriendly, isOuting, isShowVenue, isSummerPlace, isWater, isWild, servesFood, TYPE_RULES, USUAL_CLOSE_MIN } from './categories.js'
+import { classify, closedInWinter, closesEarly, familyOf, isChurch, isFullDay, isLateFriendly, isOuting, isShowVenue, isSummerPlace, isWater, isWild, notASight, servesFood, servesLocalFood, TYPE_RULES, USUAL_CLOSE_MIN } from './categories.js'
 
 const TYPE_WEIGHT_KEYS = TYPE_RULES
 import { isOpenDuring } from './openingHours.js'
@@ -265,6 +265,13 @@ export function orderDay(cs: Candidate[], start: [number, number], cost?: (a: Ca
   return path
 }
 
+/** Shops that sell food but are no place for lunch or dinner. */
+const SHOP_NAME = /super ?(market|shop|store)|mini ?mart|\bmart\b|grocery|wholesale|siêu thị|chợ đầu mối|chợ sỉ|批发|超市|便利店|生鲜/i
+/** A plain marketplace / market (Wikidata): fine for a lunch of stalls, but it is closed or empty by dinner. */
+const PLAIN_MARKET = new Set(['Q330284', 'Q37654'])
+export const notAMeal = (f: Pick<Candidate, 'name' | 'typeIds'>, meal: 'lunch' | 'dinner' = 'lunch') =>
+  SHOP_NAME.test(`${f.name.en ?? ''} ${f.name.zh ?? ''}`) || (meal === 'dinner' && f.typeIds.length > 0 && f.typeIds.every((t) => PLAIN_MARKET.has(t)))
+
 function mealSuggestion(
   food: Candidate[],
   anchor: [number, number] | null,
@@ -287,6 +294,8 @@ function mealSuggestion(
     // prefer places known to be open over places whose hours are unknown.
     const open = when ? isOpenDuring(f.openingHours, when.date, when.from, when.to, when.holiday) : null
     if (open === false) continue
+    // Shops are not meals: supermarkets, grocery / wholesale markets ("Kim Bien Market", "iVegan Supershop").
+    if (notAMeal(f, meal)) continue
     const local = f.typeIds.some((t) => LOCAL_FOOD.has(t))
     const branch = (f.typeIds.includes(RESTAURANT) && f.sitelinks === 0) || !!f.brand
     const s =
@@ -422,6 +431,9 @@ export function isHot(date: string, weather: Weather): boolean {
 export function hoursOk(c: Candidate, date: string | undefined, from: number, to: number, holiday = false): boolean {
   const known = date ? isOpenDuring(c.openingHours, date, from, to, holiday) : null
   if (known !== null) return known
+  // A public holiday (Christmas, New Year): museums, shops and places with office hours are often shut,
+  // so without recorded hours they are not planned that day.
+  if (holiday && (closesEarly(c) || familyOf(c) === 'museum' || familyOf(c) === 'shopping')) return false
   return !(closesEarly(c) && to > USUAL_CLOSE_MIN)
 }
 
@@ -706,13 +718,23 @@ function shapeEdges(input: PlanInput, rule: PaceRule, shells: Shell[], season: S
     let light = false
     let start = rule.start
     let end = rule.latestEnd
-    if (i === 0 && input.tripStart !== false && (input.arriveAt || edge === 'half')) {
+    if (i === 0 && input.tripStart !== false && input.flightDayFirst) {
+      // The day of the flight out: only the journey.
+      s.arrival = { kind: 'transfer', edge: 'arrive', mode: 'flight', fromName: input.origin ?? '', toName: input.destination.name, minutes: 0, km: 0, source: 'estimated', start: hhmm(ARRIVE_DEFAULT), end: hhmm(ARRIVE_DEFAULT), timeKnown: false, flightDay: true }
+      start = end
+      light = true
+    } else if (i === 0 && input.tripStart !== false && (input.arriveAt || edge === 'half')) {
       const at = input.arriveAt ? minutesOf(input.arriveAt) : ARRIVE_DEFAULT
       start = Math.max(start, at + ARRIVE_AFTER_MIN)
       s.arrival = { kind: 'transfer', edge: 'arrive', mode: 'flight', fromName: input.origin ?? '', toName: input.destination.name, minutes: ARRIVE_AFTER_MIN, km: 0, source: 'estimated', start: hhmm(at), end: hhmm(at + ARRIVE_AFTER_MIN), timeKnown: !!input.arriveAt }
       light = true
     }
-    if (i === n - 1 && input.tripEnd !== false && (input.leaveAt || edge === 'half')) {
+    if (i === n - 1 && input.tripEnd !== false && input.flightDayLast) {
+      // The day of the flight home: only the journey.
+      s.departure = { kind: 'transfer', edge: 'leave', mode: 'flight', fromName: input.destination.name, toName: input.origin ?? '', minutes: 0, km: 0, source: 'estimated', start: hhmm(LEAVE_DEFAULT), end: hhmm(LEAVE_DEFAULT), timeKnown: false, flightDay: true }
+      end = start
+      light = true
+    } else if (i === n - 1 && input.tripEnd !== false && (input.leaveAt || edge === 'half')) {
       const go = input.leaveAt ? minutesOf(input.leaveAt) : null
       const leaveCity = go !== null ? go - LEAVE_BEFORE_MIN : LEAVE_DEFAULT
       end = Math.min(end, leaveCity - rule.buffer)
@@ -740,6 +762,9 @@ function shapeEdges(input: PlanInput, rule: PaceRule, shells: Shell[], season: S
 }
 
 /** Places the plan may use: not on the traveller's "no" list, and no theatres unless they want a show. */
+const LOCAL_WORDS = /local|traditional|regional|特色|本地|当地|地道/i
+/** "便宜的本地特色": places to eat must serve the local food; with none, no restaurant is suggested. */
+export const wantsLocalFood = (input: Pick<PlanInput, 'preferences' | 'keywords'>) => input.preferences.includes('food') || LOCAL_WORDS.test(input.keywords.join(' '))
 const SHOW_WORDS = /show|musical|theat|kabuki|opera|concert|演出|看戏|歌舞伎|音乐剧|剧场|剧院|音乐会|话剧/i
 const PARK_WORDS = /theme park|amusement|disney|universal|legoland|lotte world|everland|乐园|游乐|迪士尼|环球影城/i
 const HIKE_WORDS = /hik|trek|mountain|national park|徒步|爬山|登山|国家公园|健行/i
@@ -751,9 +776,24 @@ export function usablePlaces(candidates: Candidate[], input: PlanInput, season: 
   const avoided = (c: Candidate) =>
     no.some((x) => x === c.id.toLowerCase() || [c.name.zh, c.name.en].some((n) => n && (n.toLowerCase() === x || (x.length >= 3 && n.toLowerCase().includes(x)))))
   const centre = input.destination.latlng
+  // A small city's list can be mostly churches: only the best-known few are usable at all.
+  const churchMax = 2 + Math.floor(datesBetween(input.startDate, input.endDate).length / 5)
+  const churchesKept = new Set(
+    candidates
+      .filter((c) => !c.mealOnly && isChurch(c))
+      .sort((a, b) => b.sitelinks - a.sitelinks || a.id.localeCompare(b.id))
+      .slice(0, churchMax)
+      .map((c) => c.id),
+  )
+  const wantsLocal = wantsLocalFood(input)
   return candidates.filter((c) => {
     if (avoided(c)) return false
-    if (c.mealOnly) return true
+    if (!c.mealOnly && isChurch(c) && !churchesKept.has(c.id)) return false
+    if (c.mealOnly) return !wantsLocal || servesLocalFood(c, input.destination.countryCode)
+    // Hotels and stations are not sights, however famous the building.
+    if (notASight(c)) return false
+    // Amusement parks and outdoor gardens are closed or under snow in winter (unless hours show them open).
+    if ((season.cold || season.dark) && closedInWinter(c)) return false
     const boosted = !!input.boostIds?.includes(c.id)
     if (!wantShows && !boosted && isShowVenue(c)) return false
     // Reachable as a day out from the city (a place the traveller asked for may be a little further).
@@ -891,11 +931,17 @@ export const ruleEngine: PlanningEngine = {
     const primary = (c: Candidate) => familyOf(c) ?? c.typeIds.find((t) => t in TYPE_WEIGHT_KEYS) ?? c.typeIds[0] ?? ''
     const typeCount = new Map<string, number>()
     const left = pool.filter((c) => !isFullDay(c))
+    // At most two churches and two palaces in a city (one more for each five / four days there).
+    const churchCap = 2 + Math.floor(dates.length / 5)
+    const palaceCap = 2 + Math.floor(dates.length / 4)
+    let churches = 0
     while (left.length && used < capacity) {
       let bi = -1
       let bv = -Infinity
       left.forEach((c, i) => {
         if (isOuting(c) && outings >= outingCap) return
+        if (isChurch(c) && churches >= churchCap) return
+        if (familyOf(c) === 'palace' && (typeCount.get('palace') ?? 0) >= palaceCap) return
         const v = score(c) * 0.8 ** (typeCount.get(primary(c)) ?? 0)
         if (v > bv && used + slots(c, rule.perDay) <= capacity) {
           bv = v
@@ -907,6 +953,7 @@ export const ruleEngine: PlanningEngine = {
       chosen.push(c!)
       used += slots(c!, rule.perDay)
       if (isOuting(c!)) outings++
+      if (isChurch(c!)) churches++
       typeCount.set(primary(c!), (typeCount.get(primary(c!)) ?? 0) + 1)
     }
     const groups = clusterize(chosen, Math.min(regular.length, chosen.length), rule.perDay, rule.perDay)
@@ -1057,7 +1104,10 @@ export const ruleEngine: PlanningEngine = {
   reschedule(input, candidates, plan, visitsByDay, travel) {
     const rule = PACE_RULES[input.pace]
     const byId = new Map(candidates.map((c) => [c.id, c]))
-    const food = candidates.filter((c) => c.mealOnly || c.categories.includes('food'))
+    // The same rule as when planning: with local food wanted, only places serving it (this step picks the
+    // meals the traveller finally sees).
+    const local = wantsLocalFood(input)
+    const food = candidates.filter((c) => (c.mealOnly || c.categories.includes('food')) && (!local || !c.mealOnly || servesLocalFood(c, input.destination.countryCode)))
     const usedFood = new Set<string>(visitsByDay.flat())
     const seen = new Set<string>()
     const days = plan.days.map((day, i) => {
@@ -1077,6 +1127,13 @@ export const ruleEngine: PlanningEngine = {
 }
 
 function finishDay(shell: Shell, visits: Candidate[], r: ScheduleResult, perDay: number): PlanDay {
+  // A day that is only the flight out or home holds just that journey.
+  const flight = shell.arrival?.flightDay ? shell.arrival : shell.departure?.flightDay ? shell.departure : null
+  if (flight) {
+    const out: PlanDay = { ...shell, items: [flight], totalKm: 0, warnings: [] }
+    for (const k of ['transfer', 'arrival', 'departure', 'bounds', 'free', 'holiday', 'hot', 'cold', 'climate'] as const) if (!out[k]) delete out[k]
+    return out
+  }
   const warnings = [...r.warnings]
   const kept = visits.filter((v) => !r.trimmed.includes(v))
   if (shell.rainy && kept.length > 0) {
@@ -1104,6 +1161,8 @@ function mealIds(day: PlanDay): string[] {
 }
 
 function forecastWarning(dates: string[], weather: Weather): PlanWarning[] {
+  // Could not fetch it: say that, not "beyond the 16-day range".
+  if (weather.failed) return ['forecast_failed']
   const covered = dates.filter((d) => weather.byDate[d]).length
   return covered === 0 ? ['forecast_none'] : covered < dates.length ? ['forecast_partial'] : []
 }

@@ -8,6 +8,8 @@ export type CityStop = {
   countryCode: string | null
   /** Nights / days the traveller wants there, when they said so. */
   days: number | null
+  /** State or province for a name shared by several cities ("Portland" in Maine, not Oregon). */
+  region?: string | null
 }
 
 /** What the assistant has understood about the trip so far. Every field may still be unknown. */
@@ -41,7 +43,47 @@ export type Brief = {
   edgeDays: 'half' | 'full' | null
   /** Places the traveller does not want to visit (as they named them). */
   avoidPlaces: string[]
+  /** The traveller asked for places to stay to be arranged too. */
+  stays?: boolean
+  /** Every country the traveller wants (ISO alpha-2), also when no city is named yet ("挪威、芬兰"). */
+  countries?: string[]
+  /** Months they mentioned without exact dates ("七八月" → [7, 8]). */
+  months?: number[]
+  /** What they want to do or see, in their words, with a kind the app can check (season, darkness…). */
+  experiences?: Experience[]
+  /** Who travels, when it shapes the picks ("适合年轻人" → "young"). */
+  audience?: 'young' | 'family' | 'seniors' | 'couple' | null
+  /** Whether the budget includes the international flights (null: not said). */
+  budgetIncludesFlights?: boolean | null
+  /** "12/20 是航班日": the day of the flight out — part of the trip, but no sightseeing. */
+  flightOutDate?: string | null
+  /** "1/3 是回国日": the day of the flight home — part of the trip, but no sightseeing. */
+  homeDate?: string | null
 }
+
+export const EXPERIENCE_KINDS = [
+  'aurora',
+  'whales',
+  'skiing',
+  'reindeer',
+  'husky',
+  'christmas',
+  'fishing',
+  'snow',
+  'hot_spring',
+  'fireworks',
+  'festival',
+  'beach',
+  'diving',
+  'hiking',
+  'nightlife',
+  'shopping',
+  'food',
+  'other',
+] as const
+export type ExperienceKind = (typeof EXPERIENCE_KINDS)[number]
+/** A must-do of the traveller: "观鲸" → {need: "观鲸", kind: "whales"}; `top` for "优先级第一". */
+export type Experience = { need: string; kind: ExperienceKind; top?: boolean }
 
 export const emptyBrief = (): Brief => ({
   countryCode: null,
@@ -92,14 +134,75 @@ export type PlanCardDay = {
   meals: string[]
   rainy: boolean
   /** Arriving from the previous city: "drive" with minutes (routed or estimated), or "flight" (no time guessed). */
-  transfer?: { from: string; to: string; mode: 'drive' | 'flight'; minutes: number; km: number } | null
+  transfer?: { from: string; to: string; mode: 'drive' | 'flight'; minutes: number; km: number; rail?: boolean } | null
+  /** The whole day is the flight out / home. */
+  flight?: 'out' | 'home'
   /** Hours between sunrise and sunset when shorter than 10 h, or a polar day / night. */
   daylight?: { hours: number } | 'polar_night' | 'midnight_sun' | null
+  /** Must-dos placed on this day, to book locally. */
+  extras?: string[]
+  /** Evening kept for the aurora. */
+  aurora?: boolean
+  /** A public holiday that day (many places closed). */
+  holiday?: boolean
 }
 
 export type Card =
   | { type: 'cities'; cities: CitySuggestion[]; dates: { start: string; end: string } | null }
   | { type: 'plan'; planId: string; title: string; days: PlanCardDay[]; warnings: string[] }
+  | CheckCard
+  | PlacesCard
+
+/** One base of the trip and the traveller's wishes it covers (the AI's choice, checked against real data). */
+export type CheckBase = { name: string; country: string | null; dates: { start: string; end: string } | null; nights: number; why: string; covers: string[] }
+
+/**
+ * The trip check shown above a plan: which wish is done where, what cannot be done and why, how the bases
+ * connect, and the time checks the app computed (dates, holidays, daylight, aurora darkness, flight time).
+ */
+export type CheckCard = {
+  type: 'check'
+  assumptions: string[]
+  bases: CheckBase[]
+  unmet: Array<{ need: string; why: string }>
+  route: Array<{ from: string; to: string; date: string; mode: 'drive' | 'flight'; km: number; minutes: number; holiday: string | null; long?: boolean; rail?: boolean }>
+  time: TimeNote[]
+  flex: { need: string; base: string; nights: number } | null
+  /** Typical cheap local dishes (AI general knowledge, to look for locally). */
+  food: Array<{ city: string; dishes: string[] }>
+  /** Season notes from general knowledge (whale season, fireworks dates…): approximate, to verify. */
+  season: Array<{ need: string; note: string }>
+}
+
+/** A time check the app computed from data (not the AI): kind + the numbers / names behind it. */
+export type TimeNote =
+  | { kind: 'date_past'; said: string; assumed: string }
+  | { kind: 'long_haul'; from: string; to: string; km: number; hours: number }
+  | { kind: 'holiday'; country: string; dates: string[]; names: string[] }
+  | { kind: 'transfer_holiday'; date: string; holiday: string }
+  | { kind: 'polar_night'; city: string; from: string; to: string }
+  | { kind: 'short_daylight'; city: string; hours: number }
+  | { kind: 'midnight_sun'; city: string }
+  | { kind: 'aurora'; city: string; chance: 'good' | 'sometimes' | 'rare'; dark: boolean; magLat: number }
+  | { kind: 'aurora_too_bright'; city: string }
+  | { kind: 'event_misplaced'; need: string; date: string; base: string }
+  | { kind: 'climate'; city: string; month: number; maxC: number; minC: number; wetDayShare: number; years: number[] }
+  /** The days left for sightseeing (without the flight days) are fewer than the traveller asked for. */
+  | { kind: 'days_short'; want: number; have: number; from: string; to: string }
+  /** The flight out and the flight home are days of their own, without sightseeing. */
+  | { kind: 'travel_days'; out: string | null; home: string | null }
+
+/** Real places (Wikidata) the AI picked for each city, with why and when; no plan yet. */
+export type PlacesCard = {
+  type: 'places'
+  cities: Array<{
+    name: string
+    climate: Array<{ month: number; maxC: number; minC: number; wetDayShare: number; years: number[] }>
+    picks: Array<{ id: string; name: string; why: string; when: string; indoor: boolean; latlng: [number, number]; wikidataId: string | null; near?: string[] }>
+    /** Seasonal events from general knowledge (name + rough dates), to verify. */
+    events: Array<{ name: string; when: string }>
+  }>
+}
 
 export type ChatMessage = {
   id: string
@@ -113,8 +216,25 @@ export type ChatMessage = {
   detail?: string
 }
 
-/** `askedLogistics`: the assistant has asked once where they fly from, flight times and pace (never twice). */
-export type ConversationState = { brief: Brief; planId: string | null; suggestions: CitySuggestion[]; askedLogistics?: boolean }
+/**
+ * `asked`: the follow-up questions already asked (each at most once; an unanswered one becomes an assumption).
+ * `shown`: real places already recommended (a follow-up goes one level deeper instead of repeating them).
+ * `askedLogistics`: older conversations (before `asked`).
+ */
+export type ConversationState = {
+  brief: Brief
+  planId: string | null
+  suggestions: CitySuggestion[]
+  askedLogistics?: boolean
+  asked?: FollowUp[]
+  shown?: string[]
+  /** A start date the app assumed (not said by the traveller). */
+  assumedStart?: string | null
+  /** Days of sightseeing the traveller asked for, kept when flight days are added ("各 7 天" = 14). */
+  wantDays?: number | null
+}
+
+export type FollowUp = 'year' | 'dates' | 'place' | 'flights_in_budget' | 'flights' | 'pace'
 
 export type Conversation = {
   id: string
@@ -128,8 +248,11 @@ export type Conversation = {
 /** What the model returns when it reads a new user message. */
 export type Understanding = {
   brief: Partial<Brief>
-  action: 'ask' | 'suggest_cities' | 'plan' | 'modify' | 'answer'
-  consider_cities?: string[]
+  action: 'ask' | 'suggest_cities' | 'recommend' | 'plan' | 'modify' | 'answer'
+  /** Cities that fit the wishes when none is named, with their country ({name, country}) or as plain names. */
+  consider_cities?: Array<string | Partial<CityStop> | { name?: string; country?: string }>
+  /** For "recommend" when the user asks to go deeper ("具体一点"). */
+  deeper?: boolean
   chosen_cities?: Array<string | Partial<CityStop>>
   modify?: {
     op: 'regenerate_day' | 'remove_place' | 'replan' | ''

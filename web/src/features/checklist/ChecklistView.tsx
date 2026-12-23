@@ -292,7 +292,13 @@ export function ChecklistTabCard({ tripId }: { tripId: string }) {
         <>
           <p className="mb-3 text-xs text-ink-soft">{t('checklist.progressShort', { done: q.data.filter((x) => x.done).length, total: q.data.length })}</p>
           {q.data.length === 0 ? (
-            <p className="text-sm text-ink-soft">{t('checklist.empty')}</p>
+            <div className="flex flex-wrap items-center gap-3">
+              <p className="text-sm text-ink-soft">{t('checklist.empty')}</p>
+              {/* The hint names this button: it has to be here too, not only on the full page. */}
+              <Button variant="secondary" size="sm" icon={<ListPlus className="size-4" />} loading={m.template.isPending} onClick={() => m.template.mutate({ lang, domestic: false })}>
+                {t('checklist.template')}
+              </Button>
+            </div>
           ) : (
             <ul className="space-y-2">
               {q.data.map((item) => (

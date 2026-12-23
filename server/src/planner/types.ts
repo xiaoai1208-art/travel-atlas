@@ -100,6 +100,9 @@ export type PlanInput = {
   arriveAt?: string | null
   leaveAt?: string | null
   edgeDays?: 'half' | 'full'
+  /** The first / last day of the trip is only the flight out / home ("12/20 是航班日"): no sightseeing. */
+  flightDayFirst?: boolean
+  flightDayLast?: boolean
   /** Where the traveller comes from ("Kuala Lumpur"), for the arrival / departure notes. */
   origin?: string | null
   /** Places the traveller does not want (Wikidata IDs or names, e.g. "Yasukuni Shrine"). */
@@ -111,8 +114,17 @@ export type PlanInput = {
   transit?: boolean
   /** Who asked for the plan: the AI assistant (it read the request, chose cities and days) or the planner form. */
   via?: 'assistant' | 'form'
+  /** The traveller asked for places to stay to be arranged ("住宿也帮我安排"). */
+  stays?: boolean
   /** Set by the service: public holidays in this city's country on the trip dates (date → name). */
   holidays?: Record<string, string>
+  /**
+   * Must-do experiences the assistant matched to a city (index into segments, 0 for a one-city trip):
+   * each gets a day there as a slot to book locally — no operator, time or price is made up.
+   */
+  extras?: Array<{ segment: number; need: string; kind: string }>
+  /** Cities (segment indices) where the aurora is wished for and the nights are dark: evenings kept for it. */
+  auroraSegments?: number[]
 }
 
 export type VisitItem = {
@@ -155,12 +167,25 @@ export type Transfer = {
   long?: boolean
   /** In a cold or dark season: winter roads, short days. */
   winter?: boolean
+  /**
+   * Whether both towns have a railway station (Wikidata, within a few km): true → a train may be an
+   * option; false → no train between them (Tromsø has no railway); absent → not checked.
+   */
+  rail?: boolean
 }
 /**
  * A journey on the plan. `edge`: 'arrive' = landing at the start of the trip, 'leave' = going home at the end
  * (times are the traveller's when known, otherwise a placeholder to adjust); without `edge`, between two cities.
  */
-export type TransferItem = Transfer & { kind: 'transfer'; start: string; end: string; edge?: 'arrive' | 'leave'; timeKnown?: boolean }
+export type TransferItem = Transfer & {
+  kind: 'transfer'
+  start: string
+  end: string
+  edge?: 'arrive' | 'leave'
+  timeKnown?: boolean
+  /** The whole day is the flight out / home (the traveller said so): nothing else is planned that day. */
+  flightDay?: boolean
+}
 export type PlanItem = VisitItem | MealItem | RestItem | TransferItem
 
 /** Sunrise / sunset in local time ("HH:MM"), or a polar day / night. */
@@ -211,9 +236,32 @@ export type PlanDay = {
    * Open-Meteo / ERA5), for packing. Not a forecast.
    */
   climate?: { minC: number; maxC: number; wetDayShare: number; years: number[] }
+  /** Must-do experiences placed on this day (see PlanInput.extras): to book locally. */
+  extras?: Array<{ need: string; kind: string }>
+  /** The evening is kept for the aurora (decide on the day from the forecast). */
+  aurora?: boolean
 }
 
-export type PlanWarning = 'forecast_partial' | 'forecast_none' | 'few_candidates' | 'no_candidates'
+export type PlanWarning = 'forecast_partial' | 'forecast_none' | 'forecast_failed' | 'few_candidates' | 'no_candidates'
+
+/**
+ * A place to stay near a city's centre, when the traveller asked for stays to be arranged: a real
+ * listing from OpenStreetMap (Geoapify), not booked, price not known.
+ */
+export type StaySuggestion = {
+  /** First day spent in the city (0-based), and nights there. */
+  dayIndex: number
+  nights: number
+  name: string
+  latlng: [number, number]
+  address: string | null
+  phone: string | null
+  website: string | null
+  stars: number | null
+  osmUrl: string | null
+  /** Other listings nearby, to compare. */
+  alternatives: Array<{ name: string; address: string | null; website: string | null }>
+}
 
 export type Plan = {
   engine: { id: string; version: number }
@@ -221,13 +269,22 @@ export type Plan = {
   warnings: PlanWarning[]
   /** Minutes reserved between stops for moving around — a planning margin, not a travel-time estimate. */
   bufferMin: number
+  /** Places to stay per city, only when asked for. */
+  stays?: StaySuggestion[]
 }
 
 /**
  * `climateMaxC`: average daily high on these dates in recent years (observations), used for days the
  * forecast does not reach yet — e.g. to keep midday indoors in a hot July.
  */
-export type Weather = { byDate: Record<string, DayWeather>; forecastUntil: string | null; utcOffsetSec?: number | null; climateMaxC?: number | null }
+export type Weather = {
+  byDate: Record<string, DayWeather>
+  forecastUntil: string | null
+  utcOffsetSec?: number | null
+  climateMaxC?: number | null
+  /** The forecast could not be fetched (not the same as dates beyond its 16 days). */
+  failed?: boolean
+}
 
 export interface PlanningEngine {
   readonly id: string

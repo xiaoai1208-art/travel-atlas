@@ -1,15 +1,33 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { TriangleExclamationPoint, Inbox, LoaderCircle, RotateCw } from 'lucide-react'
+import { TriangleExclamationPoint, Inbox, RotateCw } from 'lucide-react'
 import { Button } from './Button'
+import { Mascot, type MascotMood } from './Mascot'
 import { useT } from '../../i18n/I18nProvider'
 
-export function EmptyState({ icon, title, description, action }: { icon?: ReactNode; title: string; description?: string; action?: ReactNode }) {
+export function EmptyState({
+  icon,
+  mascot,
+  title,
+  description,
+  action,
+}: {
+  icon?: ReactNode
+  /** The suitcase instead of the icon — only on the trips list and the 404 page. */
+  mascot?: MascotMood
+  title: string
+  description?: string
+  action?: ReactNode
+}) {
   return (
     <div className="flex flex-col items-center px-6 py-10 text-center">
-      <span className="mb-3 inline-flex size-11 items-center justify-center rounded-full bg-sage-100 text-forest-700 [&>svg]:size-5">
-        {icon ?? <Inbox />}
-      </span>
+      {mascot ? (
+        <Mascot mood={mascot} size={64} className="mb-2 text-ink" />
+      ) : (
+        <span className="mb-3 inline-flex size-11 items-center justify-center rounded-full bg-sage-100 text-forest-700 [&>svg]:size-5">
+          {icon ?? <Inbox />}
+        </span>
+      )}
       <p className="text-[15px] font-medium text-ink">{title}</p>
       {description && <p className="mt-1 max-w-md text-sm text-ink-soft">{description}</p>}
       {action && <div className="mt-4">{action}</div>}
@@ -32,7 +50,7 @@ export function LoadingState({ label, slow = false }: { label?: string; slow?: b
   return (
     <div className="flex flex-col items-center justify-center gap-1.5 py-10 text-sm text-ink-soft" role="status" aria-live="polite">
       <span className="flex items-center gap-2">
-        <LoaderCircle className="size-4 animate-spin" aria-hidden />
+        <Mascot mood="walk" size={28} className="text-ink" />
         {label ?? t('state.loading')}
         {slow && secs >= 3 && <span className="text-muted tabular-nums">{t('state.seconds', { n: secs })}</span>}
       </span>

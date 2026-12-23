@@ -228,6 +228,12 @@
 html.dark .festive-ink {
   fill: #cfd8ea;
 }
+.festive-ink-stroke {
+  stroke: #2b3550;
+}
+html.dark .festive-ink-stroke {
+  stroke: #cfd8ea;
+}
 /* Ornaments that answer a click or a hover (the rest of the decoration never catches the pointer). */
 [data-poke] {
   pointer-events: auto;
@@ -357,14 +363,33 @@ html.dark .festive-ink {
 @keyframes festive-bob {
   0%,
   100% {
-    transform: translateY(0);
+    transform: translateY(0) rotate(-3deg);
   }
   50% {
-    transform: translateY(-2px);
+    transform: translateY(-2.5px) rotate(3deg);
   }
 }
 .festive-bob {
-  animation: festive-bob 3s ease-in-out infinite;
+  transform-origin: 50% 85%;
+  animation: festive-bob 3.2s ease-in-out infinite;
+}
+/* 中元 river lanterns floating along the water, one way, each at its own speed. */
+@keyframes festive-drift {
+  0% {
+    left: -4%;
+    opacity: 0;
+  }
+  8%,
+  90% {
+    opacity: 1;
+  }
+  100% {
+    left: calc(100% - 1.5rem);
+    opacity: 0;
+  }
+}
+.festive-drift {
+  animation: festive-drift 28s linear infinite;
 }
 @keyframes festive-steam {
   0% {
@@ -426,6 +451,299 @@ html.dark .festive-ink {
 }
 .festive-glow {
   animation: festive-glow 2s ease-in-out infinite;
+}
+/* 端午 little zongzi: walking legs and arms, a bob, sitting with legs forward, a hop when clicked. */
+.zz svg * {
+  transform-box: fill-box;
+}
+.zz-leg,
+.zz-arm {
+  transform-origin: 50% 0%;
+}
+.zz-body {
+  transition: transform 0.25s;
+}
+.zz[data-state="walk"] .zz-leg-l {
+  animation: zz-step 0.42s ease-in-out infinite alternate;
+}
+.zz[data-state="walk"] .zz-leg-r {
+  animation: zz-step 0.42s ease-in-out infinite alternate-reverse;
+}
+.zz[data-state="walk"] .zz-arm-l {
+  animation: zz-swing 0.42s ease-in-out infinite alternate-reverse;
+}
+.zz[data-state="walk"] .zz-arm-r {
+  animation: zz-swing 0.42s ease-in-out infinite alternate;
+}
+.zz[data-state="walk"] .zz-body {
+  animation: zz-bob 0.21s ease-in-out infinite alternate;
+}
+.zz[data-state="sit"] .zz-leg {
+  transform: translateY(-1px) rotate(-75deg);
+}
+.zz[data-state="sit"] .zz-body {
+  transform: translateY(3px);
+}
+.zz[data-state="sit"] .zz-arm-r {
+  transform: rotate(-20deg);
+}
+.zz[data-state="stand"] .zz-arm-r {
+  animation: zz-wave 0.5s ease-in-out infinite alternate;
+}
+.zz svg.festive-poke {
+  animation: zz-hop 0.5s ease-out !important;
+}
+@keyframes zz-step {
+  from {
+    transform: rotate(-24deg);
+  }
+  to {
+    transform: rotate(24deg);
+  }
+}
+@keyframes zz-swing {
+  from {
+    transform: rotate(-30deg);
+  }
+  to {
+    transform: rotate(30deg);
+  }
+}
+@keyframes zz-bob {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(-1px);
+  }
+}
+@keyframes zz-wave {
+  from {
+    transform: rotate(-60deg);
+  }
+  to {
+    transform: rotate(-120deg);
+  }
+}
+@keyframes zz-hop {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  40% {
+    transform: translateY(-12px);
+  }
+  70% {
+    transform: translateY(0) scaleY(0.88);
+  }
+}
+/* Frost glint, and the logo's hat (pompom swinging, a shake when the logo is hovered). */
+@keyframes festive-glint {
+  0%,
+  86%,
+  100% {
+    opacity: 0;
+    transform: scale(0.4);
+    box-shadow: 0 0 0 0 rgb(255 255 255 / 0);
+  }
+  92% {
+    opacity: 1;
+    transform: scale(1);
+    box-shadow:
+      0 0 4px 1px rgb(255 255 255 / 0.9),
+      0 0 0 0.5px #fff;
+  }
+}
+.festive-glint {
+  animation: festive-glint 6s ease-in-out infinite;
+}
+.logo-hat-pom {
+  transform-box: fill-box;
+  transform-origin: 0% 0%;
+  animation: logo-pom 2.4s ease-in-out infinite;
+}
+@keyframes logo-pom {
+  0%,
+  100% {
+    transform: rotate(-8deg);
+  }
+  50% {
+    transform: rotate(10deg);
+  }
+}
+.group\/logo:hover .logo-hat,
+a:hover .logo-hat {
+  animation: logo-hat-shake 0.6s ease-in-out;
+}
+.logo-hat {
+  transform-origin: 30% 90%;
+}
+@keyframes logo-hat-shake {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  25% {
+    transform: rotate(-12deg) translateY(-1px);
+  }
+  55% {
+    transform: rotate(8deg);
+  }
+  80% {
+    transform: rotate(-4deg);
+  }
+}
+/* Logo hats: a swinging lantern, a twitching rabbit ear, a spinning propeller. */
+.logo-hat-swing {
+  transform-origin: 50% 0%;
+  animation: festive-sway 3s ease-in-out infinite;
+}
+.logo-hat-ear {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: logo-ear 4s ease-in-out infinite;
+}
+@keyframes logo-ear {
+  0%,
+  80%,
+  100% {
+    transform: rotate(0deg);
+  }
+  86% {
+    transform: rotate(-14deg);
+  }
+  92% {
+    transform: rotate(4deg);
+  }
+}
+.logo-hat-propeller {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  animation: logo-propeller 0.6s linear infinite;
+}
+@keyframes logo-propeller {
+  from {
+    transform: scaleX(1);
+  }
+  50% {
+    transform: scaleX(-1);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+/* The suitcase mascot (empty lists, 404, loading only). */
+.mascot .mascot-body,
+.mascot .mascot-leg,
+.mascot .mascot-eyes,
+.mascot .mascot-map {
+  transform-box: fill-box;
+}
+.mascot-walk .mascot-body {
+  animation: mascot-bob 0.6s ease-in-out infinite alternate;
+}
+.mascot-walk .mascot-leg {
+  transform-origin: top center;
+  animation: mascot-step 0.6s ease-in-out infinite alternate;
+}
+.mascot-walk .mascot-leg-r {
+  animation-direction: alternate-reverse;
+}
+.mascot-idle .mascot-eyes,
+.mascot-lost .mascot-eyes {
+  transform-origin: center;
+  animation: mascot-blink 5s infinite;
+}
+.mascot-lost .mascot-body {
+  transform-origin: bottom center;
+  animation: mascot-look 4s ease-in-out infinite;
+}
+@keyframes mascot-bob {
+  to {
+    transform: translateY(-1.2px);
+  }
+}
+@keyframes mascot-step {
+  from {
+    transform: rotate(-14deg);
+  }
+  to {
+    transform: rotate(14deg);
+  }
+}
+@keyframes mascot-blink {
+  0%,
+  94%,
+  100% {
+    transform: scaleY(1);
+  }
+  97% {
+    transform: scaleY(0.1);
+  }
+}
+@keyframes mascot-look {
+  0%,
+  100% {
+    transform: rotate(0);
+  }
+  30% {
+    transform: rotate(-5deg);
+  }
+  65% {
+    transform: rotate(5deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mascot * {
+    animation: none !important;
+  }
+}
+/* Trip route: each leg's plane or train crosses once, then rests in the middle. */
+.route-hop {
+  animation: route-hop 1.4s ease-in-out both;
+}
+@keyframes route-hop {
+  from {
+    left: 0%;
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  to {
+    left: 50%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .route-hop {
+    animation: none;
+  }
+}
+/* AI planning: the paper plane glides along the dashed route, then starts again. */
+.progress-plane {
+  offset-path: path("M6 30 Q 130 -6 254 30");
+  offset-rotate: auto;
+  animation: progress-fly 3.6s ease-in-out infinite;
+}
+@keyframes progress-fly {
+  0% {
+    offset-distance: 0%;
+    opacity: 0;
+  }
+  10%,
+  88% {
+    opacity: 1;
+  }
+  100% {
+    offset-distance: 100%;
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .progress-plane {
+    animation: none;
+    offset-distance: 50%;
+  }
 }
 @keyframes festive-wave {
   to {

@@ -80,26 +80,37 @@ function ConversionPreview({ amount, from, to, date }: { amount: number | null; 
 
 export function ExpenseForm({
   tripCurrency,
+  localCurrency = null,
+  travelling = false,
+  payers = [],
   initial = null,
   busy,
   onSubmit,
   onCancel,
 }: {
   tripCurrency: string
+  /** The destination's currency: listed right after the trip's, and the default while travelling. */
+  localCurrency?: string | null
+  /** The trip is on now (today between its first and last day). */
+  travelling?: boolean
+  /** Names to pick the payer from (trip members, earlier payers). */
+  payers?: string[]
   initial?: Expense | null
   busy: boolean
   onSubmit: (input: ExpenseInput) => Promise<unknown>
   onCancel?: () => void
 }) {
   const { t, lang } = useI18n()
-  const [d, setD] = useState<Draft>(() => toDraft(initial, tripCurrency))
+  // While the trip is on, new expenses are usually in the local money.
+  const defaultCurrency = localCurrency && travelling ? localCurrency : tripCurrency
+  const [d, setD] = useState<Draft>(() => toDraft(initial, defaultCurrency))
   const [submitted, setSubmitted] = useState(false)
   const [serverError, setServerError] = useState<string | null>(null)
   const currencies = useFxCurrencies()
   const errors = errorsOf(d)
   const show = (k: keyof typeof errors) => (submitted && errors[k] ? t(errors[k]!) : undefined)
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((x) => ({ ...x, [k]: v }))
-  const codes = [...new Set([tripCurrency, ...(currencies.data ?? []).map((c) => c.code), d.currency])]
+  const codes = [...new Set([tripCurrency, ...(localCurrency ? [localCurrency] : []), d.currency, ...(currencies.data ?? []).map((c) => c.code)])]
   const names = new Map((currencies.data ?? []).map((c) => [c.code, c.name]))
 
   async function submit(e: FormEvent) {
@@ -120,7 +131,7 @@ export function ExpenseForm({
         notes: d.notes,
       })
       if (!initial) {
-        setD({ ...toDraft(null, tripCurrency), category: d.category, payer: d.payer, spentOn: d.spentOn, currency: d.currency })
+        setD({ ...toDraft(null, defaultCurrency), category: d.category, payer: d.payer, spentOn: d.spentOn, currency: d.currency })
         setSubmitted(false)
       }
     } catch (err) {
@@ -139,7 +150,14 @@ export function ExpenseForm({
             </option>
           ))}
         </SelectField>
-        <TextField label={t('budget.form.payer')} value={d.payer} onChange={(e) => set('payer', e.target.value)} maxLength={80} />
+        <TextField label={t('budget.form.payer')} value={d.payer} onChange={(e) => set('payer', e.target.value)} maxLength={80} list={payers.length ? `payers-${initial?.id ?? 'new'}` : undefined} hint={payers.length ? t('budget.form.payerHint') : undefined} />
+        {payers.length > 0 && (
+          <datalist id={`payers-${initial?.id ?? 'new'}`}>
+            {payers.map((p) => (
+              <option key={p} value={p} />
+            ))}
+          </datalist>
+        )}
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <TextField type="number" min={0} step="0.01" inputMode="decimal" label={t('budget.planned')} value={d.planned} onChange={(e) => set('planned', e.target.value)} error={show('planned')} placeholder="0" />

@@ -1,3 +1,4 @@
+import { RouteStrip } from '../features/trips/RouteStrip'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { ArrowLeft, BookOpen, CalendarRange, Compass, ExternalLink, Images, ListChecks, Pencil, Users } from 'lucide-react'
 import { useState } from 'react'
@@ -26,6 +27,7 @@ import { phaseLabel, tripPhase } from '../features/trips/phase'
 import { useTrip } from '../features/trips/queries'
 import { useBudget } from '../features/budget/queries'
 import { ClimateCard } from '../features/guides/ClimateCard'
+import { OtherCities } from '../features/guides/HandbookEssentials'
 import { EssentialsCard } from '../features/guides/EssentialsCard'
 import { TipsCard } from '../features/guides/TipsCard'
 import { useClimate, useTimeZone, useEssentials } from '../features/guides/queries'
@@ -151,6 +153,7 @@ function Overview({ trip }: { trip: TripDetail }) {
         />
         <StatTile label={t('trip.perPerson')} value={trip.budget !== null ? formatMoney(trip.budget / trip.travellers, trip.currency, lang) : '—'} />
       </div>
+      <RouteStrip trip={trip} />
       {trip.notes && (
         <div className="mt-4">
           <div className="mb-1 text-[11px] font-bold text-ink-soft">{t('trip.tab.notes')}</div>
@@ -202,6 +205,8 @@ function CountryGuide({ trip, code }: { trip: TripDetail; code: string }) {
       <div className="grid gap-5 lg:grid-cols-5">
         <div className="lg:col-span-3">
           <ClimateCard latlng={latlng} placeName={place} selected={months} />
+          {/* Multi-city trips: the other cities' weather in the same months (not just the first city's). */}
+          <OtherCities trip={trip} months={months} />
         </div>
         <div className="lg:col-span-2">
           <TipsCard tips={tips} monthsLabel={monthsLabel(months, lang)} tripId={trip.id} />

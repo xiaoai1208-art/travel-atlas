@@ -1,8 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { testDb } from './helpers.ts'
-import { createConversation, getConversation, mergeBrief, sendMessage } from '../src/assistant/service.ts'
+import { createConversation, getConversation, getProgress, mergeBrief, nextFollowUp, sendMessage } from '../src/assistant/service.ts'
 import { emptyBrief } from '../src/assistant/types.ts'
+import type { FollowUp } from '../src/assistant/types.ts'
 import { ProviderError } from '../src/lib/errors.ts'
 import type { AppContext } from '../src/context.ts'
 
@@ -45,18 +46,33 @@ test('an "ask" turn stores the brief and the reply; the key never appears in the
   const ctx = ctxWith((id, req) => {
     assert.equal(id, 'groq')
     sent = req.body
-    return completion({ brief: { countryCode: 'JP', days: 4, interests: ['food'], foodFocus: true }, action: 'ask', reply: '几号出发呢？' })
+    return completion({ brief: { days: 4, interests: ['food'], foodFocus: true }, action: 'ask', reply: '想去哪个国家？' })
   })
   const c = createConversation(ctx, 'zh')
   assert.equal(c.messages.length, 1)
-  const after = await sendMessage(ctx, c.id, '我想去日本玩4天，想吃特色美食', 'zh')
+  const after = await sendMessage(ctx, c.id, '我想出去玩4天，想吃特色美食', 'zh')
   assert.equal(after.messages.length, 3)
-  assert.equal(after.messages[2].text, '几号出发呢？')
-  assert.equal(after.state.brief.countryCode, 'JP')
+  assert.equal(after.messages[2].text, '想去哪个国家？')
+  assert.equal(after.state.brief.days, 4)
   assert.equal(after.state.brief.foodFocus, true)
-  assert.equal(after.title, '我想去日本玩4天，想吃特色美食')
+  assert.equal(after.title, '我想出去玩4天，想吃特色美食')
   assert.ok(!JSON.stringify(sent).includes('gsk_test'))
   assert.equal(getConversation(ctx, c.id).messages.length, 3)
+})
+
+test('progress is reported while a reply is being made and cleared once it is stored', async () => {
+  let id = ''
+  let seen: string | null = null
+  const ctx = ctxWith(() => {
+    seen = getProgress(id)?.stage ?? null
+    return completion({ brief: {}, action: 'ask', reply: '去哪里？' })
+  })
+  const c = createConversation(ctx, 'zh')
+  id = c.id
+  assert.equal(getProgress(id), null)
+  await sendMessage(ctx, c.id, '想去旅行', 'zh')
+  assert.equal(seen, 'understand')
+  assert.equal(getProgress(id), null)
 })
 
 test('rate limits and a missing key give clear messages instead of failing the request', async () => {
@@ -187,22 +203,25 @@ test('when planning fails, the reply does not also promise a plan', async () => 
   assert.doesNotMatch(text, /正在为您生成/)
 })
 
-test('before the first plan the assistant asks once about flights and pace, then never again', async () => {
-  let turn = 0
-  const ctx = ctxWith((id) => {
-    if (id !== 'groq') return []
-    turn++
-    return completion({
-      brief: { countryCode: 'JP', startDate: '2027-07-01', days: 3, cities: [{ name: 'Atlantis', country: 'JP', days: 3 }] },
-      action: 'plan',
-      reply: '好的',
-    })
-  })
+test('give first, ask later: one question after the results, never the same one twice', async () => {
+  // A destination is known but the model only asks: the app recommends instead of sending back questions.
+  const ctx = ctxWith((id) => (id === 'groq' ? completion({ brief: { countryCode: 'JP' }, action: 'ask', reply: '几月出发？待几天？从哪里出发？什么节奏？' }) : []))
   const c = createConversation(ctx, 'zh')
-  const first = await sendMessage(ctx, c.id, '2027年7月1日去东京玩3天', 'zh')
-  assert.match(first.messages.at(-1)!.text, /几点落地/)
-  assert.equal(first.state.askedLogistics, true)
-  const second = await sendMessage(ctx, c.id, '先排吧', 'zh')
-  assert.doesNotMatch(second.messages.at(-1)!.text, /几点落地/)
-  assert.ok(turn >= 2)
+  const first = await sendMessage(ctx, c.id, '日本有什么好玩的', 'zh')
+  assert.doesNotMatch(first.messages.at(-1)!.text, /什么节奏/)
+  assert.deepEqual(first.state.asked, ['dates'])
+  const second = await sendMessage(ctx, c.id, '你先推荐', 'zh')
+  assert.doesNotMatch(second.messages.at(-1)!.text, /哪天出发/)
+  // The order of questions after a plan, each asked once.
+  const b = mergeBrief(emptyBrief(), { countryCode: 'NO', budget: 12000, budgetBasis: 'per_person', startDate: '2027-12-20', days: 14 })
+  const asked = new Set<FollowUp>()
+  const seq: Array<FollowUp | null> = []
+  for (let i = 0; i < 4; i++) {
+    const k = nextFollowUp('plan', b, asked, { pastYear: i === 0, datesAssumed: false })
+    seq.push(k)
+    if (k) asked.add(k)
+  }
+  assert.deepEqual(seq, ['year', 'flights_in_budget', 'flights', 'pace'])
+  assert.equal(nextFollowUp('plan', b, asked, { pastYear: true, datesAssumed: true }), 'dates')
+  assert.equal(nextFollowUp('answer', emptyBrief(), new Set(), { pastYear: false, datesAssumed: false }), null)
 })

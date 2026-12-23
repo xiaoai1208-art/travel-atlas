@@ -9,6 +9,7 @@ import {
   Database,
   ExternalLink,
   Info,
+  BedDouble,
   ListChecks,
   Map as MapIcon,
   MapPin,
@@ -37,6 +38,7 @@ import { weatherKey } from '../features/explore/labels'
 import { iconFor } from '../features/explore/WeatherCard'
 import { categoryLabel, dayWarningLabel, paceLabel, planWarningLabel } from '../features/planner/labels'
 import { PlanChecks } from '../features/planner/PlanChecks'
+import { celebrate } from '../lib/celebrate'
 import { useApplyPlan, useDeletePlan, useEditPlan, usePlan, useRegenerateDay } from '../features/planner/queries'
 import { visitIds } from '../features/planner/types'
 import { cuisinesOf, readableHours } from '../features/places/poiLabels'
@@ -341,11 +343,17 @@ function DaySection({ view, day, index, edits }: { view: PlanView; day: PlanDay;
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 font-bold">
                       <Plane className="size-4 text-sage-500" aria-hidden />
-                      {item.edge === 'arrive' ? t('planner.plan.arriveTitle', { city: item.toName }) : t('planner.plan.leaveTitle', { city: item.fromName })}
+                      {item.flightDay
+                        ? t(item.edge === 'arrive' ? 'planner.plan.flightOutTitle' : 'planner.plan.flightHomeTitle', { city: item.edge === 'arrive' ? item.toName : item.fromName })
+                        : item.edge === 'arrive'
+                          ? t('planner.plan.arriveTitle', { city: item.toName })
+                          : t('planner.plan.leaveTitle', { city: item.fromName })}
                       {!item.timeKnown && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-warning">{t('planner.plan.provisional')}</span>}
                     </div>
                     <p className="mt-0.5 text-xs text-ink-soft">
-                      {item.edge === 'arrive'
+                      {item.flightDay
+                        ? t('planner.plan.flightDayNote')
+                        : item.edge === 'arrive'
                         ? t(item.timeKnown ? 'planner.plan.arriveKnown' : 'planner.plan.arriveUnknown', { time: item.start, ready: item.end })
                         : t(item.timeKnown ? 'planner.plan.leaveKnown' : 'planner.plan.leaveUnknown', { time: item.start, flight: item.end })}
                     </p>
@@ -363,7 +371,7 @@ function DaySection({ view, day, index, edits }: { view: PlanView; day: PlanDay;
                     </div>
                     <p className="mt-0.5 text-xs text-ink-soft">
                       {item.long
-                        ? t('planner.plan.transferLong', { km: item.km, h: formatNumber(Math.round(item.minutes / 6) / 10, lang, 1) }) +
+                        ? t(item.rail === true ? 'planner.plan.transferLongRail' : item.rail === false ? 'planner.plan.transferLongNoRail' : 'planner.plan.transferLong', { km: item.km, h: formatNumber(Math.round(item.minutes / 6) / 10, lang, 1) }) +
                           (item.winter ? ` ${t('planner.plan.winterNoDrive')}` : '')
                         : item.mode === 'flight'
                           ? t('planner.plan.transferFlight', { km: item.km })
@@ -484,7 +492,7 @@ function PlanBody({ view }: { view: PlanView }) {
                 icon={<Save className="size-4" />}
                 loading={apply.isPending}
                 disabled={edits.pending || plan.days.every((d) => d.items.length === 0)}
-                onClick={() => apply.mutate({ lang }, { onSuccess: (r) => navigate(`/trips/${r.tripId}`) })}
+                onClick={() => apply.mutate({ lang }, { onSuccess: (r) => { celebrate(); navigate(`/trips/${r.tripId}`) } })}
               >
                 {t('planner.plan.save')}
               </Button>
@@ -505,6 +513,23 @@ function PlanBody({ view }: { view: PlanView }) {
                 </li>
               ))}
             </ul>
+          )}
+          {view.plan.stays && view.plan.stays.length > 0 && (
+            <Card className="p-5">
+              <CardTitle icon={<BedDouble />}>{t('planner.stays.title')}</CardTitle>
+              <ul className="space-y-2 text-sm">
+                {view.plan.stays.map((st) => (
+                  <li key={st.dayIndex} className="rounded-xl border border-line px-3 py-2">
+                    <div className="font-bold text-ink">
+                      {t('planner.stays.row', { day: st.dayIndex + 1, nights: st.nights })} · {st.name}
+                    </div>
+                    {st.address && <div className="text-xs text-ink-soft">{st.address}</div>}
+                    {st.alternatives.length > 0 && <div className="mt-0.5 text-xs text-muted">{t('planner.stays.alternatives', { list: st.alternatives.map((a) => a.name).join(' · ') })}</div>}
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-2 text-[11px] text-muted">{t('planner.stays.note')}</p>
+            </Card>
           )}
           {view.checks && (
             <Card className="p-5">

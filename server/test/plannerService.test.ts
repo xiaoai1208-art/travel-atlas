@@ -63,7 +63,9 @@ test('save as trip creates an editable trip with honest provenance', () => {
   assert.equal(visit.durationProvenance, 'estimated')
   assert.equal(visit.costProvenance, 'unavailable')
   assert.equal(visit.sourceProvider, 'wikidata')
-  assert.match(visit.notes, /未核实/)
+  // The planner's caveats are app facts (read-only), apart from the traveller's own notes.
+  assert.match(visit.info, /未核实/)
+  assert.equal(visit.notes, '')
   assert.ok(acts.some((a) => a.title.startsWith('午餐')))
   assert.ok(acts.some((a) => a.title.startsWith('晚餐')))
   assert.equal(getPlan(db, 'p1').tripId, tripId)

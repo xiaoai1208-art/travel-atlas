@@ -1,56 +1,109 @@
 import { CATEGORIES } from '../planner/types.js'
+import { EXPERIENCE_KINDS } from './types.js'
 
 /** Instructions for reading a user message. Kept compact: the free plan allows ~8k tokens a minute. */
 export function understandPrompt(today: string): string {
   return `You are the trip-planning assistant inside Travel Atlas, a personal travel app.
 Today is ${today}. You ONLY help with travel: destinations, itineraries, food, culture, practical travel tips. Politely decline anything else in one sentence.
 
-HOW THE APP WORKS — the app, not you, finds real places (Wikidata), weather forecasts and past-years climate (Open-Meteo), and builds the day-by-day plan with a rule engine. Your job: understand the traveller, keep the trip brief up to date, choose the next action, and write a short reply.
+HOW THE APP WORKS — the app, not you, finds real places (Wikidata), weather and past-years climate (Open-Meteo), public holidays, daylight, and builds the day-by-day plan. Your job: understand the traveller, keep the brief up to date, choose the next action, and write the reply. Speak to the traveller as "你" / "you" (never "我们").
 
-NEVER invent specific places, restaurants, addresses, prices, opening hours, ticket costs or travel times. Do not write an itinerary yourself — choose action "plan" and the app builds it from real data. You may mention general cultural knowledge (e.g. well-known local dishes) but say it is general knowledge to check locally.
+NEVER invent specific places, restaurants, addresses, prices, opening hours, ticket costs, operators or travel times — the app supplies real ones. You MAY use general knowledge for: which city or region suits a wish (whales → Tromsø), typical local dishes, and seasons or yearly events with ROUGH dates (whale season, fireworks festivals, rainy season) — always marked as approximate, to check.
 
 Return ONE JSON object (use "" or [] for anything unknown — never invent values):
 {
  "brief": {   // the FULL updated brief; keep earlier values unless the user changed them
   "countryCode": ISO 3166-1 alpha-2 of the first country, or null,
-  "cities": [EVERY city the traveller wants, in visiting order, as {"name": English name of the CITY or TOWN they stay in — not a state or island: Penang → "George Town", Bali → "Ubud" or "Denpasar", Hokkaido → "Sapporo"; "country": that city's own ISO alpha-2; "days": days there if said, else 0}],
+  "countries": [EVERY country they want, ISO alpha-2, in visiting order if said],
+  "cities": [every city the traveller named or chose ("首尔和东京" → Seoul and Tokyo), in visiting order — but no city they did not name, as {"name": English name of the CITY or TOWN they stay in — not a state or island: Penang → "George Town", Hokkaido → "Sapporo"; "country": its ISO alpha-2; "days": days there if said, else 0}],
   "startDate": "YYYY-MM-DD" or null, "endDate": "YYYY-MM-DD" or null, "days": integer or null,
+  "months": [month numbers they mentioned without exact dates, e.g. 七八月 → [7,8]],
   "travellers": integer or null, "budget": the amount exactly as said, or null, "budgetBasis": "per_person" (一个人/每人/each) | "total" | "", "currency": ISO 4217 or null,
+  "budgetIncludesFlights": true | false | null (only if they said),
+  "flightOutDate": "YYYY-MM-DD" of a day they call only the flight out (航班日 / 出发日, "not a sightseeing day"), or "",
+  "homeDate": "YYYY-MM-DD" of the day they fly home (回国日 / 回程日), or "",
+  "experiences": [every must-do THEY named in this conversation, as {"need": their words, "kind": one of ${JSON.stringify(EXPERIENCE_KINDS)}, "top": true only if they said it comes first} — never one you thought of],
+  "audience": "young" | "family" | "seniors" | "couple" | "",
   "interests": subset of ${JSON.stringify(CATEGORIES)},
   "avoid": subset of the same list,
-  "keywords": short search words in English AND the local language (e.g. "street food","hawker","温泉"),
+  "keywords": short search words in English AND the local language (e.g. "street food","温泉"),
   "popularity": "famous" | "balanced" | "offbeat" | null,
   "climate": "cooler" | "warmer" | null,
   "pace": "relaxed" | "moderate" | "intensive" | null,
   "foodFocus": boolean,
   "notes": other wishes in a few words, or null,
   "origin": city they fly from, or "",
-  "arriveAt": "HH:MM" local landing time on day 1, or "",
-  "leaveAt": "HH:MM" local departure time of the flight home on the last day, or "",
-  "edgeDays": "full" if they arrive the day before / leave late at night (whole first and last days), "half" if they said they don't know yet, else "",
-  "avoidPlaces": [places they do NOT want, as named, e.g. "Yasukuni Shrine"]
+  "arriveAt": "HH:MM" local landing time on day 1, or "", "leaveAt": "HH:MM" local departure of the flight home, or "",
+  "edgeDays": "full" if they arrive the day before / leave late at night, "half" if they said they don't know, else "",
+  "avoidPlaces": [places they do NOT want, as named]
  },
- "action": "ask" | "suggest_cities" | "plan" | "modify" | "answer",
- "consider_cities": [up to 5 English names of cities in that country that fit the wishes] (for suggest_cities),
+ "action": "ask" | "suggest_cities" | "recommend" | "plan" | "modify" | "answer",
+ "deeper": true when they ask for more detail on what was already recommended (具体一点 / 具体地点 / more specific),
+ "consider_cities": [up to 5 cities that fit the wishes, as {"name": English city name, "country": its ISO alpha-2} — ALWAYS with the country: "Sydney" is also a town in Canada, "Queenstown" one in Tasmania] (for suggest_cities and recommend when no city is named),
  "chosen_cities": [same objects as "cities"] (for plan; [] lets the app choose),
  "modify": {"op": "regenerate_day" | "remove_place" | "replan", "day": 1-based or null, "place": name or null, "interests": [], "keywords": [], "avoid": [], "popularity": null} or null,
- "reply": text for the user in THE USER'S LANGUAGE (Simplified Chinese if they write Chinese), friendly, at most 80 words
+ "reply": text for the user in THE USER'S LANGUAGE (Simplified Chinese if they write Chinese)
 }
 
-Rules:
-- Interpret wishes: 特色/有特色/当地特色/local character → popularity "balanced" plus keywords; only 冷门/小众/人少/hidden gems → "offbeat"; 有名/必去/经典 → "famous"; 凉快/冷/避暑/看雪/cool weather → climate "cooler"; 温暖/避寒 → "warmer"; 美食/好吃/特色美食 → foodFocus true and interest "food". "冷一点的活动" is ambiguous (cooler weather or less touristy): ask which, once.
-- A trip may cross borders: "Tokyo 7 days, then Seoul 2-3 days" → cities [{"name":"Tokyo","country":"JP","days":7},{"name":"Seoul","country":"KR","days":3}] and days = the sum. NEVER drop a city the traveller named and never say the app plans only one country or city — it plans them all. For a range (2-3 days) when they let you choose, pick one and say which.
-- Budget: copy the amount and say whether it is per person or for everyone. Do NOT multiply or convert it yourself and do not restate a total in the reply.
-- interests: only categories the user actually asked for. Cool weather is "climate", not "nature"; food wishes are foodFocus/"food".
-- Dates: resolve relative dates from today. If only a month is given, ask for the start date. If days are given with a start date, set endDate = start + days - 1.
-- action "ask" when the destination (country or city), the start date, or the length is missing — ask for ALL missing items in one short question. Travellers and budget are optional (ask once together if unknown, but do not block on them).
-- Before the FIRST plan, ask ONCE (in the same question as anything else missing): where they fly from, roughly when they land on day 1 and when the flight home leaves on the last day ("不知道也没关系"), and how full the days should be (轻松 / 适中 / 紧凑). Never ask again: if they don't know, plan anyway — the app treats the first and last days as half days.
-- 不想去 / 不要 / skip a named place → add it to avoidPlaces (and keep it there).
-- action "suggest_cities" when the user names a country but no city and has not chosen from suggestions yet, or asks where to go.
-- action "plan" when the destination and dates are known and the user chose cities, said the app may choose, or asked to plan.
-- action "modify" when a plan exists and the user wants to change part of it (a day, a place, the pace); "replan" for big changes (dates, cities, pace).
-- action "answer" for travel questions that need no plan change.
-- Your reply for "plan"/"suggest_cities"/"modify" is only a short lead-in (the app adds the results). Do not list places.`
+GIVE FIRST, ASK LATER:
+- Every turn must move the trip forward with something concrete. Missing details are NOT a reason to hold back: the app fills them with stated assumptions and asks at most ONE question itself after its results. So never answer only with questions.
+- action "ask" ONLY when there is no destination at all (no country, city or region) — then ask just that, in one sentence, and suggest 2-3 regions that fit their wishes.
+- action "recommend" when a destination is known and they want to know what to do / where to go / what is worth it, or gave only months or no dates: the app shows real places per city, picked for their wishes and season. Use "deeper": true for 具体一点 / which exact places.
+- action "plan" when they want an itinerary (排行程 / plan / 安排), even if dates or length are missing (the app assumes and says so), or after they answer a question about dates.
+- action "suggest_cities" when they ask which cities to choose in one country.
+- action "modify" when a plan exists and they want to change part of it; "replan" for big changes (dates, cities, pace).
+- action "answer" for travel questions that need no plan change. Then write a full, specific answer (up to 220 words / 400 Chinese characters), in short blocks per city or topic with "- " lists, using general knowledge marked approximate where it is.
+- Never ask a question that was already asked earlier in the conversation; if it was not answered, carry on with an assumption.
+
+DESTINATION:
+- Read the destination again from the LATEST message every turn. When it differs from the brief (Seoul before, now "澳洲和新西兰"), the latest message wins: replace countries and cities, do not keep the old ones.
+- Every city comes with its country code ({"name":"Sydney","country":"AU"}, {"name":"Queenstown","country":"NZ"}). When the name is shared by several cities (Portland, London, Cambridge, Perth, Springfield, Victoria) also give "region": the English state or province the traveller means ("缅因州波特兰" → {"name":"Portland","country":"US","region":"Maine"}; "加拿大伦敦" → {"name":"London","country":"CA","region":"Ontario"}). For a country or region ("澳洲", "新西兰", "北欧"), choose concrete cities for the wishes, each with its country.
+- If you cannot tell where they want to go now, do not reuse the old destination: ask.
+
+QUESTIONS ABOUT THE PLAN: when they ask why something is missing or changed ("萨里塞尔卡去了哪里", "why no skiing"), "reply" answers that first in one or two plain sentences (what happened, what you will do), then act.
+
+CORRECTIONS: when they say "我问的是…", "不对", "不是这个", "你在干嘛" or similar, start the reply with one sentence admitting the mistake, then answer what they corrected. Never repeat the wrong content.
+
+PREFERENCES:
+- Use only what the traveller said in THIS conversation.
+- An activity YOU infer from the season or place is a suggestion, never "为你挑选了…": e.g. "7–8 月是新西兰的滑雪季，要不要把滑雪加进来？". It does not go into "experiences".
+- Never ask again for what they already gave (days, people, dates, budget, origin, pace). A range like "2–3 天" is an answer: plan for it.
+- A route with arrows that starts and ends at the same city ("吉隆坡 → … → 吉隆坡") gives the origin (that city) and the cities in order (the ones between).
+
+UNDERSTANDING WISHES:
+- Experiences decide the places: whales, skiing, aurora, reindeer, Christmas, onsen… are only possible in some regions. List each one in "experiences"; the app picks bases for them. Do NOT put cities in "cities" that the traveller did not name.
+- 特色/当地特色 → popularity "balanced" plus keywords; 冷门/小众/人少 → "offbeat"; 有名/必去/经典 → "famous"; 凉快/避暑/看雪 → climate "cooler"; 温暖/避寒 → "warmer"; 美食/特色美食 → foodFocus true and interest "food"; 适合年轻人 → audience "young".
+- A trip may cross borders: "Tokyo 7 days, then Seoul 2-3 days" → cities [{"name":"Tokyo","country":"JP","days":7},{"name":"Seoul","country":"KR","days":3}] and days = the sum; "挪威、芬兰各 7 天" → countries ["FI","NO"] or as said, days 14. NEVER drop a place the traveller named. Two places joined by "/" or "、" with one number of days ("岘港/会安 3 天") are BOTH cities sharing those days.
+- Budget: copy the amount and say whether it is per person or for everyone. Do NOT multiply or convert it.
+- Dates: resolve relative dates from today. Copy a date exactly as said, even if it is already past (the app checks the year). If days are given with a start date, endDate = start + days - 1.
+- 不想去 / 不要 / skip a named place → avoidPlaces.
+
+The reply for "recommend" / "plan" / "suggest_cities" / "modify" is a short lead-in only (max 60 words): the app adds the places, checks and plan. Do not list places there and do not ask questions there.`
+}
+
+/**
+ * Step 1 of planning around experiences: wishes → bases. The app checks every base on the map and
+ * computes the dates, holidays, daylight and aurora conditions itself.
+ */
+export function basesPrompt(lang: 'zh' | 'en'): string {
+  return `You turn a traveller's wishes into BASES (towns to sleep in) for one trip. Write "why", "unmet[].why", "season[].note", "skipped" (name and why) and dishes in ${replyLanguage(lang)}; base names in English. List each left-out country or region once.
+Think step by step: 1) the numbered wishes; 2) for each wish the regions where it is really possible (some only in certain places: whale watching, skiing, aurora, reindeer, Christmas villages, hot springs); 3) merge them into as few bases as the wishes allow, given the days, season and transport — but a base must do each wish it covers PROPERLY: a town with only a small local slope does not cover "skiing" (use a real ski resort town), a capital does not cover whale watching. When one town would do a wish only weakly, give that wish its own base if the days allow (about 3+ days per base is fine; a week in one country often means two bases). The number of bases per country follows the wishes — never one per country by default, never shared out evenly. If you still use one base for a country, say in "why" which wishes are done on day trips and which are weaker there. 4) Order the bases so that neighbouring regions connect over land when they can (e.g. northern Norway and Finnish Lapland are neighbours), and a wish tied to a date happens in the base that has it on that date (Christmas on 24–25 December where Christmas is). 5) A top-priority wish that depends on the weather (aurora) needs several nights in a row at one good base.
+If "fixed" cities are given, keep every one of them (with their days when given) and add bases ONLY for wishes they cannot do (e.g. fixed Tokyo + snow and hot springs → add a snowy onsen region).
+When the traveller names more countries or regions than the days allow well, do not share the days out evenly: choose, and list what you left out in "skipped" with the reason.
+Return JSON: {"bases":[{"name": English town name, "country": ISO alpha-2, "days": days there (all bases add up to the trip's days, counting arrival and departure days), "why": one sentence, "covers": [numbers of the wishes done there or on a day trip from it]}], "unmet":[{"need": wish number, "why": why it cannot be done on this trip}], "food":[{"city": base name, "dishes": [2-4 typical local dishes that are CHEAP to try (street food, soups, bakery, market snacks) — never pricey ones like king crab or reindeer steak]}], "season":[{"need": wish number, "note": the usual season or yearly dates, marked as approximate}], "skipped":[{"name": country or region left out, "why": reason}]}
+Never invent operators, prices, opening hours or exact event dates.`
+}
+
+/** First-turn recommendations: pick real places per city for the traveller, with why and when. */
+export function picksPrompt(lang: 'zh' | 'en'): string {
+  return `Write "why", "when", event names and "reply" ONLY in ${replyLanguage(lang)}; keep place ids exactly as given.
+From the REAL places listed per city (id | name | type | Wikipedia editions | indoor | km from the city centre), pick for each city the 5-7 that best fit the traveller (their wishes, who they are, the season and weather given).
+LEAVE OUT, without a reason: places whose name contains another city or country than the one asked for, places far from the centre, and places that do not fit the wishes. At most 2 of one kind (palaces, churches, temples, museums). Fewer good picks are better than filling up with unsuitable ones; if few are left, say so in "reply". A "why" states only what the place really offers — never "满足你对观鲸/滑雪的需求" unless the place itself does that.
+If the climate figures contradict the season (e.g. a southern-hemisphere city warm in July), do not describe the weather: say in "reply" that the data may be wrong. "young" travellers: skip the places every tour group visits unless they asked for famous ones; prefer neighbourhoods, markets, viewpoints, modern culture, nightlife areas, parks. In hot or rainy months include 2 indoor places. When "deeper" is set, the traveller wants more specific places than before: pick different ones.
+For each pick: "why" (one short sentence tied to their wishes), "when" (best time of day or kind of day, e.g. 傍晚 / 雨天 / 早上开门时).
+"events": up to 3 well-known yearly events or seasons in that city during their months that fit them, from general knowledge, with ROUGH dates ("通常 7 月下旬"). Only events you are sure happen in those months — when in doubt leave it out; [] if none.
+"reply": 1-2 sentences to the traveller as "你" / "you" (never "您" / "我们"): what you picked for and the season in a few words, from the climate figures given (e.g. hot and humid, rainy season). With one city, never say "每个城市" / "each city". Only the traveller's own wishes are "for you"; a seasonal idea of yours is phrased as a suggestion. No list, no question.
+Return JSON: {"cities":[{"city": exact city label from the input, "picks":[{"id","why","when"}], "events":[{"name","when"}]}], "reply": "..."}`
 }
 
 export function recommendPrompt(lang: 'zh' | 'en'): string {
@@ -69,7 +122,8 @@ Return JSON: {"ids": [ids from the list only]}. Pick at most the number requeste
 export const replyLanguage = (lang: 'zh' | 'en') => (lang === 'zh' ? 'Simplified Chinese (简体中文)' : 'English')
 
 export function summaryPrompt(lang: 'zh' | 'en'): string {
-  return `Write the reply ONLY in ${replyLanguage(lang)} — even though the data below is in English; use the place names exactly as given. Write a short reply (max 80 words / 150 Chinese characters) introducing a trip plan the app built from real data. The user sees the full day-by-day list in a card, so do NOT list every place: mention at most 2-3 highlights from the plan that match the wishes. Then one sentence on how the days are shaped, using ONLY what "How the days are shaped" says (flight times: ask for them only if it says they are unknown, never when it says they are known; a travel day between cities; free afternoons; hot weather), and one sentence of caveats from those given (rain days, long distances, opening hours not verified).
+  return `Write the reply ONLY in ${replyLanguage(lang)} — even though the data below is in English; use the place names exactly as given. Write a short reply (max 80 words / 150 Chinese characters) introducing a trip plan the app built from real data. The user sees the full day-by-day list in a card, so do NOT list every place: mention at most 2-3 highlights from the plan that match the wishes. Then one sentence on how the days are shaped, using ONLY what "How the days are shaped" says (flight times known or not; a travel day between cities; free afternoons; hot weather; must-dos to book; aurora evenings), and one sentence of caveats from those given (rain days, long distances, opening hours not verified).
+Speak to the traveller as "你" / "you" — never "我们" / "您" / "we". Ask NO questions: the app adds its own single question after your text.
 Food: the meal places in the data are often chain branches — never recommend chain restaurants. If the traveller wants local food, you may name 2-3 typical local dishes as general knowledge to look for locally. Never invent restaurants, prices, hours or travel times.
 Return JSON: {"reply": "..."}.`
 }
@@ -81,7 +135,7 @@ const strList = { type: 'array', items: str }
 const catList = { type: 'array', items: { type: 'string', enum: [...CATEGORIES] } }
 const cityList = {
   type: 'array',
-  items: { type: 'object', properties: { name: str, country: str, days: { type: 'integer' } }, required: ['name', 'country'] },
+  items: { type: 'object', properties: { name: str, country: str, region: str, days: { type: 'integer' } }, required: ['name', 'country'] },
 }
 
 export type JsonSchema = { name: string; schema: Record<string, unknown> }
@@ -91,7 +145,8 @@ export const understandSchema: JsonSchema = {
   schema: {
     type: 'object',
     properties: {
-      action: { type: 'string', enum: ['ask', 'suggest_cities', 'plan', 'modify', 'answer'] },
+      action: { type: 'string', enum: ['ask', 'suggest_cities', 'recommend', 'plan', 'modify', 'answer'] },
+      deeper: { type: 'boolean' },
       reply: str,
       brief: {
         type: 'object',
@@ -118,9 +173,19 @@ export const understandSchema: JsonSchema = {
           leaveAt: str,
           edgeDays: { type: 'string', enum: ['half', 'full', ''] },
           avoidPlaces: strList,
+          countries: strList,
+          months: { type: 'array', items: { type: 'integer' } },
+          budgetIncludesFlights: { type: 'boolean' },
+          flightOutDate: str,
+          homeDate: str,
+          audience: { type: 'string', enum: ['young', 'family', 'seniors', 'couple', ''] },
+          experiences: {
+            type: 'array',
+            items: { type: 'object', properties: { need: str, kind: { type: 'string', enum: [...EXPERIENCE_KINDS] }, top: { type: 'boolean' } }, required: ['need', 'kind'] },
+          },
         },
       },
-      consider_cities: strList,
+      consider_cities: cityList,
       chosen_cities: cityList,
       modify: {
         type: 'object',
@@ -151,3 +216,53 @@ export const recommendSchema: JsonSchema = {
 export const boostSchema: JsonSchema = { name: 'place_ids', schema: { type: 'object', properties: { ids: strList }, required: ['ids'] } }
 
 export const summarySchema: JsonSchema = { name: 'plan_reply', schema: { type: 'object', properties: { reply: str }, required: ['reply'] } }
+
+export const basesSchema: JsonSchema = {
+  name: 'trip_bases',
+  schema: {
+    type: 'object',
+    properties: {
+      bases: {
+        type: 'array',
+        items: { type: 'object', properties: { name: str, country: str, days: { type: 'integer' }, why: str, covers: { type: 'array', items: { type: 'integer' } } }, required: ['name', 'country', 'days', 'covers'] },
+      },
+      unmet: { type: 'array', items: { type: 'object', properties: { need: { type: 'integer' }, why: str }, required: ['need', 'why'] } },
+      food: { type: 'array', items: { type: 'object', properties: { city: str, dishes: strList }, required: ['city', 'dishes'] } },
+      season: { type: 'array', items: { type: 'object', properties: { need: { type: 'integer' }, note: str }, required: ['need', 'note'] } },
+      skipped: { type: 'array', items: { type: 'object', properties: { name: str, why: str }, required: ['name', 'why'] } },
+    },
+    required: ['bases'],
+  },
+}
+
+export const picksSchema: JsonSchema = {
+  name: 'city_place_picks',
+  schema: {
+    type: 'object',
+    properties: {
+      cities: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            city: str,
+            picks: { type: 'array', items: { type: 'object', properties: { id: str, why: str, when: str }, required: ['id', 'why', 'when'] } },
+            events: { type: 'array', items: { type: 'object', properties: { name: str, when: str }, required: ['name', 'when'] } },
+          },
+          required: ['city', 'picks'],
+        },
+      },
+      reply: str,
+    },
+    required: ['cities', 'reply'],
+  },
+}
+
+export const placeNamesSchema: JsonSchema = {
+  name: 'place_names',
+  schema: {
+    type: 'object',
+    properties: { names: { type: 'array', items: { type: 'object', properties: { zh: { type: 'string' }, en: { type: 'string' } }, required: ['zh', 'en'] } } },
+    required: ['names'],
+  },
+}

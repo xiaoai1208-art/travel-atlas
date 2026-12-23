@@ -23,7 +23,7 @@ const OTHER_CITY_KM = 60
 
 const isStay = (a: Activity) => a.title.startsWith('住宿：') || a.title.startsWith('Stay:')
 /** "Fly / drive to the next city" entries: no place of their own, they end the day's chain of stops. */
-const isTransfer = (a: Activity) => !a.latlng && (a.transportMode === 'flight' || a.transportMode === 'drive' || a.transportMode === 'other')
+const isTransfer = (a: Activity) => !a.latlng && !!a.transportMode && a.transportMode !== 'walk' && a.transportMode !== 'bike'
 const nameOf = (a: Activity) => (a.placeName && !isStay(a) ? a.placeName : a.title.replace(/^(住宿：|Stay: )/, ''))
 const addMin = (hhmm: string, min: number) => {
   const t = Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5)) + min

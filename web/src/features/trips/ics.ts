@@ -24,10 +24,11 @@ function fold(line: string): string {
 
 /**
  * The trip as an .ics calendar: one all-day event for the trip and one event per activity that has a
- * start time (local "floating" time, so it shows at that hour wherever the phone is). Activities without
- * a duration get one hour, marked as an assumption in the description.
+ * start time. Times carry the destination's time zone (TZID, e.g. Asia/Ho_Chi_Minh) when it is known,
+ * so a phone left on home time still shows them right; otherwise they are "floating" local times.
+ * Activities without a duration get one hour, marked as an assumption in the description.
  */
-export function tripToIcs(trip: TripDetail, text: { assumedHour: string; source: string }): string {
+export function tripToIcs(trip: TripDetail, text: { assumedHour: string; source: string }, zoneOfDay: (dayIndex: number) => string | null = () => null): string {
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Travel Atlas//Trip export//EN', 'CALSCALE:GREGORIAN', `X-WR-CALNAME:${esc(trip.name)}`]
   lines.push(
@@ -49,13 +50,14 @@ export function tripToIcs(trip: TripDetail, text: { assumedHour: string; source:
       const start = new Date(Date.UTC(y, mo - 1, dd, h, m)) // UTC used only as a calendar; written without "Z" (floating time)
       const end = new Date(start.getTime() + dur * 60_000)
       const fmt = (d: Date) => d.toISOString().replace(/[-:]/g, '').slice(0, 15)
-      const desc = [a.description, a.notes, a.durationMin ? '' : text.assumedHour, a.sourceUrl ? `${text.source}: ${a.sourceUrl}` : ''].filter(Boolean).join('\n')
+      const zone = zoneOfDay(day.dayIndex)
+      const desc = [a.description, a.info, a.notes, a.durationMin ? '' : text.assumedHour, a.sourceUrl ? `${text.source}: ${a.sourceUrl}` : ''].filter(Boolean).join('\n')
       lines.push(
         'BEGIN:VEVENT',
         `UID:${a.id}@travel-atlas`,
         `DTSTAMP:${stamp}`,
-        `DTSTART:${fmt(start)}`,
-        `DTEND:${fmt(end)}`,
+        zone ? `DTSTART;TZID=${zone}:${fmt(start)}` : `DTSTART:${fmt(start)}`,
+        zone ? `DTEND;TZID=${zone}:${fmt(end)}` : `DTEND:${fmt(end)}`,
         `SUMMARY:${esc(a.title)}`,
         ...(a.placeName || a.address ? [`LOCATION:${esc([a.placeName, a.address].filter(Boolean).join(', '))}`] : []),
         ...(a.latlng ? [`GEO:${a.latlng[0].toFixed(6)};${a.latlng[1].toFixed(6)}`] : []),

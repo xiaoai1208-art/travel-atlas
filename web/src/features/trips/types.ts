@@ -45,6 +45,10 @@ export type Activity = {
   costCurrency: string | null
   costProvenance: Provenance
   notes: string
+  /** What the app wrote (opening hours, phone, travel time): read-only, apart from the traveller's notes. */
+  info: string
+  /** Stays only: nights from this day (check-out that many days later). */
+  nights: number | null
   sourceProvider: string | null
   sourceUrl: string | null
   externalId: string | null
@@ -68,6 +72,7 @@ export type TripInput = {
   budget: number | null
   currency: string
   notes?: string
+  status?: 'planning' | 'ongoing' | 'completed'
 }
 
 export type ActivityInput = Partial<Omit<Activity, 'id' | 'dayId' | 'position' | 'createdAt' | 'updatedAt'>> & { title?: string }

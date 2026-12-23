@@ -201,6 +201,15 @@ export function localizeTitle(title: string, lang: Lang, place?: string | null):
   if (meal) return `${MEAL[meal[1]][lang]}${meal[2] ? ` · ${place ?? meal[2]}` : ''}`
   const stay = /^(?:住宿：|Stay: )(.+)$/.exec(title)
   if (stay) return lang === 'zh' ? `住宿：${place ?? stay[1]}` : `Stay: ${place ?? stay[1]}`
+  // The planner's first / last day entries ("航班落地，前往河内（暂定：…）" ↔ "Land and head into Hanoi (provisional …)").
+  const prov = /(（暂定：等确认航班时间）| \(provisional — pending flight times\))$/.exec(title)
+  const core = prov ? title.slice(0, -prov[1].length) : title
+  const provText = prov ? (lang === 'zh' ? '（暂定：等确认航班时间）' : ' (provisional — pending flight times)') : ''
+  const land = /^(?:航班落地，前往|Land and head into |抵达|Arrive in )(.+)$/.exec(core)
+  if (land) return (lang === 'zh' ? `航班落地，前往${land[1]}` : `Land and head into ${land[1]}`) + provText
+  const leave = /^(?:离开(.+)，前往机场|Leave (.+) for the airport)$/.exec(core)
+  if (leave) return (lang === 'zh' ? `离开${leave[1] ?? leave[2]}，前往机场` : `Leave ${leave[1] ?? leave[2]} for the airport`) + provText
+  if (title === '自由活动' || title === 'Free time') return lang === 'zh' ? '自由活动' : 'Free time'
   const to = /^(?:前往|To )(.+)$/.exec(title)
   if (to) return lang === 'zh' ? `前往${to[1]}` : `To ${to[1]}`
   const inside = /^(.+?)(（在园区内用午餐）| \(lunch inside the venue\))$/.exec(title)

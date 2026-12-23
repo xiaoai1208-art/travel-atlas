@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router'
 import { Link } from 'react-router'
-import { Bot, CalendarDays, CloudRain, LoaderCircle, MapPin, MessageSquarePlus, Send, Sparkles, Thermometer, Trash2 } from 'lucide-react'
+import { Bot, CalendarDays, CloudRain, MapPin, MessageSquarePlus, Send, Sparkles, Thermometer, Trash2 } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { Flag } from '../../components/ui/Flag'
@@ -13,6 +13,7 @@ import { useConversation, useConversations, useCreateConversation, useDeleteConv
 import type { Card, ChatMessage, Conversation } from './types'
 import { CheckCard, PlacesCard } from './TripCheckCards'
 import { FestiveBox, FestiveInput } from './FestiveDecor'
+import { PlanningProgress, useProgress, useSeconds } from './PlanningProgress'
 
 const STORE_KEY = 'travel-atlas.assistant.conversation'
 
@@ -101,11 +102,24 @@ function PlanCard({ card }: { card: Extract<Card, { type: 'plan' }> }) {
             {d.transfer && (
               <div className="text-[11px] font-bold text-forest-700">
                 {d.transfer.mode === 'flight'
-                  ? t('assistant.transferFlight', { from: d.transfer.from, to: d.transfer.to, km: d.transfer.km })
+                  ? t(d.transfer.rail ? 'assistant.transferFlightRail' : 'assistant.transferFlight', { from: d.transfer.from, to: d.transfer.to, km: d.transfer.km })
                   : t('assistant.transferDrive', { from: d.transfer.from, to: d.transfer.to, h: Math.round(d.transfer.minutes / 6) / 10 })}
               </div>
             )}
-            <div className="text-ink-soft">{d.places.length ? d.places.join(' → ') : t('assistant.emptyDay')}</div>
+            {/* A day without places says what the day is: the flight, the move to the next city, or free time. */}
+            <div className="text-ink-soft">
+              {d.flight
+                ? t(d.flight === 'out' ? 'assistant.flightOutDay' : 'assistant.flightHomeDay')
+                : d.places.length
+                  ? d.places.join(' → ')
+                  : d.transfer
+                    ? t('assistant.moveDay', { to: d.transfer.to })
+                    : d.extras?.length
+                      ? t('assistant.extrasDay', { what: d.extras.join(lang === 'zh' ? '、' : ', ') })
+                      : d.holiday
+                        ? t('assistant.holidayDay')
+                        : t('assistant.emptyDay')}
+            </div>
             {d.meals.length > 0 && <div className="text-[11px] text-muted">{t('assistant.meals', { names: d.meals.join(lang === 'zh' ? '、' : ', ') })}</div>}
             {d.extras && d.extras.length > 0 && <div className="text-[11px] font-bold text-forest-700">{t('assistant.extras', { names: d.extras.join(lang === 'zh' ? '、' : ', ') })}</div>}
             {d.aurora && <div className="text-[11px] text-forest-700">{t('assistant.auroraEvening')}</div>}
@@ -262,7 +276,7 @@ export function AssistantChat({ model, provider }: { model: string; provider: st
         {pending && (
           <>
             <Message m={{ id: 'pending', role: 'user', text: pending, createdAt: '' }} busy onPick={() => {}} />
-            <Thinking />
+            <Thinking conversationId={send.variables?.id ?? activeId} />
           </>
         )}
         {!pending && send.error && (
@@ -335,20 +349,12 @@ export function AssistantChat({ model, provider }: { model: string; provider: st
 }
 
 /** "Thinking…" with the time so far, and what to expect when it takes long (multi-city trips take minutes). */
-function Thinking() {
-  const { t } = useI18n()
-  const [sec, setSec] = useState(0)
-  useEffect(() => {
-    const id = setInterval(() => setSec((x) => x + 1), 1000)
-    return () => clearInterval(id)
-  }, [])
-  const mm = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`
+function Thinking({ conversationId }: { conversationId: string | null }) {
+  const seconds = useSeconds()
+  const progress = useProgress(conversationId, true)
   return (
-    <div className="pl-9 text-xs text-ink-soft" role="status">
-      <div className="flex items-center gap-2">
-        <LoaderCircle className="size-4 animate-spin text-sage-500" aria-hidden /> {t('assistant.thinking')} <span className="tabular-nums text-muted">{mm}</span>
-      </div>
-      {sec >= 45 && <p className="mt-1 text-muted">{t('assistant.thinkingLong')}</p>}
+    <div className="pl-9 text-xs text-ink-soft">
+      <PlanningProgress progress={progress.data ?? null} seconds={seconds} />
     </div>
   )
 }

@@ -13,6 +13,9 @@ import { CategoryDonut } from './CategoryDonut'
 import { ExpenseForm } from './ExpenseForm'
 import { expenseCategoryColor, expenseCategoryLabel } from './labels'
 import { convert, useAddExpense, useBudget, useDeleteExpense, useReconvert, useUpdateExpense } from './queries'
+import { useTrip } from '../trips/queries'
+import { useTripMembers } from '../trips/members'
+import { useCountry } from '../explore/queries'
 import { EXPENSE_CATEGORIES } from './types'
 import type { BudgetSummary, Expense, ExpenseCategory, FxResult } from './types'
 
@@ -121,6 +124,19 @@ function ByPayer({ s }: { s: BudgetSummary }) {
         <p className="text-ink-soft">{t('budget.noPayers')}</p>
       )}
       {s.sharedTotal > 0 && <p className="text-ink-soft">{t('budget.sharedTotal', { total: m(s.sharedTotal), each: m(s.sharedTotal / s.travellers), n: s.travellers })}</p>}
+      {s.settlement && s.settlement.transfers.length > 0 && (
+        <div className="rounded-xl bg-sage-50 px-3 py-2">
+          <div className="font-bold text-forest-700">{t('budget.settleTitle')}</div>
+          <ul className="mt-1 space-y-0.5">
+            {s.settlement.transfers.map((x, i) => (
+              <li key={i} className="text-ink">
+                {t('budget.settleLine', { from: x.from.startsWith('#') ? t('budget.otherTraveller', { n: x.from.slice(1) }) : x.from, to: x.to, amount: m(x.amount) })}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1 text-[11px] text-ink-soft">{t('budget.settleHint', { share: m(s.settlement.share), n: s.settlement.people.length + s.settlement.unnamed })}</p>
+        </div>
+      )}
     </div>
   )
 }
@@ -161,19 +177,25 @@ function ExpenseRow({ e, s, onEdit, onDelete }: { e: Expense; s: BudgetSummary; 
         </div>
         {e.currency !== s.currency && e.converted === 'rate' && <div className="text-[11px] text-muted">≈ {trip(e.actualInTrip ?? e.plannedInTrip)}</div>}
       </div>
-      <div className="flex gap-1">
-        <IconButton label={t('action.edit')} onClick={onEdit}>
-          <Pencil className="size-4" />
-        </IconButton>
-        <IconButton label={t('action.delete')} tone="danger" onClick={onDelete}>
-          <Trash2 className="size-4" />
-        </IconButton>
-      </div>
+      {e.fromItinerary ? (
+        <span className="self-center rounded-full bg-sage-100 px-2 py-0.5 text-[10px] font-bold text-forest-700" title={t('budget.fromItineraryHint')}>
+          {t('budget.fromItinerary')}
+        </span>
+      ) : (
+        <div className="flex gap-1">
+          <IconButton label={t('action.edit')} onClick={onEdit}>
+            <Pencil className="size-4" />
+          </IconButton>
+          <IconButton label={t('action.delete')} tone="danger" onClick={onDelete}>
+            <Trash2 className="size-4" />
+          </IconButton>
+        </div>
+      )}
     </li>
   )
 }
 
-function History_({ s, tripId }: { s: BudgetSummary; tripId: string }) {
+function History_({ s, tripId, local, payers }: { s: BudgetSummary; tripId: string; local: string | null; payers: string[] }) {
   const { t } = useI18n()
   const [filter, setFilter] = useState<ExpenseCategory | ''>('')
   const [editing, setEditing] = useState<string | null>(null)
@@ -207,6 +229,8 @@ function History_({ s, tripId }: { s: BudgetSummary; tripId: string }) {
               <li key={e.id} className="py-3">
                 <ExpenseForm
                   tripCurrency={s.currency}
+                  localCurrency={local}
+                  payers={payers}
                   initial={e}
                   busy={update.isPending}
                   onCancel={() => setEditing(null)}
@@ -236,10 +260,11 @@ function History_({ s, tripId }: { s: BudgetSummary; tripId: string }) {
   )
 }
 
-function Converter({ tripCurrency }: { tripCurrency: string }) {
+function Converter({ tripCurrency, localCurrency }: { tripCurrency: string; localCurrency: string | null }) {
   const { t, lang } = useI18n()
-  const [amount, setAmount] = useState('100')
-  const [from, setFrom] = useState(tripCurrency === 'USD' ? 'MYR' : 'USD')
+  // The destination's money first (1,000,000 VND → MYR on a Vietnam trip).
+  const [amount, setAmount] = useState(localCurrency && localCurrency !== tripCurrency ? '100000' : '100')
+  const [from, setFrom] = useState(localCurrency && localCurrency !== tripCurrency ? localCurrency : tripCurrency === 'USD' ? 'MYR' : 'USD')
   const [to, setTo] = useState(tripCurrency)
   const [date, setDate] = useState('')
   const [res, setRes] = useState<FxResult | null>(null)
@@ -314,6 +339,14 @@ export function BudgetView({ tripId }: { tripId: string }) {
   const add = useAddExpense(tripId)
   const reconvert = useReconvert(tripId)
   const [measure, setMeasure] = useState<'actual' | 'planned'>('actual')
+  // The destination's currency (VND for Vietnam) and the people who can pay (trip members, earlier payers).
+  const trip = useTrip(tripId)
+  const country = useCountry(trip.data?.countryCode ?? '', !!trip.data?.countryCode)
+  const local = country.data?.country.currencies[0]?.code ?? null
+  const today = new Date().toISOString().slice(0, 10)
+  const travelling = !!trip.data && today >= trip.data.startDate && today <= trip.data.endDate
+  const members = useTripMembers(tripId)
+  const payers = [...new Set([...(members.data?.members ?? []).map((x) => x.name), ...(q.data?.expenses ?? []).map((e) => e.payer)].filter(Boolean))]
   if (q.isPending) return <LoadingState />
   if (q.isError) return <ErrorState message={q.error.message} onRetry={() => void q.refetch()} />
   const s = q.data
@@ -332,7 +365,7 @@ export function BudgetView({ tripId }: { tripId: string }) {
       )}
       <Card className="p-5">
         <CardTitle icon={<Plus />}>{t('budget.addTitle')}</CardTitle>
-        <ExpenseForm tripCurrency={s.currency} busy={add.isPending} onSubmit={(input) => add.mutateAsync(input)} />
+        <ExpenseForm key={local ?? 'none'} tripCurrency={s.currency} localCurrency={local} travelling={travelling} payers={payers} busy={add.isPending} onSubmit={(input) => add.mutateAsync(input)} />
       </Card>
       <div className="grid gap-5 lg:grid-cols-2">
         <Card className="p-5">
@@ -373,8 +406,8 @@ export function BudgetView({ tripId }: { tripId: string }) {
           <ByPayer s={s} />
         </Card>
       </div>
-      <History_ s={s} tripId={tripId} />
-      <Converter tripCurrency={s.currency} />
+      <History_ s={s} tripId={tripId} local={local} payers={payers} />
+      <Converter key={local ?? 'none'} tripCurrency={s.currency} localCurrency={local} />
     </div>
   )
 }

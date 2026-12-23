@@ -7,6 +7,7 @@ import { clockTime, isoDate } from '../lib/validators.js'
 import { userOf } from '../lib/session.js'
 import { tripChecks } from '../planner/service.js'
 import { dayDirections } from '../services/dayDirections.js'
+import { tripLocalNames } from '../services/localNames.js'
 import {
   createActivity,
   createTrip,
@@ -18,6 +19,7 @@ import {
   updateActivity,
   updateDayNotes,
   updateTrip,
+  sortDayByTime,
 } from '../repos/trips.js'
 
 const date = isoDate
@@ -59,6 +61,8 @@ const activityInput = z.object({
   costCurrency: currency.nullable().optional(),
   costProvenance: provenance.optional(),
   notes: z.string().max(10_000).optional(),
+  info: z.string().max(4_000).optional(),
+  nights: z.number().int().min(1).max(60).nullable().optional(),
   sourceProvider: z.string().max(60).nullable().optional(),
   sourceUrl: z.string().url().nullable().optional(),
   externalId: z.string().max(200).nullable().optional(),
@@ -89,6 +93,9 @@ export function tripRoutes(ctx: AppContext) {
     getTripDetail(db, c.req.param('id')) // 404 for unknown trips
     return c.json(tripChecks(db, c.req.param('id')))
   })
+  // Each place's name and address as written locally (for showing a taxi driver), for the handbook.
+  r.get('/:id/local-names', async (c) => c.json(await tripLocalNames(ctx.fetcher, getTripDetail(db, c.req.param('id')))))
+
   // How to get from each place of the day to the next (walk / public transport / taxi), for the handbook.
   r.get('/:id/days/:dayId/directions', async (c) => {
     const trip = getTripDetail(db, c.req.param('id'))
@@ -113,6 +120,13 @@ export function tripRoutes(ctx: AppContext) {
   r.patch('/:id/activities/:activityId', async (c) =>
     c.json({ activity: updateActivity(db, c.req.param('id'), c.req.param('activityId'), await parse(c, activityInput.partial())) }),
   )
+  // Put a day in time order (the day shows this when its times are out of order).
+  r.post('/:id/days/:dayId/sort-by-time', (c) => {
+    const trip = getTripDetail(db, c.req.param('id'))
+    if (!trip.days.some((d) => d.id === c.req.param('dayId'))) throw new AppError(404, 'day_not_found', 'Day not found')
+    sortDayByTime(db, c.req.param('dayId'))
+    return c.json({ trip: getTripDetail(db, c.req.param('id')) })
+  })
   r.post('/:id/activities/:activityId/move', async (c) => {
     const { dayId, index } = await parse(c, z.object({ dayId: z.string(), index: z.number().int().min(0) }))
     moveActivity(db, c.req.param('id'), c.req.param('activityId'), dayId, index)

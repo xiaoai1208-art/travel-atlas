@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import type { DB } from '../db/index.js'
 import { AppError } from '../lib/errors.js'
 import type { FxRate } from '../services/fx.js'
-import { getTrip } from './trips.js'
+import { getTrip, getTripDetail } from './trips.js'
+import type { Activity } from './trips.js'
 
 /**
  * Expenses of a trip. Amounts are stored in the currency they were paid in (integer hundredths);
@@ -173,6 +174,18 @@ export type ConvertedExpense = Expense & {
   plannedInTrip: number | null
   actualInTrip: number | null
   converted: 'same' | 'rate' | 'missing'
+  /** A cost entered on an itinerary activity (hotel, flight, ticket): planned, edited in the itinerary. */
+  fromItinerary?: boolean
+}
+
+/** Who pays whom how much so the shared costs come out even. */
+export type Settlement = {
+  /** Each person's share of the shared costs. */
+  share: number
+  people: Array<{ name: string; paid: number; balance: number }>
+  transfers: Array<{ from: string; to: string; amount: number }>
+  /** Travellers with no name in the expenses (they paid nothing that was recorded). */
+  unnamed: number
 }
 
 export type BudgetSummary = {
@@ -193,6 +206,8 @@ export type BudgetSummary = {
   byDay: Array<{ date: string | null; actual: number; planned: number }>
   byPayer: Array<{ payer: string; paid: number }>
   sharedTotal: number
+  /** null when nothing shared was paid, or the payers have no names. */
+  settlement: Settlement | null
   /** Expenses that could not be converted into the trip currency (left out of the totals). */
   unconverted: number
   /** Expenses converted into an earlier trip currency — need re-converting. */
@@ -212,6 +227,7 @@ export function budgetSummary(db: DB, tripId: string): BudgetSummary {
       return { ...e, plannedInTrip: e.planned === null ? null : r2(e.planned * e.fx.rate), actualInTrip: e.actual === null ? null : r2(e.actual * e.fx.rate), converted: 'rate' }
     return { ...e, plannedInTrip: null, actualInTrip: null, converted: 'missing' }
   })
+  expenses.push(...itineraryCosts(db, tripId, trip.currency, list))
   const usable = expenses.filter((e) => e.converted !== 'missing')
   const sum = (f: (e: ConvertedExpense) => number | null) => r2(usable.reduce((s, e) => s + (f(e) ?? 0), 0))
   const plannedTotal = sum((e) => e.plannedInTrip)
@@ -249,8 +265,93 @@ export function budgetSummary(db: DB, tripId: string): BudgetSummary {
     byDay,
     byPayer: [...payerMap.entries()].map(([payer, paid]) => ({ payer, paid: r2(paid) })).sort((a, b) => b.paid - a.paid),
     sharedTotal: sum((e) => (e.shared ? (e.actualInTrip ?? 0) : 0)),
+    settlement: settle(usable, trip.travellers),
     unconverted: expenses.filter((e) => e.converted === 'missing').length,
     stale: expenses.filter((e) => e.currency !== trip.currency && e.fx && e.fx.target !== trip.currency).length,
     expenses,
   }
+}
+
+/** What kind of cost an itinerary activity is. */
+function categoryOf(a: Activity): ExpenseCategory {
+  if (a.title.startsWith('住宿：') || a.title.startsWith('Stay:')) return 'accommodation'
+  if (a.transportMode === 'flight') return 'flights'
+  if (!a.latlng && a.transportMode) return 'transport'
+  if (/^(午餐|晚餐|早餐|Lunch|Dinner|Breakfast)/.test(a.title)) return 'food'
+  return 'attractions'
+}
+
+/**
+ * Costs typed on itinerary activities (a hotel's price, a flight) count as planned spending, so the
+ * budget is not missing them. Skipped when an expense with the same title already records it.
+ * Another currency is converted with the newest rate already stored for it, else left unconverted.
+ */
+function itineraryCosts(db: DB, tripId: string, currency: string, recorded: Expense[]): ConvertedExpense[] {
+  const titles = new Set(recorded.map((e) => e.title.trim().toLowerCase()))
+  const rateFor = (cur: string) =>
+    [...recorded].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).find((e) => e.currency === cur && e.fx?.target === currency)?.fx ?? null
+  const out: ConvertedExpense[] = []
+  for (const d of getTripDetail(db, tripId).days) {
+    for (const a of d.activities) {
+      if (a.cost === null || a.cost <= 0) continue
+      const names = [a.title, a.placeName ?? ''].map((x) => x.trim().toLowerCase()).filter(Boolean)
+      if (names.some((n) => titles.has(n) || [...titles].some((t) => t.includes(n) || n.includes(t)))) continue
+      const cur = a.costCurrency ?? currency
+      const fx = cur === currency ? null : rateFor(cur)
+      const plannedInTrip = cur === currency ? a.cost : fx ? r2(a.cost * fx.rate) : null
+      out.push({
+        id: `activity:${a.id}`,
+        tripId,
+        title: a.title,
+        category: categoryOf(a),
+        payer: '',
+        spentOn: d.date,
+        planned: a.cost,
+        actual: null,
+        currency: cur,
+        fx,
+        shared: true,
+        notes: '',
+        createdAt: a.createdAt,
+        updatedAt: a.updatedAt,
+        plannedInTrip,
+        actualInTrip: null,
+        converted: cur === currency ? 'same' : fx ? 'rate' : 'missing',
+        fromItinerary: true,
+      })
+    }
+  }
+  return out
+}
+
+/**
+ * Settling up the shared costs that were paid: each of the travellers owes an equal share; who paid
+ * more gets it back from who paid less, in as few transfers as possible. Travellers who never appear
+ * as a payer are counted (they owe their share) but cannot be named.
+ */
+export function settle(expenses: Array<Pick<ConvertedExpense, 'payer' | 'shared' | 'actualInTrip'>>, travellers: number): Settlement | null {
+  const paid = new Map<string, number>()
+  for (const e of expenses) if (e.shared && e.actualInTrip && e.payer.trim()) paid.set(e.payer.trim(), (paid.get(e.payer.trim()) ?? 0) + e.actualInTrip)
+  if (paid.size === 0) return null
+  const total = [...paid.values()].reduce((a, b) => a + b, 0)
+  const n = Math.max(travellers, paid.size)
+  const share = total / n
+  const people = [...paid.entries()].map(([name, p]) => ({ name, paid: r2(p), balance: r2(p - share) }))
+  const unnamed = n - paid.size
+  const owe = [...people.filter((p) => p.balance < 0).map((p) => ({ name: p.name, left: -p.balance })), ...Array.from({ length: unnamed }, (_, i) => ({ name: `#${i + 1}`, left: share }))]
+  const get = people.filter((p) => p.balance > 0).map((p) => ({ name: p.name, left: p.balance }))
+  const transfers: Settlement['transfers'] = []
+  owe.sort((a, b) => b.left - a.left)
+  get.sort((a, b) => b.left - a.left)
+  for (const o of owe) {
+    for (const g of get) {
+      if (o.left < 0.005) break
+      if (g.left < 0.005) continue
+      const amount = Math.min(o.left, g.left)
+      transfers.push({ from: o.name, to: g.name, amount: r2(amount) })
+      o.left -= amount
+      g.left -= amount
+    }
+  }
+  return { share: r2(share), people: people.sort((a, b) => b.balance - a.balance), transfers: transfers.filter((t) => t.amount >= 0.01), unnamed }
 }

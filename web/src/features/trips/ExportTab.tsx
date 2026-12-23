@@ -1,4 +1,7 @@
+import { useQueries } from '@tanstack/react-query'
 import { CalendarPlus, Database, FileText } from 'lucide-react'
+import { api } from '../../lib/api'
+import { tripCities } from './tripCities'
 import { Button, ButtonLink } from '../../components/ui/Button'
 import { Card, CardTitle } from '../../components/ui/Card'
 import { useMe } from '../auth/queries'
@@ -13,6 +16,19 @@ export function ExportTab({ trip }: { trip: TripDetail }) {
   const isAdmin = useMe().data?.user?.isAdmin ?? false
   const timed = trip.days.reduce((s, d) => s + d.activities.filter((a) => a.startTime).length, 0)
   const safeName = trip.name.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'trip'
+  // Each city's time zone (Hanoi, Da Nang… or Tokyo then Seoul), for the calendar's times.
+  const cities = tripCities(trip)
+  const zones = useQueries({
+    queries: cities.map((c) => ({
+      queryKey: ['timezone', c.latlng[0], c.latlng[1]],
+      queryFn: () => api<{ timeZone: string | null }>(`/timezone?lat=${c.latlng[0]}&lng=${c.latlng[1]}`).then((r) => r.timeZone),
+      staleTime: 7 * 86_400_000,
+    })),
+  })
+  const zoneOfDay = (dayIndex: number) => {
+    const i = cities.findIndex((c) => c.days.includes(dayIndex + 1))
+    return (i >= 0 ? zones[i]?.data : null) ?? zones[0]?.data ?? null
+  }
   return (
     <div className="grid gap-5 md:grid-cols-2">
       <Card className="p-5">
@@ -27,7 +43,7 @@ export function ExportTab({ trip }: { trip: TripDetail }) {
         <p className="mb-4 text-sm text-ink-soft">{t('export.icsBody', { n: timed })}</p>
         <Button
           icon={<CalendarPlus className="size-4" />}
-          onClick={() => downloadText(`${safeName}.ics`, tripToIcs(trip, { assumedHour: t('export.assumedHour'), source: t('export.sourceLabel') }), 'text/calendar;charset=utf-8')}
+          onClick={() => downloadText(`${safeName}.ics`, tripToIcs(trip, { assumedHour: t('export.assumedHour'), source: t('export.sourceLabel') }, zoneOfDay), 'text/calendar;charset=utf-8')}
         >
           {t('export.icsDownload')}
         </Button>

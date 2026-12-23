@@ -54,6 +54,10 @@ export type Activity = {
   costCurrency: string | null
   costProvenance: Provenance
   notes: string
+  /** What the app wrote (opening hours, phone, travel time): read-only, apart from the traveller's notes. */
+  info: string
+  /** Stays only: nights from this day (check-out that many days later). */
+  nights: number | null
   sourceProvider: string | null
   sourceUrl: string | null
   externalId: string | null
@@ -108,7 +112,7 @@ type ActivityRow = {
   address: string | null; description: string; image_url: string | null; image_attribution: string | null; lat: number | null; lng: number | null
   duration_min: number | null; duration_provenance: Provenance; transport_mode: TransportMode | null; cost_minor: number | null
   cost_currency: string | null; cost_provenance: Provenance; notes: string; source_provider: string | null; source_url: string | null
-  external_id: string | null; created_at: string; updated_at: string
+  external_id: string | null; created_at: string; updated_at: string; info: string | null; nights: number | null
 }
 
 function activityFromRow(r: ActivityRow): Activity {
@@ -132,6 +136,8 @@ function activityFromRow(r: ActivityRow): Activity {
     costCurrency: r.cost_currency,
     costProvenance: r.cost_provenance,
     notes: r.notes,
+    info: r.info ?? '',
+    nights: r.nights ?? null,
     sourceProvider: r.source_provider,
     sourceUrl: r.source_url,
     externalId: r.external_id,
@@ -369,6 +375,8 @@ export type ActivityInput = {
   costCurrency?: string | null
   costProvenance?: Provenance
   notes?: string
+  info?: string
+  nights?: number | null
   sourceProvider?: string | null
   sourceUrl?: string | null
   externalId?: string | null
@@ -389,8 +397,8 @@ export function createActivity(db: DB, tripId: string, dayId: string, input: Act
   db.prepare(
     `INSERT INTO activities (id, trip_day_id, position, start_time, title, place_id, place_name, address, description, image_url, image_attribution,
        lat, lng, duration_min, duration_provenance, transport_mode, cost_minor, cost_currency, cost_provenance, notes, source_provider, source_url,
-       external_id, fetched_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       external_id, fetched_at, created_at, updated_at, info, nights)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id,
     dayId,
@@ -418,7 +426,11 @@ export function createActivity(db: DB, tripId: string, dayId: string, input: Act
     input.sourceProvider ? t : null,
     t,
     t,
+    input.info ?? '',
+    input.nights ?? null,
   )
+  // A new activity with a time goes where its time puts it (not at the end of the day).
+  if (input.startTime) sortDayByTime(db, dayId)
   touchTrip(db, tripId)
   return activityFromRow(getActivityRow(db, id))
 }
@@ -440,6 +452,8 @@ const columnFor: Record<keyof ActivityInput, string> = {
   costCurrency: 'cost_currency',
   costProvenance: 'cost_provenance',
   notes: 'notes',
+  info: 'info',
+  nights: 'nights',
   sourceProvider: 'source_provider',
   sourceUrl: 'source_url',
   externalId: 'external_id',
@@ -468,9 +482,32 @@ export function updateActivity(db: DB, tripId: string, id: string, patch: Partia
     sets.push('updated_at = ?')
     values.push(now(), id)
     db.prepare(`UPDATE activities SET ${sets.join(', ')} WHERE id = ?`).run(...values)
+    // A changed time moves the activity to its place in the day.
+    if (patch.startTime !== undefined) sortDayByTime(db, row.trip_day_id)
     touchTrip(db, tripId)
   }
   return activityFromRow(getActivityRow(db, id))
+}
+
+/**
+ * Put a day's activities in time order. Each timed activity carries the untimed ones listed right after
+ * it (a note, a stay without a time); untimed ones before the first timed one stay first. Equal times
+ * keep their order.
+ */
+export function sortDayByTime(db: DB, dayId: string): void {
+  const rows = db.prepare('SELECT id, start_time FROM activities WHERE trip_day_id = ? ORDER BY position').all(dayId) as Array<{ id: string; start_time: string | null }>
+  const lead: string[] = []
+  const chunks: Array<{ time: string; ids: string[] }> = []
+  for (const r of rows) {
+    if (r.start_time && /^\d{2}:\d{2}$/.test(r.start_time)) chunks.push({ time: r.start_time, ids: [r.id] })
+    else if (chunks.length) chunks[chunks.length - 1]!.ids.push(r.id)
+    else lead.push(r.id)
+  }
+  const sorted = [...chunks].sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0))
+  if (sorted.every((c, i) => c === chunks[i])) return
+  const order = [...lead, ...sorted.flatMap((c) => c.ids)]
+  const set = db.prepare('UPDATE activities SET position = ? WHERE id = ?')
+  order.forEach((id, i) => set.run(i, id))
 }
 
 /** Move an activity to a day (same or another) at a position; positions are renumbered 0..n-1. */
@@ -491,6 +528,9 @@ export function moveActivity(db: DB, tripId: string, id: string, toDayId: string
     if (from.id !== toDayId) {
       const rest = db.prepare('SELECT id FROM activities WHERE trip_day_id = ? ORDER BY position').all(from.id) as Array<{ id: string }>
       rest.forEach((r, i) => db.prepare('UPDATE activities SET position = ? WHERE id = ?').run(i, r.id))
+      // Moved to another day ("移到"): it goes where its time puts it there. Moves within a day are the
+      // traveller's own order (the day then offers to sort or retime).
+      sortDayByTime(db, toDayId)
     }
     touchTrip(db, tripId)
   })()

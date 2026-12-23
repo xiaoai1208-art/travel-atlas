@@ -151,9 +151,13 @@ export function uploadRoutes(ctx: AppContext) {
     if (photo && photoFileOwner(ctx.db, name) !== userOf(c).id) throw new AppError(404, 'file_not_found', 'File not found')
     const full = path.join(ctx.env.UPLOAD_DIR, name)
     if (!photo || !fs.existsSync(full)) throw new AppError(404, 'file_not_found', 'File not found')
-    return new Response(fs.readFileSync(full), {
-      headers: { 'Content-Type': photo.mime, 'Cache-Control': 'private, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' },
-    })
+    // Not "immutable": a browser must ask again each time, so after signing out (or on a shared computer)
+    // the photo is not shown from its cache. Unchanged files answer 304 without the bytes.
+    const st = fs.statSync(full)
+    const etag = `"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`
+    const headers = { 'Cache-Control': 'private, no-cache', ETag: etag, 'X-Content-Type-Options': 'nosniff', Vary: 'Cookie' }
+    if (c.req.header('if-none-match') === etag) return new Response(null, { status: 304, headers })
+    return new Response(fs.readFileSync(full), { headers: { ...headers, 'Content-Type': photo.mime } })
   })
   return r
 }

@@ -22,7 +22,7 @@ export async function forecastFor(fetcher: ProviderFetcher, latlng: [number, num
   const url =
     `https://api.open-meteo.com/v1/forecast?latitude=${la}&longitude=${lo}` +
     '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=16'
-  const { data } = await fetcher.fetchJson<OpenMeteoDaily>('openmeteo', { url })
+  const { data } = await fetcher.fetchJson<OpenMeteoDaily>('openmeteo', { url, timeoutMs: 10_000, retries: 1 })
   const d = data.daily
   const byDate: Weather['byDate'] = {}
   for (const [i, date] of (d?.time ?? []).entries()) {

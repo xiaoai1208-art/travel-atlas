@@ -1,11 +1,13 @@
+import { SnowPlay } from './SnowPlay'
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Sparkles, X } from 'lucide-react'
 import { useI18n } from '../../i18n/I18nProvider'
-import { FESTIVE_KINDS, festiveOn } from './festive'
+import { FESTIVE_KINDS, WINTER_KINDS, festiveOn, isWinter } from './festive'
+import { setDecorOff, useDecorOff } from './decorSwitch'
+import { Frost } from './Frost'
 import type { Festive } from './festive'
 
-const OFF_KEY = 'travel-atlas.decor'
 
 /**
  * Interactions travel as events on one bus, in screen coordinates; each layer only answers those that
@@ -761,13 +763,153 @@ function Moon() {
   )
 }
 
-function Zongzi() {
+/**
+ * 端午: little zongzi with arms and legs wandering along the top of the box. Now and then one walks over
+ * to another and sits down beside it, so they gather in twos and threes, chat a while, and wander off
+ * again. Clicking one makes it hop (and splash).
+ */
+type Zz = { x: number; dir: 1 | -1; speed: number; state: 'walk' | 'sit' | 'stand'; until: number; target: number | null; hue: number }
+const ZZ_W = 22
+
+function ZongziCrowd() {
+  const box = useRef<HTMLDivElement>(null)
+  const els = useRef<Array<HTMLDivElement | null>>([])
+  const [n, setN] = useState(0)
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+    let width = el.clientWidth
+    const count = () => Math.max(3, Math.min(7, Math.floor(width / 70)))
+    let zs: Zz[] = []
+    const spread = () => {
+      const k = count()
+      // Start in little groups: two or three side by side, sitting.
+      zs = Array.from({ length: k }, (_, i) => {
+        const group = Math.floor(i / 2.5)
+        const groups = Math.ceil(k / 2.5)
+        const x = ((group + 0.5) / groups) * (width - ZZ_W) + (i % 3) * (ZZ_W + 2) - ZZ_W
+        return { x: Math.max(0, Math.min(width - ZZ_W, x)), dir: i % 2 ? -1 : 1, speed: 14 + Math.random() * 10, state: 'sit', until: performance.now() + 800 + Math.random() * 4000, target: null, hue: i }
+      })
+      setN(k)
+    }
+    spread()
+    const ro = new ResizeObserver(() => {
+      const w = el.clientWidth
+      if (Math.abs(w - width) > 40) {
+        width = w
+        spread()
+      } else width = w
+    })
+    ro.observe(el)
+    const decide = (z: Zz, now: number) => {
+      const others = zs.filter((o) => o !== z)
+      const r = Math.random()
+      if (r < 0.5 && others.length) {
+        // Go and sit next to someone (left or right of them, whichever side is free and on the box).
+        const buddy = others[Math.floor(Math.random() * others.length)]!
+        const sides = [buddy.x - ZZ_W - 1, buddy.x + ZZ_W + 1].filter((t) => t >= 0 && t <= width - ZZ_W && !others.some((o) => o !== buddy && Math.abs(o.x - t) < ZZ_W - 4))
+        if (sides.length) {
+          z.target = sides[Math.floor(Math.random() * sides.length)]!
+          z.dir = z.target > z.x ? 1 : -1
+          z.state = 'walk'
+          return
+        }
+      }
+      if (r < 0.85) {
+        z.target = Math.random() * (width - ZZ_W)
+        z.dir = z.target > z.x ? 1 : -1
+        z.state = 'walk'
+        return
+      }
+      z.state = 'stand'
+      z.until = now + 800 + Math.random() * 1600
+    }
+    const paint = () => {
+      zs.forEach((z, i) => {
+        const node = els.current[i]
+        if (!node) return
+        node.style.transform = `translateX(${z.x.toFixed(1)}px)`
+        const inner = node.firstElementChild as HTMLElement | null
+        if (inner) {
+          inner.dataset.state = z.state
+          inner.style.scale = `${z.dir} 1`
+        }
+      })
+    }
+    let raf = 0
+    let last = performance.now()
+    const frame = (now: number) => {
+      raf = requestAnimationFrame(frame)
+      const dt = Math.min(0.05, (now - last) / 1000)
+      last = now
+      if (document.hidden) return
+      for (const z of zs) {
+        if (z.state === 'walk') {
+          z.x += z.dir * z.speed * dt
+          if (z.target !== null && (z.dir > 0 ? z.x >= z.target : z.x <= z.target)) {
+            z.x = z.target
+            z.target = null
+            // Sit and face the nearest neighbour, as if to chat.
+            const near = zs.filter((o) => o !== z).sort((a, b) => Math.abs(a.x - z.x) - Math.abs(b.x - z.x))[0]
+            if (near && Math.abs(near.x - z.x) < ZZ_W * 2.5) z.dir = near.x > z.x ? 1 : -1
+            z.state = Math.random() < 0.8 ? 'sit' : 'stand'
+            z.until = now + (z.state === 'sit' ? 3500 + Math.random() * 6000 : 1200 + Math.random() * 1500)
+          }
+          if (z.x <= 0 || z.x >= width - ZZ_W) {
+            z.x = Math.max(0, Math.min(width - ZZ_W, z.x))
+            z.dir = z.dir > 0 ? -1 : 1
+            z.target = null
+          }
+          if (z.target === null && Math.random() < 0.004) {
+            z.state = 'sit'
+            z.until = now + 2500 + Math.random() * 5000
+          }
+        } else if (now > z.until) decide(z, now)
+      }
+      paint()
+    }
+    paint()
+    if (!reduce) raf = requestAnimationFrame(frame)
+    return () => {
+      cancelAnimationFrame(raf)
+      ro.disconnect()
+    }
+  }, [])
+  const greens = ['#4c8a3a', '#5a9a44', '#447f34', '#5fa047']
   return (
-    <svg data-poke className="pointer-events-none absolute -top-8 right-4 z-10 h-9 w-10" viewBox="0 0 40 36" aria-hidden>
-      <path d="M20 2 L37 32 H3 Z" fill="#4c8a3a" />
-      <path d="M20 2 L28 32 H12 Z" fill="#5fa047" />
-      <path d="M7 24 H33 M10 19 Q20 22 30 19" stroke="#e8d7a0" strokeWidth="2" fill="none" />
-    </svg>
+    <div ref={box} className="pointer-events-none absolute right-24 bottom-full left-3 z-10 h-0" aria-hidden>
+      {Array.from({ length: n }, (_, i) => (
+        <div key={i} ref={(d) => void (els.current[i] = d)} className="absolute bottom-[-3px] left-0" style={{ width: ZZ_W }}>
+          <div className="zz" data-state="sit">
+            <svg data-poke className="block overflow-visible" width={ZZ_W} height="26" viewBox="0 0 22 26">
+              {/* legs (they swing when walking and stick out forward when sitting) */}
+              <g stroke="#3a2a1a" strokeWidth="1.6" strokeLinecap="round">
+                <line className="zz-leg zz-leg-l" x1="8" y1="19" x2="8" y2="25" />
+                <line className="zz-leg zz-leg-r" x1="14" y1="19" x2="14" y2="25" />
+              </g>
+              <g className="zz-body">
+                {/* arms */}
+                <g stroke="#3a2a1a" strokeWidth="1.4" strokeLinecap="round">
+                  <line className="zz-arm zz-arm-l" x1="5" y1="13" x2="1" y2="17" />
+                  <line className="zz-arm zz-arm-r" x1="17" y1="13" x2="21" y2="17" />
+                </g>
+                {/* the zongzi: a leaf-wrapped triangle with a string around it */}
+                <path d="M11 1.5 Q12 1.5 13 3 L19.5 17 Q20 20 17 20 H5 Q2 20 2.5 17 L9 3 Q10 1.5 11 1.5 Z" fill={greens[i % greens.length]} />
+                <path d="M11 1.5 L14 20 H8 Z" fill="#6cb352" opacity="0.55" />
+                <path d="M3.6 14.5 Q11 16.5 18.4 14.5" stroke="#e8d7a0" strokeWidth="1.6" fill="none" />
+                {/* face */}
+                <circle cx="9" cy="10.5" r="0.95" fill="#1d2b23" />
+                <circle cx="13.6" cy="10.5" r="0.95" fill="#1d2b23" />
+                <path d="M10 12.6 Q11.3 13.6 12.6 12.6" stroke="#1d2b23" strokeWidth="0.8" fill="none" strokeLinecap="round" />
+                <circle cx="7.6" cy="12.4" r="0.9" fill="#f28ba8" opacity="0.7" />
+                <circle cx="15" cy="12.4" r="0.9" fill="#f28ba8" opacity="0.7" />
+              </g>
+            </svg>
+          </div>
+        </div>
+      ))}
+    </div>
   )
 }
 
@@ -953,14 +1095,24 @@ function RiverLanterns() {
       <svg className="pointer-events-none absolute right-3 -bottom-2 left-3 z-10 h-3 w-[calc(100%-1.5rem)]" viewBox="0 0 400 12" preserveAspectRatio="none" aria-hidden>
         <path d="M0 6 Q 25 2 50 6 T 100 6 T 150 6 T 200 6 T 250 6 T 300 6 T 350 6 T 400 6" stroke="#7d95b5" strokeWidth="1.4" fill="none" opacity="0.75" />
       </svg>
-      {['14%', '48%', '80%'].map((left, i) => (
-        <svg data-poke key={left} className="festive-bob pointer-events-none absolute -bottom-3 z-10 h-7 w-10 -translate-x-1/2 overflow-visible" style={{ left, animationDelay: `${i * 0.9}s` }} viewBox="0 0 40 28" aria-hidden>
-          <ellipse cx="20" cy="14" rx="19" ry="12" fill="#f6e3a8" opacity="0.28" />
-          <path d="M7 22 Q4 12 12 10 Q13 16 20 22 Z M33 22 Q36 12 28 10 Q27 16 20 22 Z" fill="#f2a7b8" />
-          <path d="M14 22 Q20 4 26 22 Z" fill="#f7c6d3" />
-          <circle cx="20" cy="14" r="2.4" fill="#fff3c4" className="festive-twinkle" />
-          <path d="M5 23 H35" stroke="#6cae75" strokeWidth="2.2" strokeLinecap="round" />
-        </svg>
+      {/* Drifting downstream at their own pace, bobbing and tilting on the ripples; they fade in at one end and out at the other. */}
+      {[
+        { dur: 26, delay: 0, tilt: 0 },
+        { dur: 34, delay: -14, tilt: 0.8 },
+        { dur: 21, delay: -9, tilt: 1.6 },
+        { dur: 30, delay: -23, tilt: 2.4 },
+      ].map((l, i) => (
+        <div key={i} className="festive-drift pointer-events-none absolute -bottom-3 z-10 h-7 w-10" style={{ animationDuration: `${l.dur}s`, animationDelay: `${l.delay}s` }}>
+          <svg data-poke className="festive-bob size-full overflow-visible" style={{ animationDelay: `${l.tilt}s` }} viewBox="0 0 40 28" aria-hidden>
+            <ellipse cx="20" cy="14" rx="19" ry="12" fill="#f6e3a8" opacity="0.28" />
+            <path d="M7 22 Q4 12 12 10 Q13 16 20 22 Z M33 22 Q36 12 28 10 Q27 16 20 22 Z" fill="#f2a7b8" />
+            <path d="M14 22 Q20 4 26 22 Z" fill="#f7c6d3" />
+            <circle cx="20" cy="14" r="2.4" fill="#fff3c4" className="festive-twinkle" />
+            <path d="M5 23 H35" stroke="#6cae75" strokeWidth="2.2" strokeLinecap="round" />
+            {/* its reflection on the water */}
+            <ellipse cx="20" cy="27" rx="9" ry="1.6" fill="#f6e3a8" opacity="0.35" />
+          </svg>
+        </div>
       ))}
     </>
   )
@@ -1172,14 +1324,20 @@ function NyeClock() {
   )
 }
 
+/** Snow to play with on the box (sweep, roll, build, throw); still snow for people who ask for less motion. */
+function Snow() {
+  const reduce = typeof window !== 'undefined' && (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false)
+  return reduce ? <SnowCap /> : <SnowPlay />
+}
+
 function Ornaments({ kind }: { kind: Festive }) {
   switch (kind) {
     case 'winter':
-      return <SnowCap />
+      return <Snow />
     case 'christmas':
       return (
         <>
-          <SnowCap />
+          <Snow />
           <Lights />
           <Tree />
         </>
@@ -1191,7 +1349,7 @@ function Ornaments({ kind }: { kind: Festive }) {
     case 'dragon_boat':
       return (
         <>
-          <Zongzi />
+          <ZongziCrowd />
           <Waves />
         </>
       )
@@ -1258,24 +1416,9 @@ export function FestiveInput({ children, kind: fixed, preview = false, lastMinut
   const { t } = useI18n()
   const kind = useFestive(lastMinute ? 'nye' : fixed)
   const [simStart, setSimStart] = useState(() => Date.now())
-  const [off, setOff] = useState(() => {
-    try {
-      return localStorage.getItem(OFF_KEY) === 'off'
-    } catch {
-      return false
-    }
-  })
-  const toggle = () => {
-    setOff((v) => {
-      try {
-        if (v) localStorage.removeItem(OFF_KEY)
-        else localStorage.setItem(OFF_KEY, 'off')
-      } catch {
-        // this visit only
-      }
-      return !v
-    })
-  }
+  // Shared with the logo's hat and frost: turning decorations off here takes those off too.
+  const off = useDecorOff()
+  const toggle = () => setDecorOff(!off)
   const particle = PARTICLES[kind]
   const on = kind !== 'none' && (preview || !off)
   const now = useNow(kind === 'nye' || kind === 'new_year')
@@ -1356,16 +1499,20 @@ export function FestiveInput({ children, kind: fixed, preview = false, lastMinut
           {t('festive.jumpTen')}
         </button>
       )}
-      <Ctx.Provider value={on ? kind : 'none'}>{children}</Ctx.Provider>
+      <Ctx.Provider value={on ? kind : 'none'}>
+        <WinterCtx.Provider value={on && (fixed || lastMinute ? WINTER_KINDS.includes(kind) : isWinter(new Date()) || WINTER_KINDS.includes(kind))}>{children}</WinterCtx.Provider>
+      </Ctx.Provider>
     </div>
   )
 }
 
 const Ctx = createContext<Festive>('none')
+const WinterCtx = createContext(false)
 
 /** Wrap the text box with this: the ornaments sit on its edges (not on the send button). */
 export function FestiveBox({ children, className }: { children: ReactNode; className?: string }) {
   const kind = useContext(Ctx)
+  const winter = useContext(WinterCtx)
   const last = useRef(0)
   const centre = (el: Element) => {
     const r = el.getBoundingClientRect()
@@ -1386,6 +1533,7 @@ export function FestiveBox({ children, className }: { children: ReactNode; class
       }}
     >
       {children}
+      {winter && <Frost radius={16} crystals="bottom" />}
       {kind !== 'none' && <Ornaments kind={kind} />}
     </div>
   )

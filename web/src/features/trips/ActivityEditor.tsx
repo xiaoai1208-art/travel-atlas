@@ -22,6 +22,8 @@ export type ActivityDraft = {
   cost: string
   notes: string
   sourceUrl: string
+  /** Stays: number of nights ("" = not given). */
+  nights: string
 }
 
 export const emptyDraft: ActivityDraft = {
@@ -37,6 +39,7 @@ export const emptyDraft: ActivityDraft = {
   cost: '',
   notes: '',
   sourceUrl: '',
+  nights: '',
 }
 
 export function draftFromActivity(a: Activity): ActivityDraft {
@@ -53,6 +56,7 @@ export function draftFromActivity(a: Activity): ActivityDraft {
     cost: a.cost !== null ? String(a.cost) : '',
     notes: a.notes,
     sourceUrl: a.sourceUrl ?? '',
+    nights: a.nights !== null && a.nights !== undefined ? String(a.nights) : '',
   }
 }
 
@@ -66,6 +70,7 @@ export function draftErrors(d: ActivityDraft): Partial<Record<keyof ActivityDraf
   if (d.durationMin.trim() && (!Number.isInteger(+d.durationMin) || +d.durationMin < 1 || +d.durationMin > 1440)) e.durationMin = 'activity.form.durationRange'
   if (d.cost.trim() && (!Number.isFinite(+d.cost) || +d.cost < 0)) e.cost = 'form.nonNegative'
   if (d.sourceUrl.trim() && !/^https?:\/\/\S+$/.test(d.sourceUrl.trim())) e.sourceUrl = 'activity.form.url'
+  if (d.nights.trim() && (!Number.isInteger(+d.nights) || +d.nights < 1 || +d.nights > 60)) e.nights = 'activity.form.nightsRange'
   return e
 }
 
@@ -86,8 +91,11 @@ export function inputFromDraft(d: ActivityDraft, currency: string): ActivityInpu
     costProvenance: 'user',
     notes: d.notes,
     sourceUrl: d.sourceUrl.trim() || null,
+    ...(isStayTitle(d.title) ? { nights: d.nights.trim() ? Number(d.nights) : null } : {}),
   }
 }
+
+const isStayTitle = (title: string) => title.startsWith('住宿：') || title.startsWith('Stay:')
 
 export const transportLabel: Record<TransportMode, MessageKey> = {
   walk: 'transport.walk',
@@ -123,7 +131,11 @@ export function ActivityFields({
       <TextField label={t('activity.form.address')} value={draft.address} onChange={set('address')} />
       <TextField inputMode="decimal" label={t('activity.form.lat')} value={draft.lat} onChange={set('lat')} error={err('lat')} placeholder="35.7148" />
       <TextField inputMode="decimal" label={t('activity.form.lng')} value={draft.lng} onChange={set('lng')} error={err('lng')} placeholder="139.7967" />
-      <TextField type="number" min={1} max={1440} label={t('activity.form.duration')} value={draft.durationMin} onChange={set('durationMin')} error={err('durationMin')} />
+      {isStayTitle(draft.title) ? (
+        <TextField type="number" min={1} max={60} label={t('activity.form.nights')} hint={t('activity.form.nightsHint')} value={draft.nights} onChange={set('nights')} error={err('nights')} />
+      ) : (
+        <TextField type="number" min={1} max={1440} label={t('activity.form.duration')} value={draft.durationMin} onChange={set('durationMin')} error={err('durationMin')} />
+      )}
       <SelectField label={t('activity.form.transport')} value={draft.transportMode} onChange={set('transportMode')}>
         <option value="">{t('form.notSet')}</option>
         {transportModes.map((m) => (
@@ -142,6 +154,7 @@ export function ActivityFields({
 
 /** Inline editor that saves automatically while typing. */
 export function ActivityEditor({ tripId, activity, currency, onSaved }: { tripId: string; activity: Activity; currency: string; onSaved: () => void }) {
+  const { t } = useI18n()
   const [draft, setDraft] = useState(() => draftFromActivity(activity))
   const status = useAutosave(
     draft,
@@ -156,6 +169,13 @@ export function ActivityEditor({ tripId, activity, currency, onSaved }: { tripId
       <div className="mb-2 flex justify-end">
         <SaveIndicator status={status} />
       </div>
+      {/* What the app wrote (hours, phone, travel time) is shown, not edited: notes are the traveller's own. */}
+      {activity.info && (
+        <div className="mb-3 rounded-lg bg-sage-50 px-3 py-2 text-[11px] leading-relaxed whitespace-pre-line text-ink-soft">
+          <span className="font-bold text-forest-700">{t('activity.info')}：</span>
+          {activity.info}
+        </div>
+      )}
       <ActivityFields draft={draft} onChange={setDraft} showErrors currency={activity.costCurrency ?? currency} />
     </div>
   )

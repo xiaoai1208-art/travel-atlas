@@ -11,6 +11,7 @@ import { useAutosave } from '../../hooks/useAutosave'
 import { useI18n } from '../../i18n/I18nProvider'
 import { cn } from '../../lib/cn'
 import { formatDate, formatMoney } from '../../lib/format'
+import { api } from '../../lib/api'
 import { ActivityEditor, ActivityFields, draftErrors, emptyDraft, inputFromDraft, transportLabel } from './ActivityEditor'
 import type { ActivityDraft } from './ActivityEditor'
 import { patchActivity, patchDayNotes, patchTripNotes, useAddActivity, useDeleteActivity, useMoveActivity } from './queries'
@@ -21,6 +22,13 @@ import { useActivityLocalizer } from './useLocalized'
 import { useClimate } from '../guides/queries'
 import { dayIssues, hhmm, retimeDay, sunTimes, toMin } from './timing'
 import { countryParam } from './countries'
+
+/** YYYY-MM-DD plus n days. */
+const addDays = (date: string, n: number) => {
+  const d = new Date(`${date}T12:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + n)
+  return d.toISOString().slice(0, 10)
+}
 
 export function dayLabel(day: Pick<TripDay, 'dayIndex' | 'date'>, lang: 'zh' | 'en', t: ReturnType<typeof useI18n>['t']) {
   return `${t('trip.dayN', { n: day.dayIndex + 1 })} · ${formatDate(day.date, lang, { month: 'long', day: 'numeric', weekday: 'short' })}`
@@ -46,7 +54,10 @@ function ActivityRow({ trip, day, activity, index }: { trip: TripDetail; day: Tr
     // "步行前往 · 停留 45 分钟", not "步行 · 45 分钟" (which reads like a 45-minute walk).
     activity.transportMode && activityKind(activity) !== 'transfer' ? t('activity.getThere', { mode: t(transportLabel[activity.transportMode]) }) : null,
     activity.transportMode && activityKind(activity) === 'transfer' ? t(transportLabel[activity.transportMode]) : null,
-    activity.durationMin ? t(activityKind(activity) === 'transfer' ? 'activity.minutes' : 'activity.stayFor', { n: activity.durationMin }) : null,
+    activityKind(activity) === 'stay' && activity.nights
+      ? t('activity.nightsOut', { n: activity.nights, date: formatDate(addDays(day.date, activity.nights), lang, { month: 'short', day: 'numeric' }) })
+      : null,
+    activity.durationMin && activityKind(activity) !== 'stay' ? t(activityKind(activity) === 'transfer' ? 'activity.minutes' : 'activity.stayFor', { n: activity.durationMin }) : null,
     activity.cost !== null ? formatMoney(activity.cost, activity.costCurrency ?? trip.currency, lang) : null,
   ].filter(Boolean)
 
@@ -65,6 +76,7 @@ function ActivityRow({ trip, day, activity, index }: { trip: TripDetail; day: Tr
             </div>
           )}
           {activity.description && <p className="mt-1 text-xs whitespace-pre-line text-ink-soft">{activity.description}</p>}
+          {activity.info && <p className="mt-1 text-xs whitespace-pre-line text-muted">{loc.notes(activity.info)}</p>}
           {activity.notes && <p className="mt-1 text-xs whitespace-pre-line text-ink">{loc.notes(activity.notes)}</p>}
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             {activity.sourceProvider === 'planner' ? (
@@ -189,6 +201,7 @@ function DayTiming({ trip, day, daylight }: { trip: TripDetail; day: TripDay; da
   const qc = useQueryClient()
   const loc = useActivityLocalizer(trip.days, countryParam(trip))
   const [busy, setBusy] = useState(false)
+  const [sorting, setSorting] = useState(false)
   const issues = dayIssues(day.activities, daylight)
   const changes = retimeDay(day.activities)
   const late = issues.endsAt !== null && issues.endsAt > 22 * 60
@@ -197,6 +210,7 @@ function DayTiming({ trip, day, daylight }: { trip: TripDetail; day: TripDay; da
   if (issues.overlaps) lines.push(t('trip.timing.overlaps', { n: issues.overlaps }))
   if (issues.untimed) lines.push(t('trip.timing.untimed', { n: issues.untimed }))
   if (late) lines.push(t('trip.timing.late', { time: hhmm(issues.endsAt!) }))
+  if (issues.afterLeaving.length) lines.push(t('trip.timing.afterLeaving', { names: issues.afterLeaving.map((a) => loc.title(a)).join(lang === 'zh' ? '、' : ', ') }))
   if (issues.inDark.length && daylight)
     lines.push(
       t('trip.timing.inDark', { rise: hhmm(daylight.rise), set: hhmm(daylight.set), names: issues.inDark.map((a) => loc.title(a)).join(lang === 'zh' ? '、' : ', ') }),
@@ -232,7 +246,27 @@ function DayTiming({ trip, day, daylight }: { trip: TripDetail; day: TripDay; da
           {t('trip.timing.retime', { n: changes.size })}
         </Button>
       )}
-      {fixable && <p className="mt-1 text-[11px] text-ink-soft">{t('trip.timing.retimeHint')}</p>}
+      {issues.outOfOrder && (
+        <Button
+          variant="secondary"
+          size="sm"
+          className="mt-2 ml-2"
+          loading={sorting}
+          onClick={async () => {
+            setSorting(true)
+            try {
+              const trip2 = await api<{ trip: TripDetail }>(`/trips/${trip.id}/days/${day.id}/sort-by-time`, { method: 'POST' }).then((r) => r.trip)
+              qc.setQueryData(['trip', trip.id], trip2)
+            } finally {
+              setSorting(false)
+              await qc.invalidateQueries({ queryKey: ['trip', trip.id] })
+            }
+          }}
+        >
+          {t('trip.timing.sortByTime')}
+        </Button>
+      )}
+      {fixable && <p className="mt-1 text-[11px] text-ink-soft">{issues.outOfOrder ? t('trip.timing.chooseFix') : t('trip.timing.retimeHint')}</p>}
     </div>
   )
 }

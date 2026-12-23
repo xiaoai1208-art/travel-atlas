@@ -14,10 +14,14 @@ import { itemCoordinate, itemNames } from '../services/wikimedia.js'
 import { placeNameIn } from '../services/placeName.js'
 import { haversineKm } from '../planner/geo.js'
 import { completeJson } from './llm.js'
+import { checkTrip, SLOT_KINDS } from './tripCheck.js'
+import { recommendFor } from './recommend.js'
+import { nextOccurrence, splitDays } from './timeCheck.js'
+import { conversationLangOf, countriesInText, isCorrection, ownWishes, routeInText, travelDaysInText } from './textRules.js'
 import type { LlmMessage } from './llm.js'
-import { boostPrompt, boostSchema, recommendPrompt, recommendSchema, replyLanguage, summaryPrompt, summarySchema, understandPrompt, understandSchema } from './prompts.js'
-import { emptyBrief } from './types.js'
-import type { Brief, Card, ChatMessage, CitySuggestion, CityStop, Conversation, ConversationState, PlanCardDay, Understanding } from './types.js'
+import { boostPrompt, boostSchema, placeNamesSchema, recommendPrompt, recommendSchema, replyLanguage, summaryPrompt, summarySchema, understandPrompt, understandSchema } from './prompts.js'
+import { emptyBrief, EXPERIENCE_KINDS } from './types.js'
+import type { PlacesCard, CheckCard, FollowUp, TimeNote, Experience, Brief, Card, ChatMessage, CitySuggestion, CityStop, Conversation, ConversationState, PlanCardDay, Understanding } from './types.js'
 
 type Lang = 'zh' | 'en'
 type Row = { id: string; title: string; state: string; messages: string; created_at: string; updated_at: string }
@@ -45,6 +49,21 @@ const T = {
       '排之前想确认几件事，好让第一天和最后一天排得实际一点（不知道也没关系，直接说「先排」就行）：\n1）从哪里出发？\n2）第一天大概几点落地？最后一天的回程航班几点起飞？\n3）想要轻松、适中还是紧凑一点的节奏？有没有不想去的地方？',
     needPlace: '想去哪个国家或城市呢？',
     missingKey: 'AI 助手还没有配置：请在 server/.env 里加上 GEMINI_API_KEY（或 GROQ_API_KEY），然后重启后端。',
+    assumedDates: (start: string, days: number) => `出发日期还没定：先按 ${zhDate(start)} 出发${days ? `、玩 ${days} 天` : ''}来排`,
+    assumedNoFlights: '预算先按不含国际机票算（还没确认）',
+    assumedTravellers: '人数先按 2 人算',
+    assumedHalfDays: '还不知道航班时间：第一天和最后一天先按半天算',
+    assumedPace: '节奏先按适中',
+    qYear: (said: string, assumed: string) => `你说的 ${zhDate(said)} 已经过了，我先按 ${assumed.slice(0, 4)} 年排的。是 ${assumed.slice(0, 4)} 年吗？如果这只是测试，就不用管。`,
+    qDates: '你打算哪天出发、玩几天？告诉我后可以排成每天的行程。',
+    qWhen: '你打算哪天出发？告诉我后可以排成每天的行程。',
+    sorry: '抱歉，刚才答错了，按你说的重新来：',
+    qFlightsInBudget: '你的预算包括国际机票吗？',
+    qFlights: '从哪里出发？第一天大概几点落地、最后一天几点的回程航班？（不知道也没关系）',
+    qPace: '每天想轻松一点、适中，还是排紧凑一点？',
+    noPlaces: '这几个城市暂时没找到合适的地点资料，可以换个城市或说说你想做什么。',
+    placesLead: '先给你每个城市值得去的地方（都是真实地点）：',
+    placesLeadOne: (city: string) => `先给你${city}值得去的地方（都是真实地点）：`,
   },
   en: {
     rateLimited: 'The AI service is busy right now (the free models are in high demand). Please wait a minute or two and send again.',
@@ -63,10 +82,39 @@ const T = {
       'A few things first, so the first and last days are realistic (fine if you don\'t know yet — just say "go ahead"):\n1) Where are you flying from?\n2) Roughly when do you land on day 1, and when does the flight home leave on the last day?\n3) Relaxed, moderate or packed days? Anywhere you\'d rather skip?',
     needPlace: 'Which country or city would you like to visit?',
     missingKey: 'The AI assistant is not set up yet: add GEMINI_API_KEY (or GROQ_API_KEY) to server/.env and restart the server.',
+    assumedDates: (start: string, days: number) => `No start date yet: planned as leaving on ${enDate(start)}${days ? ` for ${days} days` : ''}`,
+    assumedNoFlights: 'Budget taken as not including international flights (not confirmed yet)',
+    assumedTravellers: 'Planned for 2 travellers',
+    assumedHalfDays: 'Flight times unknown: the first and last days are half days for now',
+    assumedPace: 'Moderate pace for now',
+    qYear: (said: string, assumed: string) => `${enDate(said)} has already passed, so I planned it for ${assumed.slice(0, 4)}. Is that right? (If this is only a test, ignore this.)`,
+    qDates: 'When do you leave, and for how many days? Then I can turn this into a day-by-day plan.',
+    qWhen: 'When do you leave? Then I can turn this into a day-by-day plan.',
+    sorry: 'Sorry, I got that wrong. Here it is again, as you asked:',
+    qFlightsInBudget: 'Does your budget include the international flights?',
+    qFlights: 'Where do you fly from, and roughly when do you land on day 1 and fly home on the last day? (Fine if you don\'t know yet.)',
+    qPace: 'Relaxed, moderate or packed days?',
+    noPlaces: 'No place data was found for these cities right now. Try another city, or tell me what you would like to do.',
+    placesLead: 'Here is what is worth seeing in each city (all real places):',
+    placesLeadOne: (city: string) => `Here is what is worth seeing in ${city} (all real places):`,
   },
 }
 
+const zhDate = (iso: string) => `${Number(iso.slice(0, 4))}年${Number(iso.slice(5, 7))}月${Number(iso.slice(8, 10))}日`
+const enDate = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
 const now = () => new Date().toISOString()
+
+/**
+ * What the assistant is doing for a conversation right now, so the waiting traveller sees real steps
+ * (understanding → bases → places → weather → route → food → photos → writing). Kept in memory only.
+ */
+export type Progress = { stage: 'understand' | 'bases' | 'places' | 'weather' | 'route' | 'food' | 'photos' | 'writing'; city?: string; i?: number; n?: number; at: number }
+const progress = new Map<string, Progress>()
+export function getProgress(id: string): Progress | null {
+  const p = progress.get(id)
+  return p && Date.now() - p.at < 15 * 60_000 ? p : null
+}
+const setProgress = (id: string, p: Omit<Progress, 'at'>) => progress.set(id, { ...p, at: Date.now() })
 const isCategory = (x: unknown): x is Category => typeof x === 'string' && (CATEGORIES as readonly string[]).includes(x)
 const isoDate = (x: unknown) => (typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) && !Number.isNaN(Date.parse(x)) ? x : null)
 const addDays = (iso: string, n: number) => {
@@ -89,7 +137,8 @@ export function toStops(raw: unknown, fallbackCountry: string | null = null): Ci
     const rawCode = typeof o?.countryCode === 'string' ? o.countryCode : typeof o?.country === 'string' ? o.country : ''
     const code = rawCode && getCountry(rawCode.toUpperCase()) ? rawCode.toUpperCase() : fallbackCountry
     const days = typeof o?.days === 'number' && o.days >= 1 && o.days <= MAX_PLAN_DAYS ? Math.round(o.days) : null
-    out.push({ name, countryCode: code, days })
+    const region = typeof o?.region === 'string' && o.region.trim() ? o.region.trim().slice(0, 60) : null
+    out.push({ name, countryCode: code, days, ...(region ? { region } : {}) })
   }
   return out.slice(0, MAX_PLAN_CITIES)
 }
@@ -101,8 +150,30 @@ export function totalBudget(b: Pick<Brief, 'budget' | 'budgetBasis' | 'traveller
 }
 
 /** Merge the model's brief into the stored one, keeping only valid values. */
+/** The countries a brief is about (its list, else its main country, else its cities' countries). */
+export function briefCountries(b: Partial<Brief>): string[] {
+  const list = Array.isArray(b.countries) ? b.countries.filter((x): x is string => typeof x === 'string').map((x) => x.toUpperCase()) : []
+  if (list.length) return list.filter((x) => getCountry(x))
+  const code = typeof b.countryCode === 'string' ? b.countryCode.toUpperCase() : null
+  if (code && getCountry(code)) return [code]
+  const fromCities = Array.isArray(b.cities) ? toStops(b.cities).map((c) => c.countryCode).filter((x): x is string => !!x) : []
+  return [...new Set(fromCities)]
+}
+
+/**
+ * Whether the model's brief is about a different destination than before ("首尔" earlier, now "澳洲和新西兰"):
+ * none of its countries were in the trip. Then the old cities and country are dropped, not carried along.
+ */
+export function destinationChanged(prev: Brief, next: Partial<Brief>): boolean {
+  const before = briefCountries(prev)
+  const after = briefCountries(next)
+  return before.length > 0 && after.length > 0 && !after.some((c) => before.includes(c))
+}
+
 export function mergeBrief(prev: Brief, next: Partial<Brief> | undefined): Brief {
   if (!next) return prev
+  // A new destination: what belonged to the old one (its cities, country) does not carry over.
+  if (destinationChanged(prev, next)) prev = { ...prev, cities: [], countries: [], countryCode: null }
   const b: Brief = { ...prev }
   const code = typeof next.countryCode === 'string' ? next.countryCode.toUpperCase() : next.countryCode
   if (code === null || (typeof code === 'string' && getCountry(code))) b.countryCode = code ?? prev.countryCode
@@ -134,6 +205,35 @@ export function mergeBrief(prev: Brief, next: Partial<Brief> | undefined): Brief
   if (Array.isArray(next.avoidPlaces))
     b.avoidPlaces = [...new Set(next.avoidPlaces.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((x) => x.trim().slice(0, 80)))].slice(0, 30)
   else b.avoidPlaces = prev.avoidPlaces ?? []
+  if (Array.isArray(next.countries)) {
+    const codes = next.countries.filter((x): x is string => typeof x === 'string').map((x) => x.toUpperCase()).filter((x) => getCountry(x))
+    if (codes.length) b.countries = [...new Set(codes)].slice(0, 12)
+  }
+  for (const c of b.cities) if (c.countryCode && !(b.countries ?? []).includes(c.countryCode)) b.countries = [...(b.countries ?? []), c.countryCode]
+  if (!b.countryCode && b.countries?.[0]) b.countryCode = b.countries[0]
+  if (Array.isArray(next.months)) {
+    const ms = next.months.filter((m): m is number => Number.isInteger(m) && m >= 1 && m <= 12)
+    if (ms.length) b.months = [...new Set(ms)]
+  }
+  if (typeof next.budgetIncludesFlights === 'boolean') b.budgetIncludesFlights = next.budgetIncludesFlights
+  if (next.flightOutDate !== undefined) b.flightOutDate = isoDate(next.flightOutDate) ?? prev.flightOutDate ?? null
+  if (next.homeDate !== undefined) b.homeDate = isoDate(next.homeDate) ?? prev.homeDate ?? null
+  if (next.audience === 'young' || next.audience === 'family' || next.audience === 'seniors' || next.audience === 'couple') b.audience = next.audience
+  if (Array.isArray(next.experiences)) {
+    const seen = new Set<string>()
+    const list: Experience[] = []
+    for (const x of next.experiences) {
+      if (!x || typeof x !== 'object' || typeof x.need !== 'string' || !x.need.trim()) continue
+      const kind = (EXPERIENCE_KINDS as readonly string[]).includes(x.kind) ? x.kind : 'other'
+      const need = x.need.trim().slice(0, 40)
+      if (seen.has(need.toLowerCase())) continue
+      seen.add(need.toLowerCase())
+      list.push({ need, kind, ...(x.top ? { top: true } : {}) })
+    }
+    // A model that forgets earlier wishes this turn does not erase them: they are kept unless replaced.
+    const kept = (prev.experiences ?? []).filter((e) => !list.some((x) => x.kind === e.kind && x.kind !== 'other') && !seen.has(e.need.toLowerCase()))
+    b.experiences = [...list, ...(list.length ? kept : prev.experiences ?? [])].slice(0, 12)
+  }
   // Derive the end date from the length when needed.
   if (b.startDate && b.days && (!b.endDate || b.endDate < b.startDate)) b.endDate = addDays(b.startDate, b.days - 1)
   if (b.startDate && b.endDate && b.endDate >= b.startDate) b.days = datesBetween(b.startDate, b.endDate).length
@@ -231,6 +331,12 @@ function daylightOf(sun: PlanView['plan']['days'][number]['sun']): PlanCardDay['
   return hours < 10 ? { hours } : null
 }
 
+/** "out" / "home" for a day that is only the flight out / home. */
+function flightDayOf(d: PlanView['plan']['days'][number]): 'out' | 'home' | null {
+  const it = d.items.find((i) => i.kind === 'transfer' && (i as { flightDay?: boolean }).flightDay) as { edge?: string } | undefined
+  return it ? (it.edge === 'arrive' ? 'out' : 'home') : null
+}
+
 export function planCard(view: PlanView, lang: Lang): Card {
   const segs = view.input.segments
   const nm = (id: string | null) => (id && view.places[id] ? placeName(view.places[id], lang) : null)
@@ -240,8 +346,12 @@ export function planCard(view: PlanView, lang: Lang): Card {
     places: d.items.filter((i) => i.kind === 'visit').map((i) => nm((i as { candidateId: string }).candidateId) ?? ''),
     meals: d.items.filter((i) => i.kind === 'meal').map((i) => nm((i as { suggestionId: string | null }).suggestionId)).filter((x): x is string => Boolean(x)),
     rainy: d.rainy,
-    transfer: d.transfer ? { from: d.transfer.fromName, to: d.transfer.toName, mode: d.transfer.mode, minutes: d.transfer.minutes, km: d.transfer.km } : null,
+    transfer: d.transfer ? { from: d.transfer.fromName, to: d.transfer.toName, mode: d.transfer.mode, minutes: d.transfer.minutes, km: d.transfer.km, ...(d.transfer.rail !== undefined ? { rail: d.transfer.rail } : {}) } : null,
     daylight: daylightOf(d.sun),
+    ...(d.extras?.length ? { extras: d.extras.map((x) => x.need) } : {}),
+    ...(d.aurora ? { aurora: true } : {}),
+    ...(flightDayOf(d) ? { flight: flightDayOf(d)! } : {}),
+    ...(d.holiday ? { holiday: true } : {}),
   }))
   return { type: 'plan', planId: view.id, title: T[lang].planTitle(view.input.destination.name, days.length), days, warnings: [...view.plan.warnings] }
 }
@@ -252,11 +362,48 @@ function toSuggestion(c: { name: string; nameEn?: string | null; displayName: st
 
 const radiusForPopulation = (p: number | null) => (p === null ? 8 : p > 3_000_000 ? 12 : p > 500_000 ? 8 : 5)
 
-async function resolveCity(ctx: AppContext, name: string, countryCode: string | null, lang: Lang, known: CitySuggestion[]): Promise<CitySuggestion | null> {
+/**
+ * The English (or local Latin-script) names of places written in Chinese ("萨里塞尔卡" → "Saariselkä"),
+ * from the model, for a lookup on the map; only what the model returns as {chinese: english}.
+ */
+async function englishPlaceNames(ctx: AppContext, names: string[], countries: string[]): Promise<Record<string, string>> {
+  const out = await completeJson<{ names?: Array<{ zh?: string; en?: string }> }>(
+    ctx.fetcher,
+    ctx.env,
+    [
+      { role: 'system', content: 'Give the usual English or local Latin-script name of each place, as used on maps (e.g. 萨里塞尔卡 → Saariselkä, 特罗姆瑟 → Tromsø). Only places you are sure of; leave the others out.' },
+      { role: 'user', content: `Countries: ${countries.join(', ') || 'unknown'}\nPlaces: ${names.join(', ')}` },
+    ],
+    200,
+    placeNamesSchema,
+  )
+  const res: Record<string, string> = {}
+  for (const x of out.names ?? []) if (typeof x.zh === 'string' && typeof x.en === 'string' && names.includes(x.zh) && x.en.trim()) res[x.zh] = x.en.trim().slice(0, 80)
+  return res
+}
+
+/** "Portland, Maine": the name with its state or province when the model gave one. */
+const withRegion = (st: Pick<CityStop, 'name' | 'region'>) => (st.region ? `${st.name}, ${st.region}` : st.name)
+
+/** Where to look a city up: its own country, else every country of the trip, else (no country known) anywhere. */
+export function cityScope(st: Pick<CityStop, 'countryCode'>, b: Pick<Brief, 'countries' | 'countryCode'>): string | null {
+  if (st.countryCode) return st.countryCode
+  const all = [...new Set([...(b.countries ?? []), ...(b.countryCode ? [b.countryCode] : [])])]
+  return all.length ? all.join(',') : null
+}
+
+/**
+ * A city on the map. `countryCode` may be one country or several ("AU,NZ"): a name found in more than one
+ * of them (Queenstown) is the best-known one. Without a country the whole world is searched — only used
+ * when the trip has no country at all, since "Sydney" or "Cairns" alone can be anywhere.
+ */
+export async function resolveCity(ctx: AppContext, name: string, countryCode: string | null, lang: Lang, known: CitySuggestion[]): Promise<CitySuggestion | null> {
   const norm = (x: string) => x.toLowerCase().replace(/[\s\-'’.]/g, '')
-  const hit = known.find((k) => (!countryCode || k.countryCode === countryCode) && (norm(k.name) === norm(name) || norm(k.nameEn ?? '') === norm(name) || norm(k.displayName).startsWith(norm(name))))
+  const allowed = countryCode ? countryCode.toUpperCase().split(',').filter(Boolean) : []
+  const inTrip = (cc: string | null) => !allowed.length || (!!cc && allowed.includes(cc))
+  const hit = known.find((k) => inTrip(k.countryCode) && (norm(k.name) === norm(name) || norm(k.nameEn ?? '') === norm(name) || norm(k.displayName).startsWith(norm(name))))
   if (hit) return hit
-  const results = (await searchCities(ctx.fetcher, name, lang, countryCode ? { country: countryCode } : {})).filter((x) => !countryCode || x.countryCode === countryCode)
+  const results = (await searchCities(ctx.fetcher, name, lang, allowed.length ? { country: allowed.join(',') } : {})).filter((x) => inTrip(x.countryCode))
   // Prefer the city itself over a prefecture / state / province of the same name (Nagano, Penang…).
   const cityLike = new Set(['city', 'town', 'village', 'municipality', 'suburb', 'borough', 'quarter'])
   const r = results.find((x) => cityLike.has(x.placeType)) ?? results[0] ?? null
@@ -379,49 +526,110 @@ export function pickStops(brief: CityStop[], chosen: CityStop[]): CityStop[] {
   })
 }
 
-/**
- * Days for each city: the lengths asked for, the rest shared out evenly among the others; when the
- * asked-for lengths do not fit the trip, the cities without one get a day each and the asked ones shrink
- * from the end, so every city keeps at least one day.
- */
-export function splitDays(total: number, wanted: Array<number | null>): number[] {
-  const n = wanted.length
-  const out = wanted.map((w) => (w && w > 0 ? w : 0))
-  const free = out.map((w, i) => (w === 0 ? i : -1)).filter((i) => i >= 0)
-  let left = total - out.reduce((a, b) => a + b, 0)
-  if (free.length) {
-    const share = Math.max(1, Math.floor(left / free.length))
-    free.forEach((i) => (out[i] = share))
-    left = total - out.reduce((a, b) => a + b, 0)
-    for (let k = 0; left > 0; k = (k + 1) % free.length, left--) out[free[k]]++
-  } else if (left > 0) out[n - 1] += left
-  // Too long: take days back from the end, never below one a city.
-  for (let i = n - 1; out.reduce((a, b) => a + b, 0) > total && i >= 0; ) {
-    if (out[i] > 1) out[i]--
-    else i--
-  }
-  return out
-}
+export { splitDays } from './timeCheck.js'
 
-async function buildPlan(ctx: AppContext, state: ConversationState, chosen: NonNullable<Understanding['chosen_cities']>, lang: Lang, history: LlmMessage[], userId?: string): Promise<{ text: string; card: Card | null }> {
+async function buildPlan(
+  ctx: AppContext,
+  state: ConversationState,
+  chosen: NonNullable<Understanding['chosen_cities']>,
+  lang: Lang,
+  history: LlmMessage[],
+  userId?: string,
+  pre: { notes: TimeNote[]; assumptions: string[]; userText?: string; onProgress?: (p: Omit<Progress, 'at'>) => void } = { notes: [], assumptions: [] },
+): Promise<{ text: string; card: Card | null; cards?: Card[] }> {
   const b = state.brief
-  if (!b.countryCode && b.cities.length === 0 && chosen.length === 0) return { text: T[lang].needPlace, card: null }
+  if (!b.countryCode && b.cities.length === 0 && chosen.length === 0 && !(b.countries ?? []).length) return { text: T[lang].needPlace, card: null }
   if (!b.startDate || !b.endDate) return { text: T[lang].needDates, card: null }
   const dates = datesBetween(b.startDate, b.endDate)
 
-  // Which cities: the ones named, else the current suggestions, else fresh suggestions. A city the
-  // traveller asked for is never dropped quietly: the model's pick is used only when it keeps them all.
+  // Which cities: the ones named, else the bases chosen for the wishes, else the current suggestions, else
+  // fresh suggestions. A city the traveller asked for is never dropped quietly.
   const stops = pickStops(b.cities, toStops(chosen))
-  let cities: CitySuggestion[] = []
+  const named: Array<{ city: CitySuggestion; days: number | null }> = []
+  const routeSaid = pre.userText ? routeInText(pre.userText) : null
   for (const st of stops) {
-    // A city without its own country is looked for in the trip's country first, then anywhere.
-    const c =
-      (await resolveCity(ctx, st.name, st.countryCode ?? b.countryCode, lang, state.suggestions)) ??
-      (st.countryCode ? null : await resolveCity(ctx, st.name, null, lang, state.suggestions))
+    // A city without its own country is looked for in the trip's countries (worldwide only without any).
+    const c = await resolveCity(ctx, withRegion(st), cityScope(st, b), lang, state.suggestions)
+    // With a written route, a name not found here is looked for again below, stop by stop.
+    if (!c && routeSaid && routeSaid.stops.length >= 2) continue
     if (!c) return { text: T[lang].cityNotFound(st.name), card: null }
-    cities.push(c)
+    named.push({ city: c, days: st.days })
   }
   if (stops.length) b.cities = stops
+  // A route the traveller wrote with arrows is the city list, in that order — whatever the model kept
+  // (it once dropped 萨里塞尔卡). Each stop is matched to a city found above, else looked up itself
+  // (by its Chinese name, then its Wikidata English name) in the trip's countries.
+  const route = routeSaid
+  let routeFixed: typeof named | null = null
+  if (route && route.stops.length >= 2) {
+    const scope = cityScope({ countryCode: null }, b)
+    const norm = (x: string) => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\s\-'’.]/g, '')
+    const same = (a: CitySuggestion, c: CitySuggestion) => a === c || (!!c.wikidataId && a.wikidataId === c.wikidataId) || haversineKm(a.latlng, c.latlng) < 3
+    const found: Array<CitySuggestion | null> = []
+    for (const stop of route.stops) {
+      let c: CitySuggestion | null = named.find((n) => [n.city.name, n.city.nameEn ?? ''].some((x) => x && norm(x) === norm(stop)))?.city ?? null
+      if (!c) c = await resolveCity(ctx, stop, scope, lang, state.suggestions)
+      if (!c && CJK.test(stop)) {
+        const en = await placeNameIn(ctx.fetcher, stop, 'en', scope).catch(() => null)
+        if (en) c = named.find((n) => norm(n.city.nameEn ?? n.city.name) === norm(en))?.city ?? (await resolveCity(ctx, en, scope, lang, state.suggestions))
+      }
+      found.push(c)
+    }
+    // Chinese spellings of small places vary ("萨里塞尔卡" / Wikidata "萨里塞尔凯丘陵"): a stop still not found
+    // takes, in order, a city of the model's list that no other stop matched...
+    // (only when the counts agree, so a city the model added on its own is never put on the route)
+    const spare = named.map((n) => n.city).filter((c) => !found.some((f) => f && same(f, c)))
+    if (spare.length === found.filter((f) => !f).length) for (let i = 0; i < found.length; i++) if (!found[i]) found[i] = spare.shift()!
+    // ...else the model gives its English name, which is then looked up on the map.
+    const missing = route.stops.filter((_, i) => !found[i])
+    if (missing.length) {
+      const en = await englishPlaceNames(ctx, missing, briefCountries(b)).catch(() => ({}) as Record<string, string>)
+      for (let i = 0; i < found.length; i++) {
+        const name = !found[i] ? en[route.stops[i]!] : undefined
+        if (name) found[i] = await resolveCity(ctx, name, scope, lang, state.suggestions)
+      }
+    }
+    const list: typeof named = []
+    for (let i = 0; i < found.length; i++) {
+      const c = found[i]
+      if (!c) return { text: T[lang].cityNotFound(route.stops[i]!), card: null }
+      if (!list.some((x) => same(x.city, c))) list.push({ city: c, days: named.find((n) => n.city === c)?.days ?? null })
+    }
+    routeFixed = list
+    b.cities = list.map((x) => ({ name: x.city.nameEn ?? x.city.name, countryCode: x.city.countryCode, days: x.days }))
+  }
+  // With wishes to plan around, only the cities the traveller actually wrote are fixed: a city the model
+  // added on its own ("Tromsø" for whales) is left to the bases step, which can choose several per country.
+  let fixed = routeFixed ?? named
+  if (!routeFixed && (b.experiences ?? []).length && named.length && pre.userText) {
+    let names = new Map<string, { zh: string | null; en: string | null }>()
+    try {
+      names = await itemNames(ctx.fetcher, named.map((n) => n.city.wikidataId).filter((x): x is string => !!x))
+    } catch {
+      // compare the names as found
+    }
+    const said = pre.userText.toLowerCase()
+    const norm = (x: string) => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    fixed = named.filter((n) => {
+      const alt = n.city.wikidataId ? names.get(n.city.wikidataId) : undefined
+      return [n.city.name, n.city.nameEn, alt?.zh, alt?.en]
+        .filter((x): x is string => !!x)
+        .flatMap((x) => [x, bare(x)])
+        .some((x) => x.length >= 2 && (said.includes(x.toLowerCase()) || norm(said).includes(norm(x))))
+    })
+    if (fixed.length < named.length) b.cities = b.cities.filter((_, i) => fixed.includes(named[i]!))
+  }
+  pre.onProgress?.({ stage: 'bases' })
+  const check = await checkTrip(ctx, b, dates, lang, {
+    travelDays: { out: !!b.flightOutDate && b.flightOutDate === b.startDate, home: !!b.homeDate && b.homeDate === b.endDate },
+    route: !!routeFixed && routeFixed.length >= 2,
+    resolve: (name, cc) => resolveCity(ctx, name, cc ?? cityScope({ countryCode: null }, b), lang, state.suggestions),
+    fixed,
+    notes: pre.notes,
+    assumptions: pre.assumptions,
+  })
+  let cities: CitySuggestion[] = check.cities ?? fixed.map((n) => n.city)
+  let lengths: number[] | null = check.lengths
   if (cities.length === 0) {
     if (state.suggestions.length === 0) await suggestCities(ctx, state, [], lang, history)
     cities = state.suggestions.slice(0, cityCount(dates.length))
@@ -429,6 +637,7 @@ async function buildPlan(ctx: AppContext, state: ConversationState, chosen: NonN
   if (cities.length === 0) return { text: T[lang].noCities, card: null }
   if (cities.length > dates.length) return { text: T[lang].tooManyCities(cities.length, dates.length), card: null }
   cities = cities.slice(0, MAX_PLAN_CITIES)
+  const before = cities.map((c) => c.name)
   // A Chinese trip names every city in Chinese when Wikidata has a Chinese name ("赫尔辛基", not "Helsinki").
   if (lang === 'zh' && cities.some((c) => !CJK.test(c.name) && c.wikidataId)) {
     try {
@@ -451,12 +660,14 @@ async function buildPlan(ctx: AppContext, state: ConversationState, chosen: NonN
       }
     }
   }
+  renameInCheck(check.card, new Map(before.map((n, i) => [n, cities[i]!.name])))
 
-  // Split the days across the cities, in order: what the traveller asked for each, the rest shared out.
-  const lengths = splitDays(dates.length, cities.map((_, i) => (stops.length === cities.length ? stops[i].days : null)))
+  // Split the days across the cities, in order: the trip check's arrangement, else what the traveller asked
+  // for each, the rest shared out.
+  if (!lengths || lengths.length !== cities.length) lengths = splitDays(dates.length, cities.map((_, i) => (stops.length === cities.length ? stops[i].days : null)))
   let cursor = 0
   const segments = cities.map((c, i) => {
-    const n = lengths[i]
+    const n = lengths![i]!
     const seg = {
       destination: { name: c.name, nameEn: c.nameEn ?? null, displayName: c.displayName, countryCode: c.countryCode, latlng: c.latlng, radiusKm: c.radiusKm, osmUrl: c.osmUrl, wikidataId: c.wikidataId },
       startDate: dates[cursor],
@@ -465,6 +676,9 @@ async function buildPlan(ctx: AppContext, state: ConversationState, chosen: NonN
     cursor += n
     return seg
   })
+  // Must-dos as slots on a day of their base (to book locally), aurora evenings in the dark bases.
+  const wishes = b.experiences ?? []
+  const extras = check.covers.flatMap((cov, seg) => cov.map((i) => wishes[i]).filter((w) => w && SLOT_KINDS.has(w.kind)).map((w) => ({ segment: seg, need: w!.need, kind: w!.kind })))
   const country = b.countryCode ? getCountry(b.countryCode) : undefined
   const first = segments[0].destination
   const countries = [...new Set(segments.map((s) => s.destination.countryCode).filter((x): x is string => Boolean(x)))].map((code) => getCountry(code)).filter((x): x is NonNullable<typeof x> => Boolean(x))
@@ -489,14 +703,21 @@ async function buildPlan(ctx: AppContext, state: ConversationState, chosen: NonN
     arriveAt: b.arriveAt,
     leaveAt: b.leaveAt,
     edgeDays: b.edgeDays ?? 'half',
+    flightDayFirst: !!b.flightOutDate && b.flightOutDate === b.startDate,
+    flightDayLast: !!b.homeDate && b.homeDate === b.endDate,
     avoidPlaces: b.avoidPlaces,
     via: 'assistant',
+    stays: b.stays || undefined,
+    extras: extras.length ? extras : undefined,
+    auroraSegments: check.aurora.length && check.cities ? check.aurora : undefined,
   }
 
-  const wishes = [b.notes, b.keywords.join(', '), b.popularity, b.foodFocus ? 'food' : null].filter(Boolean).join('; ')
+  const wishText = [b.notes, b.keywords.join(', '), b.popularity, b.foodFocus ? 'food' : null, b.audience ? `for ${b.audience} travellers` : null].filter(Boolean).join('; ')
   const view = await createPlan(ctx.db, ctx.fetcher, input, {
     userId,
-    selectBoost: wishes
+    lang,
+    onStage: (stage, city) => pre.onProgress?.({ stage, ...(city ? { city: city.name, i: city.i, n: city.n } : {}) }),
+    selectBoost: wishText
       ? async (seg, candidates) => {
           const top = candidates
             .filter((c) => !c.mealOnly)
@@ -509,7 +730,7 @@ async function buildPlan(ctx: AppContext, state: ConversationState, chosen: NonN
             ctx.env,
             [
               { role: 'system', content: boostPrompt() },
-              { role: 'user', content: `Wishes: ${wishes}. Pick at most ${max}.\n${list}` },
+              { role: 'user', content: `Wishes: ${wishText}. Pick at most ${max}.\n${list}` },
             ],
             200,
             boostSchema,
@@ -524,10 +745,19 @@ async function buildPlan(ctx: AppContext, state: ConversationState, chosen: NonN
   const compact = (card as Extract<Card, { type: 'plan' }>).days
     .map((d, i) => {
       const tr = d.transfer
-        ? ` [travel day: ${d.transfer.from} → ${d.transfer.to}, ${d.transfer.mode === 'flight' ? `about ${d.transfer.km} km, flight or ferry` : `about ${Math.round(d.transfer.minutes / 6) / 10} h by car, ${d.transfer.km} km`}]`
-        : ''
+        ? ` [travel day: ${d.transfer.from} → ${d.transfer.to}, ${
+            d.transfer.mode === 'flight'
+              ? `about ${d.transfer.km} km, by air${d.transfer.rail === true ? ' (a train also exists)' : d.transfer.rail === false ? ' (no railway between them)' : ''} — never say ferry`
+              : `about ${Math.round(d.transfer.minutes / 6) / 10} h by car, ${d.transfer.km} km`
+          }]`
+        : d.flight === 'out'
+          ? ' [flight day out: only the journey, no sightseeing]'
+          : d.flight === 'home'
+            ? ' [flight home: only the journey, no sightseeing]'
+            : ''
       const light = d.daylight === 'polar_night' ? ' (polar night)' : d.daylight && typeof d.daylight === 'object' ? ` (only ${d.daylight.hours} h of daylight)` : ''
-      return `Day ${i + 1} ${d.date}${d.city ? ` ${d.city}` : ''}${tr}${light}${d.rainy ? ' (rain forecast)' : ''}: ${d.places.join(', ') || '-'}${d.meals.length ? `; meals near: ${d.meals.join(', ')}` : ''}`
+      const extra = d.extras?.length ? `; must-do to book locally: ${d.extras.join(', ')}` : ''
+      return `Day ${i + 1} ${d.date}${d.city ? ` ${d.city}` : ''}${tr}${light}${d.rainy ? ' (rain forecast)' : ''}: ${d.places.join(', ') || '-'}${d.meals.length ? `; meals near: ${d.meals.join(', ')}` : ''}${extra}${d.aurora ? '; evening kept for the aurora' : ''}`
     })
     .join('\n')
   // No prices are known, so the plan cannot be checked against a budget: the reply must say so.
@@ -541,11 +771,24 @@ async function buildPlan(ctx: AppContext, state: ConversationState, chosen: NonN
     flightShape(view.input),
     view.plan.days.some((d) => d.transfer?.mode === 'flight') ? 'the day of the flight between cities is a travel day with only one or two places near the hotel' : null,
     view.plan.days.some((d) => d.free) ? 'some afternoons are left free on purpose' : null,
-    view.plan.days.some((d) => d.hot) ? 'hot weather: outdoor places kept to mornings and evenings' : null,
+    hotShape(view),
   ].filter(Boolean)
+  // What the check found that the traveller must hear first (a wish that cannot be done, a date problem).
+  const problems = [
+    ...check.card.unmet.map((x) => `"${x.need}" cannot be done on this trip${x.why ? `: ${x.why}` : ''}`),
+    ...check.card.time.flatMap((t) =>
+      t.kind === 'event_misplaced' ? [`"${t.need}" falls on ${t.date} but the traveller is in ${t.base} then`] : t.kind === 'transfer_holiday' ? [`a move between cities on ${t.date} is a public holiday (${t.holiday})`] : [],
+    ),
+  ]
+  pre.onProgress?.({ stage: 'writing' })
   const msgs: LlmMessage[] = [
     { role: 'system', content: summaryPrompt(lang) },
-    { role: 'user', content: `Wishes: ${JSON.stringify(b)}\nPlan:\n${compact}\nHow the days are shaped: ${shape.join('; ') || 'normal'}\nCaveats: ${[...view.plan.warnings, ...budgetNote, 'opening hours not verified', 'visit lengths are estimates'].join('; ')}` },
+    {
+      role: 'user',
+      content: `Wishes: ${JSON.stringify(b)}\nPlan:\n${compact}\nHow the days are shaped: ${shape.join('; ') || 'normal'}\nCaveats: ${[...view.plan.warnings, ...budgetNote, 'opening hours not verified', 'visit lengths are estimates'].join('; ')}${
+        problems.length ? `\nProblems the app found — say these FIRST, plainly, with what to do instead, before any highlight: ${problems.join('; ')}` : ''
+      }`,
+    },
   ]
   // The plan is already built and saved: a busy AI service must not lose it, so the summary falls back to plain text.
   const summarise = async () => {
@@ -574,12 +817,47 @@ async function buildPlan(ctx: AppContext, state: ConversationState, chosen: NonN
     const highlights = card0.days.flatMap((d) => d.places).slice(0, 3)
     reply = T[lang].planFallback(card0.days.length, highlights)
   }
-  return { text: reply.slice(0, 1500), card }
+  // Moves between bases, from the plan's own transfers (road route or distance), with any holiday that day.
+  const holidayOn = (date: string) => {
+    const n = check.card.time.find((x): x is Extract<TimeNote, { kind: 'holiday' }> => x.kind === 'holiday' && x.dates.includes(date))
+    return n ? n.names[n.dates.indexOf(date)]! : null
+  }
+  check.card.route = view.plan.days.flatMap((d) =>
+    d.transfer
+      ? [{ from: d.transfer.fromName, to: d.transfer.toName, date: d.date, mode: d.transfer.mode, km: d.transfer.km, minutes: d.transfer.minutes, holiday: holidayOn(d.date), ...(d.transfer.long ? { long: true } : {}), ...(d.transfer.rail !== undefined ? { rail: d.transfer.rail } : {}) }]
+      : [],
+  )
+  const showCheck = check.card.bases.length > 1 || check.card.time.length > 0 || check.card.unmet.length > 0 || check.card.assumptions.length > 0 || check.card.food.length > 0
+  return { text: reply.slice(0, 1500), card, cards: showCheck ? [check.card, card] : [card] }
+}
+
+/** The check was written before Chinese names were looked up: use the plan's names everywhere. */
+function renameInCheck(card: CheckCard, names: Map<string, string>) {
+  const n = (x: string) => names.get(x) ?? x
+  card.bases = card.bases.map((x) => ({ ...x, name: n(x.name) }))
+  card.food = card.food.map((f) => ({ ...f, city: n(f.city) }))
+  card.time = card.time.map((t) => ('city' in t ? { ...t, city: n(t.city) } : t.kind === 'event_misplaced' ? { ...t, base: n(t.base) } : t.kind === 'long_haul' ? { ...t, to: n(t.to) } : t))
+  if (card.flex) card.flex = { ...card.flex, base: n(card.flex.base) }
 }
 
 /** "人少一点", "避开人潮", "不要太挤", "less crowded", "avoid the crowds", "quieter places". */
 export function wantsFewerCrowds(text: string): boolean {
   return /人少|人不多|人少一点|避开人(潮|群)|不要太挤|别太挤|不挤|冷门|小众|less crowded|fewer (crowds|people|tourists)|avoid(ing)? (the )?crowds|not (too )?crowded|quiet(er)? (places|spots)|off the beaten/i.test(text)
+}
+
+/** Hot weather only where it is: "hot weather in Ho Chi Minh City (days 7–10)", never the whole trip. */
+function hotShape(view: { input: { destination: { name: string }; segments?: Array<{ destination: { name: string } }> }; plan: { days: Array<{ hot?: boolean; segment?: number }> } }): string | null {
+  const hot = view.plan.days.map((d, i) => ({ d, i })).filter(({ d }) => d.hot)
+  if (!hot.length) return null
+  const where = [...new Set(hot.map(({ d }) => (d.segment !== undefined ? view.input.segments?.[d.segment]?.destination.name : view.input.destination.name) ?? view.input.destination.name))]
+  const days = hot.map(({ i }) => i + 1)
+  const span = days.length > 1 ? `days ${days[0]}–${days[days.length - 1]}` : `day ${days[0]}`
+  return `hot weather ONLY in ${where.join(', ')} (${span}): outdoor places there kept to mornings and evenings — do not call the other cities hot`
+}
+
+/** "住宿也帮我安排", "帮我找酒店", "推荐住宿", "book / find / suggest hotels". */
+export function wantsStays(text: string): boolean {
+  return /(安排|帮我找|帮忙找|推荐|找|订|选)[^。！？\n]{0,8}(住宿|酒店|旅馆|民宿|住的地方)|(住宿|酒店|住的地方)[^。！？\n]{0,8}(安排|推荐|帮我|也要|一起)|(book|find|suggest|recommend|arrange|sort out|pick)[^.!?\n]{0,25}(hotels?|accommodation|places? to stay|stays?)\b/i.test(text)
 }
 
 /** What the reply may say about flight times: only what the plan actually knows. */
@@ -588,9 +866,9 @@ function flightShape(input: { edgeDays?: string; arriveAt?: string | null; leave
   const a = input.arriveAt
   const l = input.leaveAt
   if (a && l) return `flight times known and used: day 1 starts after landing at ${a} (plus getting into the city), the last day ends in time for the ${l} flight home — do NOT ask for flight times`
-  if (a) return `landing time known (${a}) and used for day 1; the flight home time is unknown, so the last day is planned as leaving around noon — invite them to share the flight home time`
-  if (l) return `flight home time known (${l}) and used for the last day; the landing time is unknown, so day 1 is planned as arriving around noon — invite them to share the landing time`
-  return 'flight times unknown: first day planned as arriving around noon (afternoon only), last day as leaving around noon — ask them to share flight times to adjust'
+  if (a) return `landing time known (${a}) and used for day 1; the flight home time is unknown, so the last day is planned as leaving around noon`
+  if (l) return `flight home time known (${l}) and used for the last day; the landing time is unknown, so day 1 is planned as arriving around noon`
+  return 'flight times unknown: first day planned as arriving around noon (afternoon only), last day as leaving around noon'
 }
 
 /** "您可以随时补充航班时间" / "share your flight times": asking for flight times. */
@@ -599,6 +877,10 @@ export function asksForFlightTimes(text: string): boolean {
 }
 
 const CJK = /[\u3400-\u9fff]/
+/** "东京都" / "首尔特别市" / "Tokyo Metropolis" as people write them: "东京" / "首尔" / "Tokyo". */
+const bare = (n: string) => n.replace(/(特别市|广域市|特別市|自治市|都|市|府|县|縣)$/u, '').replace(/\s+(metropolis|city|special city|prefecture)$/i, '')
+/** "Tromsø" = "Tromso", "Reykjavík" = "reykjavik". */
+const foldName = (x: string) => x.toLowerCase().replace(/ø/g, 'o').replace(/æ/g, 'ae').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\s\-'’.]/g, '')
 /** Chinese replies must contain Chinese; English ones must not be mostly Chinese. */
 function inLanguage(text: string, lang: Lang): boolean {
   if (!text.trim()) return false
@@ -608,10 +890,44 @@ function inLanguage(text: string, lang: Lang): boolean {
 }
 
 /** The conversation's language follows what the traveller writes (Chinese text → Chinese), else the interface. */
-export function conversationLang(text: string, ui: Lang): Lang {
-  if (CJK.test(text)) return 'zh'
-  if ((text.match(/[A-Za-z]/g) ?? []).length >= 6) return 'en'
-  return ui
+export function conversationLang(text: string, ui: Lang, earlier: string[] = []): Lang {
+  return conversationLangOf(text, ui, earlier)
+}
+
+/**
+ * "What is worth doing in Seoul and Tokyo in July?": real places per city right away (no plan yet), the
+ * past-years weather of those months, and seasonal events as general knowledge. Never repeats places.
+ */
+async function recommendPlaces(ctx: AppContext, state: ConversationState, u: Understanding, lang: Lang, notes: TimeNote[], previous: PlacesCard | null): Promise<{ text: string; card: Card | null; cards?: Card[] }> {
+  const b = state.brief
+  const stops = b.cities.length ? b.cities : toStops((u.consider_cities ?? []).slice(0, 3), null).filter((c) => !c.countryCode || !(b.countries ?? []).length || (b.countries ?? []).includes(c.countryCode))
+  if (!stops.length) {
+    if (b.countryCode) return suggestCities(ctx, state, [], lang, [])
+    return { text: T[lang].needPlace, card: null }
+  }
+  const cities: CitySuggestion[] = []
+  for (const st of stops.slice(0, 3)) {
+    try {
+      // A city is looked for in its own country; without one, in all the trip's countries at once (the
+      // best-known of the same-name places wins: Queenstown NZ, not Tasmania); never worldwide when the
+      // trip's countries are known — "Sydney" alone also matches a town in Canada.
+      const c = await resolveCity(ctx, withRegion(st), cityScope(st, b), lang, state.suggestions)
+      if (c && !cities.some((x) => x.wikidataId && x.wikidataId === c!.wikidataId)) cities.push(c)
+    } catch {
+      // skip
+    }
+  }
+  if (!cities.length) return { text: T[lang].cityNotFound(stops[0]!.name), card: null }
+  const shown = new Set(state.shown ?? [])
+  const r = await recommendFor(ctx, b, cities, lang, { shown, deeper: !!u.deeper, previous, today: new Date().toISOString().slice(0, 10) })
+  state.shown = [...shown, ...r.ids].slice(-300)
+  if (!r.card.cities.some((c) => c.picks.length)) return { text: T[lang].noPlaces, card: null }
+  const cards: Card[] = []
+  if (notes.length) cards.push({ type: 'check', assumptions: [], bases: [], unmet: [], route: [], time: notes, flex: null, food: [], season: [] })
+  cards.push(r.card)
+  // One city: never "each city".
+  const lead = r.card.cities.length === 1 ? T[lang].placesLeadOne(r.card.cities[0]!.name) : T[lang].placesLead
+  return { text: r.reply || lead, card: r.card, cards }
 }
 
 async function modifyPlan(ctx: AppContext, state: ConversationState, u: Understanding, lang: Lang, history: LlmMessage[], userId?: string): Promise<{ text: string; card: Card | null }> {
@@ -666,10 +982,26 @@ export function joinNames(ds: Array<{ name: string; nameEn?: string | null }>, l
   return ds.map((d) => (CJK.test(d.name) ? (d.nameEn ?? d.name) : d.name)).join(' · ')
 }
 
+/**
+ * Countries the traveller named in their latest message that the trip did not have: they are the trip's
+ * destination now. Cities of other countries are dropped; the old suggestions, places and plan too.
+ */
+export function applySaidCountries(state: ConversationState, said: string[]): boolean {
+  const b = state.brief
+  const have = briefCountries(b)
+  if (!said.length || said.every((c) => have.includes(c))) return false
+  state.brief = { ...b, countries: said, countryCode: said[0]!, cities: b.cities.filter((c) => !!c.countryCode && said.includes(c.countryCode)) }
+  state.suggestions = []
+  state.shown = []
+  state.planId = null
+  return true
+}
+
 export async function sendMessage(ctx: AppContext, id: string, text: string, uiLang: Lang): Promise<Conversation> {
   const conv = getConversation(ctx, id)
-  // Reply in the language the traveller is writing, whatever the interface language is.
-  const lang = conversationLang(text, uiLang)
+  // Reply in the language the traveller writes — and keep to it: a message of place names only does not
+  // switch a Chinese conversation to English.
+  const lang = conversationLang(text, uiLang, conv.messages.filter((m) => m.role === 'user').map((m) => m.text))
   const userMsg: ChatMessage = { id: randomUUID(), role: 'user', text: text.slice(0, 2000), createdAt: now() }
   conv.messages.push(userMsg)
   if (conv.messages.filter((m) => m.role === 'user').length === 1) conv.title = text.trim().slice(0, 40)
@@ -679,10 +1011,16 @@ export async function sendMessage(ctx: AppContext, id: string, text: string, uiL
     .filter((m) => !m.error)
     .map((m) => ({ role: m.role, content: m.text.slice(0, 500) }))
   let reply: ChatMessage
+  setProgress(id, { stage: 'understand' })
   try {
     const plan = conv.state.planId ? safePlan(ctx, conv.state.planId) : null
     if (conv.state.planId && !plan) conv.state.planId = null
-    const context = `Current brief: ${JSON.stringify(conv.state.brief)}\nLast city suggestions: ${conv.state.suggestions.map((s) => s.name).join(', ') || 'none'}\nCurrent plan:\n${planContext(plan, lang)}\nReply language: ${replyLanguage(lang)}`
+    // "我问的是澳洲" / "不对": the last answer was wrong — read the latest message again, admit it first.
+    const correcting = isCorrection(userMsg.text)
+    const placesBefore = briefCountries(conv.state.brief)
+    const context = `Current brief: ${JSON.stringify(conv.state.brief)}\nLast city suggestions: ${conv.state.suggestions.map((s) => s.name).join(', ') || 'none'}\nCurrent plan:\n${planContext(plan, lang)}\nReply language: ${replyLanguage(lang)}${
+      correcting ? '\nThe traveller says your last answer was WRONG. Take the destination, dates and wishes from their LATEST message (it wins over the brief and earlier turns); do not repeat the last answer.' : ''
+    }`
     const u = await completeJson<Understanding>(ctx.fetcher, ctx.env, [
       { role: 'system', content: understandPrompt(new Date().toISOString().slice(0, 10)) },
       { role: 'system', content: context },
@@ -690,37 +1028,146 @@ export async function sendMessage(ctx: AppContext, id: string, text: string, uiL
       { role: 'user', content: userMsg.text },
     ], 1200, understandSchema)
     conv.state.brief = mergeBrief(conv.state.brief, u.brief)
+    // Countries named in this very message are where the traveller wants to go now, whatever the model
+    // kept from before ("先问首尔，再问七八月的澳洲和新西兰").
+    applySaidCountries(conv.state, countriesInText(userMsg.text))
+    // A new destination: the places recommended and the plan for the old one no longer apply.
+    const placesAfter = briefCountries(conv.state.brief)
+    if (placesBefore.length && placesAfter.length && !placesAfter.some((c) => placesBefore.includes(c))) {
+      conv.state.suggestions = []
+      conv.state.shown = []
+      conv.state.planId = null
+    }
+    // What the traveller wrote plainly (dates, days, people, budget) is never lost to a model that skipped it.
+    conv.state.brief = fillFromText(conv.state.brief, conv.messages.filter((m) => m.role === 'user').map((m) => m.text).reverse().join('\n'), new Date().toISOString().slice(0, 10))
     // The model sometimes fills in today's date when the traveller never said when. Without any word
     // about dates in what they wrote, the start date stays unknown and the app asks for it.
     const userText = conv.messages.filter((m) => m.role === 'user').map((m) => m.text).join(' ')
+    // Only wishes the traveller wrote in THIS conversation: what the season suggests is not theirs.
+    if (conv.state.brief.experiences?.length) conv.state.brief = { ...conv.state.brief, experiences: ownWishes(conv.state.brief.experiences, userText) }
+    if (/本地特色|当地特色|本地菜|当地菜|地道|当地美食|本地美食|local (food|dishes|cuisine)/i.test(userText) && !conv.state.brief.foodFocus) conv.state.brief = { ...conv.state.brief, foodFocus: true }
+    // "吉隆坡 → … → 吉隆坡": home is where the route starts and ends.
+    const route = routeInText(userMsg.text)
+    if (route?.origin && !conv.state.brief.origin) conv.state.brief = { ...conv.state.brief, origin: route.origin }
     // "人少一点" / "avoid crowds" is a wish for quieter places even when the model leaves it out.
     if (!conv.state.brief.popularity && wantsFewerCrowds(userMsg.text)) conv.state.brief = { ...conv.state.brief, popularity: 'offbeat' }
-    const guessedDates = Boolean(conv.state.brief.startDate) && !mentionsDate(userText)
+    // "住宿也帮我安排" / "find us hotels": suggest a real place to stay per city.
+    if (wantsStays(userMsg.text)) conv.state.brief = { ...conv.state.brief, stays: true }
+    // Cities written in the message but missing from the model's brief.
+    if ((conv.state.brief.countries ?? []).length && ['recommend', 'plan', 'suggest_cities', 'ask'].includes(u.action)) {
+      const have = conv.state.brief.cities
+      const named = (await namedCitiesInText(ctx, conv.state.brief.countries ?? [], userMsg.text)).filter(
+        (n) => !have.some((h) => foldName(h.name) === foldName(n.name)),
+      )
+      if (named.length) {
+        // Keep the traveller's order: the model's cities first only when it already had some.
+        conv.state.brief = { ...conv.state.brief, cities: [...have, ...named].slice(0, MAX_PLAN_CITIES) }
+        if (u.action === 'suggest_cities') u.action = 'recommend'
+      }
+    }
+    const today = new Date().toISOString().slice(0, 10)
+    // Dates the app assumed earlier are not the model's guess.
+    const guessedDates = Boolean(conv.state.brief.startDate) && conv.state.brief.startDate !== conv.state.assumedStart && !mentionsDate(userText)
     if (guessedDates) conv.state.brief = { ...conv.state.brief, startDate: null, endDate: null }
-    const rawLead = typeof u.reply === 'string' ? u.reply.trim().slice(0, 800) : ''
+    const rawLead = typeof u.reply === 'string' ? u.reply.trim().slice(0, 1600) : ''
     // A lead-in in the wrong language is dropped (the action's own text, in the right language, follows).
     let lead = rawLead && (inLanguage(rawLead, lang) || u.action === 'ask' || u.action === 'answer') ? rawLead : ''
-    if (guessedDates && u.action === 'plan') {
-      u.action = 'ask'
-      lead = T[lang].needDates
+    const asked = new Set<FollowUp>(conv.state.asked ?? (conv.state.askedLogistics ? ['flights', 'pace'] : []))
+    const hasPlace = (b: Brief) => Boolean(b.countryCode || b.cities.length || (b.countries ?? []).length)
+    // Give first, ask later: with a destination known, a turn is never only questions.
+    if (u.action === 'ask' && hasPlace(conv.state.brief) && !conv.state.planId) {
+      u.action = 'recommend'
+      lead = ''
     }
-    // Before the first plan, ask once where they fly from, their flight times and the pace — never twice,
-    // and never blocking: "先排" plans with half first / last days.
+    const notes: TimeNote[] = []
+    const assumptions: string[] = []
+    let pastYear: { said: string; assumed: string } | null = null
+    // A date already past: plan the next time it comes round, say so at the top, and ask once.
+    const b1 = conv.state.brief
+    if (b1.startDate && b1.startDate < today) {
+      const start = nextOccurrence(b1.startDate, today)
+      const shift = datesBetween(b1.startDate, start).length - 1
+      pastYear = { said: b1.startDate, assumed: start }
+      notes.push({ kind: 'date_past', said: b1.startDate, assumed: start })
+      conv.state.brief = { ...b1, startDate: start, endDate: b1.endDate ? addDays(b1.endDate, shift) : null }
+      if (conv.state.assumedStart === b1.startDate) conv.state.assumedStart = start
+    }
+    // "12/20 是航班日、1/3 是回国日": both days stay in the trip, without sightseeing; the days left to
+    // see things are counted again and a shortfall is said first.
+    {
+      const b3 = conv.state.brief
+      const said = travelDaysInText(conv.messages.filter((m) => m.role === 'user').map((m) => m.text).reverse().join('\n'), b3.startDate, today)
+      const out = said.out ?? b3.flightOutDate ?? null
+      const home = said.home ?? b3.homeDate ?? null
+      if (out || home) {
+        if (conv.state.wantDays == null && b3.days) conv.state.wantDays = b3.days
+        const start = out ?? b3.startDate
+        const end = home ?? b3.endDate ?? (start && b3.days ? addDays(start, b3.days - 1) : null)
+        if (start && end && end > start) {
+          conv.state.brief = { ...b3, flightOutDate: out, homeDate: home, startDate: start, endDate: end, days: datesBetween(start, end).length }
+          if (conv.state.assumedStart && conv.state.assumedStart !== start) conv.state.assumedStart = null
+        }
+      }
+    }
+    // Planning without dates: assume them and say so (asked once; never blocks the plan).
+    let datesAssumed = false
+    if (u.action === 'plan' && hasPlace(conv.state.brief) && (!conv.state.brief.startDate || !conv.state.brief.endDate)) {
+      const b2 = conv.state.brief
+      const start = b2.startDate ?? assumedStart(b2.months ?? [], today, userText)
+      const perCity = b2.cities.reduce((n, c) => n + (c.days ?? 0), 0)
+      const days = b2.days ?? (perCity || Math.max(3, 3 * Math.max(1, b2.cities.length, (b2.countries ?? []).length)))
+      conv.state.brief = { ...b2, startDate: start, endDate: addDays(start, days - 1), days }
+      conv.state.assumedStart = start
+      datesAssumed = true
+      assumptions.push(T[lang].assumedDates(start, days))
+    } else if (u.action === 'plan' && conv.state.assumedStart && conv.state.brief.startDate === conv.state.assumedStart) {
+      assumptions.push(T[lang].assumedDates(conv.state.assumedStart, conv.state.brief.days ?? 0))
+      datesAssumed = true
+    }
     const b0 = conv.state.brief
-    if (u.action === 'plan' && !conv.state.planId && !conv.state.askedLogistics && !b0.origin && !b0.arriveAt && !b0.leaveAt && !b0.edgeDays && !b0.pace) {
-      u.action = 'ask'
-      lead = T[lang].askLogistics
+    if (u.action === 'plan' && b0.startDate && b0.endDate && (b0.flightOutDate || b0.homeDate)) {
+      const all = datesBetween(b0.startDate, b0.endDate)
+      const play = all.filter((d) => d !== b0.flightOutDate && d !== b0.homeDate)
+      notes.push({ kind: 'travel_days', out: b0.flightOutDate ?? null, home: b0.homeDate ?? null })
+      const want = conv.state.wantDays ?? null
+      if (want && play.length && want > play.length) notes.push({ kind: 'days_short', want, have: play.length, from: play[0]!, to: play[play.length - 1]! })
     }
-    if (u.action === 'ask' && lead === T[lang].askLogistics) conv.state.askedLogistics = true
-    let result: { text: string; card: Card | null } = { text: '', card: null }
-    if (u.action === 'suggest_cities') result = await suggestCities(ctx, conv.state, u.consider_cities ?? [], lang, history)
-    else if (u.action === 'plan') result = await buildPlan(ctx, conv.state, u.chosen_cities ?? [], lang, history, ownerOf(ctx, conv.id))
+    if (u.action === 'plan') {
+      if (b0.budget && b0.budgetIncludesFlights == null) assumptions.push(T[lang].assumedNoFlights)
+      if (!b0.travellers) assumptions.push(T[lang].assumedTravellers)
+      if (!b0.arriveAt && !b0.leaveAt && !b0.edgeDays) assumptions.push(T[lang].assumedHalfDays)
+      if (!b0.pace) assumptions.push(T[lang].assumedPace)
+    }
+    let result: { text: string; card: Card | null; cards?: Card[] } = { text: '', card: null }
+    if (u.action === 'suggest_cities') result = await suggestCities(ctx, conv.state, toStops(u.consider_cities ?? []).map((c) => c.name), lang, history)
+    else if (u.action === 'recommend') {
+      setProgress(id, { stage: 'places' })
+      result = await recommendPlaces(ctx, conv.state, u, lang, notes, lastPlaces(conv))
+    }
+    else if (u.action === 'plan') result = await buildPlan(ctx, conv.state, u.chosen_cities ?? [], lang, history, ownerOf(ctx, conv.id), { notes, assumptions, userText, onProgress: (p) => setProgress(id, p) })
     else if (u.action === 'modify') result = await modifyPlan(ctx, conv.state, u, lang, history, ownerOf(ctx, conv.id))
     // Planning and changes speak for themselves: the model's lead-in was written before the app tried, so it
     // could promise a plan that then failed ("正在为您生成…" above "没有找到…"). Only the app's own text is shown.
-    const body = (u.action === 'plan' || u.action === 'modify' ? [result.text || lead] : [lead, result.text]).filter(Boolean).join('\n\n')
+    // "萨里塞尔卡去了哪里": a question about the plan is answered before the plan is shown again.
+    const asksAboutPlan = (u.action === 'plan' || u.action === 'modify') && /[?？]|为什么|怎么|哪里|去哪|没有了|不见了|\bwhy\b|\bwhere\b|how come/i.test(userMsg.text)
+    let body = (u.action === 'plan' || u.action === 'modify' || u.action === 'recommend' ? [asksAboutPlan ? lead : '', result.text || lead] : [lead, result.text])
+      .filter(Boolean)
+      .filter((x, i, a) => a.indexOf(x) === i)
+      .join('\n\n')
+    if (correcting && body) body = `${T[lang].sorry}\n\n${body}`
+    // At most one question, after the results, never one asked before.
+    const worked = Boolean(result.card || result.cards?.length)
+    if (body && (worked || u.action === 'recommend')) {
+      const next = nextFollowUp(u.action, conv.state.brief, asked, { pastYear: !!pastYear, datesAssumed })
+      if (next) {
+        body += `\n\n${followUpText(next, lang, pastYear, conv.state.brief)}`
+        asked.add(next)
+      }
+    }
+    conv.state.asked = [...asked]
+    const cards = result.cards ?? (result.card ? [result.card] : undefined)
     reply = body
-      ? { id: randomUUID(), role: 'assistant', text: body, createdAt: now(), cards: result.card ? [result.card] : undefined }
+      ? { id: randomUUID(), role: 'assistant', text: body, createdAt: now(), cards }
       : { id: randomUUID(), role: 'assistant', text: T[lang].failed, createdAt: now(), error: true, detail: `Unexpected model output: ${JSON.stringify(u).slice(0, 300)}` }
   } catch (e) {
     const rate = e instanceof ProviderError && (e.code === 'provider_rate_limited' || e.code === 'provider_quota_exceeded')
@@ -735,10 +1182,152 @@ export async function sendMessage(ctx: AppContext, id: string, text: string, uiL
       detail: e instanceof Error ? e.message.slice(0, 400) : String(e).slice(0, 400),
     }
   }
+  progress.delete(id)
   conv.messages.push(reply)
   conv.updatedAt = now()
   saveConversation(ctx, conv)
   return conv
+}
+
+function lastPlaces(conv: Conversation): PlacesCard | null {
+  for (const m of [...conv.messages].reverse()) {
+    const c = m.cards?.find((x): x is PlacesCard => x.type === 'places')
+    if (c) return c
+  }
+  return null
+}
+
+const ZH_NUM: Record<string, number> = { 一: 1, 两: 2, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 }
+const num = (x: string) => (/^\d+$/.test(x) ? Number(x) : (ZH_NUM[x] ?? NaN))
+const CURRENCY_WORDS: Array<[RegExp, string]> = [
+  [/马币|令吉|林吉特|\bMYR\b|\bRM\b|ringgit/i, 'MYR'],
+  [/人民币|\bCNY\b|\bRMB\b/i, 'CNY'],
+  [/美元|美金|\bUSD\b|dollars?/i, 'USD'],
+  [/日元|日币|円|\bJPY\b|\byen\b/i, 'JPY'],
+  [/韩元|\bKRW\b|\bwon\b/i, 'KRW'],
+  [/欧元|\bEUR\b|euros?/i, 'EUR'],
+  [/新币|新加坡元|\bSGD\b/i, 'SGD'],
+  [/港币|\bHKD\b/i, 'HKD'],
+  [/泰铢|\bTHB\b|baht/i, 'THB'],
+]
+const MONTHS_EN = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+
+/**
+ * The basics the traveller wrote plainly, read from their own words when the model left them out:
+ * the start date ("12月20日", "20 December"), the length ("各7天" across two countries = 14, "玩5天"),
+ * how many people ("3个人"), and the budget ("预算每人12000马币"). Only fills what is still unknown.
+ */
+export function fillFromText(b: Brief, text: string, today: string): Brief {
+  const out: Brief = { ...b }
+  if (!out.startDate) {
+    const zh = text.match(/(?:(\d{4})\s*年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/)
+    const en = text.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b/i)
+    const iso = text.match(/\b(\d{4})-(\d{2})-(\d{2})\b/)
+    let y: number | null = null, m: number | null = null, d: number | null = null
+    if (iso) [y, m, d] = [Number(iso[1]), Number(iso[2]), Number(iso[3])]
+    else if (zh) [y, m, d] = [zh[1] ? Number(zh[1]) : null, Number(zh[2]), Number(zh[3])]
+    else if (en) [m, d] = en[1] ? [MONTHS_EN.indexOf(en[2]!.toLowerCase()) + 1, Number(en[1])] : [MONTHS_EN.indexOf(en[3]!.toLowerCase()) + 1, Number(en[4])]
+    if (m && d && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      const md = `${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+      // No year said: the next time it comes — unless it was only just now (then the app asks about the year).
+      const thisYear = `${today.slice(0, 4)}-${md}`
+      const recent = thisYear < today && datesBetween(thisYear, today).length <= 60
+      const date = y ? `${y}-${md}` : recent ? thisYear : nextOccurrence(thisYear, today)
+      if (isoDate(date)) out.startDate = date
+    }
+  }
+  if (!out.months?.length && !out.startDate) {
+    const zhm = text.match(/(十[一二]?|[一二三四五六七八九]{1,3})\s*月(?!\s*[\d一二三四五六七八九十]+\s*[日号])/)
+    const dm = text.match(/(\d{1,2})\s*(?:[、,和到至~-]\s*(\d{1,2})\s*)?月(?!\s*\d)/)
+    let ms: number[] = []
+    if (zhm) ms = zhm[1]!.startsWith('十') ? [zhm[1] === '十' ? 10 : zhm[1] === '十一' ? 11 : 12] : [...zhm[1]!].map((c) => ZH_NUM[c]!).filter(Boolean)
+    else if (dm) ms = [Number(dm[1]), ...(dm[2] ? [Number(dm[2])] : [])]
+    ms = ms.filter((x) => x >= 1 && x <= 12)
+    if (ms.length) out.months = [...new Set(ms)]
+  }
+  if (!out.days) {
+    const places = Math.max(out.cities.length, (out.countries ?? []).length, 1)
+    const each = text.match(/各\s*(\d+|[一两二三四五六七八九十])\s*天/)
+    const total = text.match(/(?:玩|待|去|共|一共|行程)?\s*(\d+|[一两二三四五六七八九十])\s*天/) ?? text.match(/\b(\d+)\s*(?:days?|nights?)\b/i)
+    const n = each ? num(each[1]!) * places : total ? num(total[1]!) : NaN
+    if (n >= 1 && n <= MAX_PLAN_DAYS) out.days = n
+  }
+  if (!out.travellers) {
+    const t = text.match(/(?<![每人均])(\d+|[两二三四五六七八九十])\s*(?:个|位)?\s*(?:人|大人|成人)(?!民)/) ?? text.match(/\b(\d+)\s*(?:people|persons|adults|travellers|travelers|of us)\b/i)
+    const n = t ? num(t[1]!) : NaN
+    if (n >= 1 && n <= 100) out.travellers = n
+  }
+  if (!out.budget) {
+    const m = text.match(/(?:预算|budget)[^\d\n]{0,12}(\d[\d,，]*(?:\.\d+)?)\s*(万|k\b)?/i)
+    if (m) {
+      const amount = Number(m[1]!.replace(/[,，]/g, '')) * (m[2] === '万' ? 10000 : m[2] ? 1000 : 1)
+      if (amount > 0) {
+        out.budget = amount
+        const near = text.slice(Math.max(0, m.index! - 12), m.index! + m[0].length + 16)
+        if (!out.budgetBasis) out.budgetBasis = /每人|每个人|一个人|人均|each|per person|a head/i.test(near) ? 'per_person' : /一共|总共|总预算|in total|altogether/i.test(near) ? 'total' : null
+        if (!out.currency) out.currency = CURRENCY_WORDS.find(([re]) => re.test(near))?.[1] ?? null
+      }
+    }
+  }
+  if (out.startDate && out.days && (!out.endDate || out.endDate < out.startDate)) out.endDate = addDays(out.startDate, out.days - 1)
+  return out
+}
+
+/**
+ * Cities the traveller wrote ("首尔和东京") when the model left "cities" empty: the country's most
+ * populous cities on Wikidata whose Chinese or English name appears in their own words, in that order.
+ */
+export async function namedCitiesInText(ctx: AppContext, countries: string[], text: string): Promise<CityStop[]> {
+  const found: Array<{ at: number; stop: CityStop }> = []
+  const lower = text.toLowerCase()
+  for (const cc of countries.slice(0, 4)) {
+    let list: Awaited<ReturnType<typeof getPopularCities>>['cities'] = []
+    try {
+      list = (await getPopularCities(ctx.fetcher, cc, 40)).cities
+    } catch {
+      continue
+    }
+    for (const c of list) {
+      // "东京都" / "首尔特别市" / "Tokyo Metropolis" are written "东京" / "首尔" / "Tokyo".
+      const names = [c.name.zh, c.name.en].filter((n): n is string => !!n).flatMap((n) => [n, bare(n)]).filter((n) => n.length >= 2)
+      const hits = names.map((n) => lower.indexOf(n.toLowerCase())).filter((i) => i >= 0)
+      if (hits.length && !found.some((f) => f.stop.name === (c.name.en ?? c.name.zh))) found.push({ at: Math.min(...hits), stop: { name: (c.name.en ?? c.name.zh)!, countryCode: cc, days: null } })
+    }
+  }
+  return found.sort((a, b) => a.at - b.at).map((f) => f.stop).slice(0, MAX_PLAN_CITIES)
+}
+
+/** A start date to assume: the 1st of the first month they named (next time it comes), else a month from today. */
+export function assumedStart(months: number[], today: string, text = ''): string {
+  // "6月中" / "mid-June" → the 15th, "月底" / "下旬" / "end of" → the 21st, else the 1st.
+  const day = /月中|中旬|\bmid[- ]/i.test(text) ? '15' : /月底|下旬|月末|\b(end|late) (of )?[a-z]/i.test(text) ? '21' : '01'
+  if (months.length) return nextOccurrence(`${today.slice(0, 4)}-${String(months[0]).padStart(2, '0')}-${day}`, today)
+  return addDays(today, 30)
+}
+
+/**
+ * The one question after a turn's results, most important first: a past date's year, the dates when they
+ * were assumed, whether the budget includes flights, flight times, pace. Never one asked before.
+ */
+export function nextFollowUp(action: Understanding['action'], b: Brief, asked: Set<FollowUp>, f: { pastYear: boolean; datesAssumed: boolean }): FollowUp | null {
+  const order: Array<[FollowUp, boolean]> = [
+    ['year', f.pastYear],
+    ['dates', f.datesAssumed || (action === 'recommend' && !b.startDate)],
+    ['flights_in_budget', action === 'plan' && !!b.budget && b.budgetIncludesFlights == null],
+    ['flights', action === 'plan' && !b.origin && !b.arriveAt && !b.leaveAt && !b.edgeDays],
+    ['pace', action === 'plan' && !b.pace],
+  ]
+  return order.find(([k, due]) => due && !asked.has(k))?.[0] ?? null
+}
+
+function followUpText(k: FollowUp, lang: Lang, past: { said: string; assumed: string } | null, b?: Brief): string {
+  const t = T[lang]
+  if (k === 'year' && past) return t.qYear(past.said, past.assumed)
+  // The length is known ("首尔 2–3 天"): only ask when.
+  if (k === 'dates') return b?.days ? t.qWhen : t.qDates
+  if (k === 'flights_in_budget') return t.qFlightsInBudget
+  if (k === 'flights') return t.qFlights
+  return t.qPace
 }
 
 /** Whether the traveller said anything about when (a date, a month, "next week", a holiday …). */

@@ -1,4 +1,5 @@
 import { Send } from 'lucide-react'
+import { Link } from 'react-router'
 import { Container } from '../components/layout/Container'
 import { Button } from '../components/ui/Button'
 import { FestiveBox, FestiveInput } from '../features/assistant/FestiveDecor'
@@ -14,7 +15,12 @@ export function DecorPreviewPage() {
   const kinds = FESTIVE_KINDS.filter((k): k is Exclude<Festive, 'none'> => k !== 'none').flatMap((k) => (k === 'nye' ? (['nye', 'nye_last'] as const) : [k]))
   return (
     <Container className="py-10">
-      <h1 className="font-display text-2xl font-bold text-ink">{t('festive.previewTitle')}</h1>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h1 className="font-display text-2xl font-bold text-ink">{t('festive.previewTitle')}</h1>
+        <Link to="/hat-preview" className="text-sm font-bold text-ink-soft hover:text-ink">
+          {t('hats.toHats')}
+        </Link>
+      </div>
       <p className="mt-1 text-sm text-ink-soft">{t('festive.previewHint')}</p>
       <div className="mt-6 grid gap-x-8 gap-y-4 md:grid-cols-2">
         {kinds.map((k) => (

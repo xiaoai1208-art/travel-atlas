@@ -38,9 +38,28 @@ const ymd = (date: Date): Ymd => ({ y: date.getFullYear(), m: date.getMonth() + 
 const dayNo = (x: Ymd) => Date.UTC(x.y, x.m - 1, x.d) / 86_400_000
 
 /** Lunar month and day (leap months are flagged and never match a festival). */
+/**
+ * Lunar months the browsers' built-in Chinese calendar (ICU) starts on the wrong day, because the new
+ * moon falls within minutes of midnight Beijing time: 2027 正月 (new moon 23:56 on 6 Feb; ICU says 7 Feb)
+ * and 2030 正月 (00:07 on 3 Feb; ICU says 2 Feb). Checked against the astronomical new moons for
+ * 2025–2035; every other month agrees. [first day, first day of the next month, month]
+ */
+const LUNAR_FIXES: Array<[string, string, number]> = [
+  ['2027-02-06', '2027-03-08', 1],
+  ['2030-01-04', '2030-02-03', 12],
+  ['2030-02-03', '2030-03-04', 1],
+]
+
 export function lunar(date: Date): { month: number; day: number; leap: boolean } | null {
   try {
     const t = ymd(date)
+    const iso = `${t.y}-${String(t.m).padStart(2, '0')}-${String(t.d).padStart(2, '0')}`
+    for (const [from, to, month] of LUNAR_FIXES) {
+      if (iso >= from && iso < to) {
+        const day = Math.round((Date.UTC(t.y, t.m - 1, t.d) - Date.parse(`${from}T00:00:00Z`)) / 86400000) + 1
+        return { month, day, leap: false }
+      }
+    }
     const parts = new Intl.DateTimeFormat('en-u-ca-chinese', { timeZone: 'UTC', month: 'numeric', day: 'numeric' }).formatToParts(new Date(Date.UTC(t.y, t.m - 1, t.d, 4)))
     const m = parts.find((p) => p.type === 'month')?.value ?? ''
     const d = parts.find((p) => p.type === 'day')?.value ?? ''
@@ -162,3 +181,49 @@ export function festiveOn(date: Date): Festive {
   if (t.m >= 9 && t.m <= 11) return 'autumn'
   return 'none'
 }
+
+/**
+ * The festival whose day it is, for the logo's hat: only the day itself (春节 is 正月初一, Christmas is
+ * 25 December, Oktoberfest its opening day), never the days around it and never a season.
+ */
+export function festivalDay(date: Date): HatFestive | null {
+  const t = ymd(date)
+  const n = dayNo(t)
+  const on = (x: Ymd) => dayNo(x) === n
+  const l = lunar(date)
+  if (l && !l.leap) {
+    if (l.month === 1 && l.day === 1) return 'spring_festival'
+    if (l.month === 1 && l.day === 15) return 'lantern'
+    if (l.month === 5 && l.day === 5) return 'dragon_boat'
+    if (l.month === 7 && l.day === 7) return 'qixi'
+    if (l.month === 8 && l.day === 15) return 'mid_autumn'
+    if (l.month === 9 && l.day === 9) return 'chongyang'
+  }
+  if (on(solarTerm(t.y, 15, 4, 3, 7))) return 'qingming'
+  if (t.m === 12 && on(solarTerm(t.y, 270, 12, 20, 23))) return 'dongzhi'
+  if (t.m === 12 && t.d === 31) return 'nye'
+  if (t.m === 1 && t.d === 1) return 'new_year'
+  if (t.m === 12 && t.d === 25) return 'christmas'
+  if (t.m === 2 && t.d === 14) return 'valentine'
+  if (t.m === 4 && t.d === 1) return 'april_fools'
+  if (on(nthWeekday(t.y, 5, 0, 2))) return 'mothers_day'
+  if (on(nthWeekday(t.y, 6, 0, 3))) return 'fathers_day'
+  if (on(midsummerEve(t.y))) return 'midsummer'
+  if (on(oktoberfest(t.y).start)) return 'oktoberfest'
+  if (on(easter(t.y))) return 'easter'
+  if (t.m === 10 && t.d === 31) return 'halloween'
+  if (on(thanksgiving(t.y))) return 'thanksgiving'
+  return null
+}
+
+/** The festivals the logo has a hat for (中元 stays plain; seasons have none). */
+export type HatFestive = Exclude<Festive, 'none' | 'zhongyuan' | 'winter' | 'spring' | 'autumn'>
+
+/** Winter in the northern hemisphere (December–February): frost on the logo and the AI input. */
+export function isWinter(date: Date): boolean {
+  const m = date.getMonth() + 1
+  return m === 12 || m <= 2
+}
+
+/** Festivals that fall in winter, so a "?decor=" preview of them shows the frost too. */
+export const WINTER_KINDS: Festive[] = ['winter', 'christmas', 'dongzhi', 'nye', 'new_year', 'spring_festival', 'lantern', 'valentine']

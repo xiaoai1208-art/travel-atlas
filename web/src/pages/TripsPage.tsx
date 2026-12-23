@@ -63,7 +63,7 @@ export function TripsPage() {
         <ErrorState message={trips.error.message} onRetry={() => trips.refetch()} />
       ) : trips.data.length === 0 ? (
         <Card>
-          <EmptyState icon={<Briefcase />} title={t('trip.emptyTitle')} description={t('trip.emptyBody')} action={newButton} />
+          <EmptyState mascot="idle" title={t('trip.emptyTitle')} description={t('trip.emptyBody')} action={newButton} />
         </Card>
       ) : (
         <>

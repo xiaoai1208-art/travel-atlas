@@ -1,4 +1,3 @@
-import { MapPinOff } from 'lucide-react'
 import { Container } from '../components/layout/Container'
 import { Card } from '../components/ui/Card'
 import { ButtonLink } from '../components/ui/Button'
@@ -11,7 +10,7 @@ export function NotFoundPage() {
     <Container className="pt-14">
       <Card>
         <EmptyState
-          icon={<MapPinOff />}
+          mascot="lost"
           title={t('page.notFound')}
           description={t('page.notFoundBody')}
           action={<ButtonLink to="/">{t('page.backHome')}</ButtonLink>}
