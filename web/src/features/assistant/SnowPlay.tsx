@@ -12,12 +12,12 @@ import { createPortal } from 'react-dom'
  * so the box and the page around it work as usual.
  */
 
-const COL = 2 // px per snow column
+const COL = 1 // px per snow column (fine, so the surface is smooth)
 const INSET = -4 // the snow reaches a little past both ends of the box
 const START = 4 // depth when the page opens (px)
 const CAP = 42 // how deep falling snow gets on its own (it keeps piling up while the page is open)
 const DRAPE = 10 // how far deep snow hangs down over the front of the box (kept clear of the text)
-const SLOPE = 1.1 // steepest step between two columns before snow slides
+const SLOPE = 0.5 // steepest step between two columns (px per px) before snow slides
 const MAX_R = 24
 const MIN_R = 4
 const GRAVITY = 1500 // px/s²
@@ -78,16 +78,39 @@ export function SnowPlay() {
     }
     /** A fixed wavy rim for the snow hanging over the box. */
     let wave = new Float32Array(0)
+    let sm = new Float32Array(0)
+    let tmp = new Float32Array(0)
+    /** Moving average over ±r columns (ends: the average of what is there). */
+    const boxBlur = (src: Float32Array, dst: Float32Array, r: number) => {
+      const n = src.length
+      let sum = 0
+      let count = 0
+      for (let i = 0; i < Math.min(n, r); i++) {
+        sum += src[i]!
+        count++
+      }
+      for (let i = 0; i < n; i++) {
+        if (i + r < n) {
+          sum += src[i + r]!
+          count++
+        }
+        if (i - r - 1 >= 0) {
+          sum -= src[i - r - 1]!
+          count--
+        }
+        dst[i] = sum / count
+      }
+    }
     const waveAt = (i: number) => {
       if (wave.length !== h.length) {
         wave = new Float32Array(h.length)
         const a = Math.random() * 6
-        for (let k = 0; k < h.length; k++) wave[k] = 0.7 + 0.18 * Math.sin(k * 0.09 + a) + 0.12 * Math.sin(k * 0.23 + a * 2)
+        for (let k = 0; k < h.length; k++) wave[k] = 0.7 + 0.18 * Math.sin(k * COL * 0.045 + a) + 0.12 * Math.sin(k * COL * 0.115 + a * 2)
       }
       return wave[i]!
     }
     /** How far the snow hangs down over the box at column i: more where it lies deep, none where swept. */
-    const drapeAt = (i: number) => Math.max(0, Math.min(DRAPE, (h[i]! - 2) * 0.3)) * waveAt(i)
+    const drapeAt = (i: number) => Math.max(0, Math.min(DRAPE, ((sm.length === h.length ? sm[i]! : h[i]!) - 2) * 0.3)) * waveAt(i)
 
     const puff = (x: number, y: number, n: number, spread = 1) => {
       for (let k = 0; k < n; k++)
@@ -133,6 +156,8 @@ export function SnowPlay() {
     let vel = { x: 0, y: 0 }
     let carry = 0
     let cursorSet = false
+    // Keep drawing every frame until this time (after a stroke, while the snow settles).
+    let busyUntil = 0
 
     const toBox = (cx: number, cy: number) => ({ x: cx - rect.left, y: rect.top - cy })
     const onSnow = (p: { x: number; y: number }) => {
@@ -161,55 +186,90 @@ export function SnowPlay() {
       mode = 'ball'
     }
 
-    const plow = (p: { x: number; y: number }) => {
-      const dx = p.x - last.x
+    const BRUSH = 12 // px: half the width of the sweep
+    const BALL_AT = 220 // px² of fresh snow swept before it rolls into a ball
+    // What the last step laid ahead: picked up again by the next step, so it is not fresh snow.
+    let laidAhead = 0
+    /**
+     * One small step of sweeping, from `from` to `to` (a few px at most). The brush is soft: strongest in
+     * the middle, nothing at its edge; a quick stroke takes more than a slow one. What it takes is laid
+     * down as a smooth mound just ahead of it, so the next step picks it up again — a bow wave of snow that
+     * travels with the pointer, grows, and spills off the ends.
+     */
+    const plowStep = (from: { x: number; y: number }, to: { x: number; y: number }, speed: number) => {
+      const dx = to.x - from.x
       const dir = Math.sign(dx)
-      const lo = Math.max(0, Math.floor(colOf(Math.min(p.x, last.x) - 7)))
-      const hi = Math.min(h.length - 1, Math.ceil(colOf(Math.max(p.x, last.x) + 7)))
       // A resting ball in the way is picked up and pushed on.
-      const hit = balls.find((b) => b.mode === 'rest' && b.below === null && Math.abs(b.x - p.x) < b.r + 7 && b.y - b.r < 14)
-      if (hit && dir !== 0) {
+      const hit = dir !== 0 ? balls.find((b) => b.mode === 'rest' && b.below === null && Math.abs(b.x - to.x) < b.r + BRUSH * 0.6 && b.y - b.r < 14) : undefined
+      if (hit) {
         grab(hit)
         return
       }
+      const bite = Math.min(1, 0.25 + speed / 500)
+      const lo = Math.max(0, Math.floor(colOf(to.x - BRUSH)))
+      const hi = Math.min(h.length - 1, Math.ceil(colOf(to.x + BRUSH)))
       let removed = 0
       for (let i = lo; i <= hi; i++) {
-        if (p.y > h[i]! + 10) continue
-        const keep = 0.7
-        if (h[i]! > keep) {
-          removed += h[i]! - keep
-          h[i] = keep
-        }
+        if (to.y > h[i]! + 10) continue
+        const d = Math.abs(INSET + i * COL - to.x) / BRUSH
+        if (d >= 1) continue
+        const w = (1 - d * d) ** 2
+        const take = Math.max(0, h[i]! - 0.6) * w * bite
+        h[i] = h[i]! - take
+        removed += take
       }
       if (removed <= 0) return
       if (dir === 0) {
-        // Pressed straight down: the snow goes to both sides.
-        const a = Math.max(0, lo - 3)
-        const b = Math.min(h.length - 1, hi + 3)
-        h[a] = h[a]! + removed / 2
-        h[b] = h[b]! + removed / 2
+        // Pressed without moving sideways: the snow goes to both sides.
+        for (const side of [-1, 1]) {
+          const c = Math.round(colOf(to.x + side * (BRUSH + 3)))
+          if (c >= 0 && c < h.length) h[c] = h[c]! + removed / 2
+        }
         return
       }
-      // Most of it is pushed ahead into a pile; the rest packs into what will become a ball.
-      const front = dir > 0 ? hi + 1 : lo - 1
-      const ahead = removed * 0.75
-      for (let k = 0; k < 10; k++) {
-        const i = front + dir * k
+      // A smooth mound just ahead of the brush (a little of it packs into what becomes a ball).
+      const ahead = removed * 0.85
+      const centre = to.x + dir * (BRUSH * 0.85 + 5)
+      const sigma = 6
+      let total = 0
+      const weights: Array<[number, number]> = []
+      for (let x = centre - sigma * 2.5; x <= centre + sigma * 2.5; x += COL) {
+        const w = Math.exp(-(((x - centre) / sigma) ** 2) / 2)
+        weights.push([Math.round(colOf(x)), w])
+        total += w
+      }
+      for (const [i, w] of weights) {
+        const add = (ahead * w) / total
         if (i < 0 || i >= h.length) {
           // Pushed off the end: it falls.
-          puff(INSET + (dir > 0 ? h.length * COL : 0), 4, 2, 0.6)
+          if (Math.random() < 0.08) puff(INSET + (i < 0 ? 0 : h.length * COL), 4, 1, 0.6)
           continue
         }
-        h[i] = h[i]! + (ahead * (10 - k)) / 55
+        h[i] = h[i]! + add
       }
-      carry += removed * 0.25 * COL
-      if (Math.random() < 0.5) puff(p.x + dir * 8, Math.max(2, p.y), 1, 0.5)
-      if (carry >= 110) {
+      // Only snow the brush reached for the first time packs into a ball, not the wave it keeps pushing.
+      carry += Math.max(0, removed - laidAhead) * 0.1 * COL
+      laidAhead = ahead
+      // A little spray off the crest when sweeping fast.
+      if (speed > 250 && Math.random() < 0.35) puff(centre, (surface(centre) ?? 2) + 1, 1, 0.45 + speed / 2000)
+      if (carry >= BALL_AT) {
         const r = Math.max(MIN_R, Math.sqrt(carry / Math.PI))
         carry = 0
-        held = spawn(p.x + dir * (r + 4), r)
+        held = spawn(to.x + dir * (r + BRUSH * 0.6), r)
         mode = 'ball'
       }
+    }
+    /** Sweep along the whole move in small steps, so a quick stroke leaves no gaps. */
+    const plow = (p: { x: number; y: number }, speed: number) => {
+      const dist = Math.hypot(p.x - last.x, p.y - last.y)
+      const n = Math.max(1, Math.ceil(dist / 3))
+      let prev = { x: last.x, y: last.y }
+      for (let k = 1; k <= n && mode === 'plow'; k++) {
+        const q = { x: last.x + ((p.x - last.x) * k) / n, y: last.y + ((p.y - last.y) * k) / n }
+        plowStep(prev, q, speed)
+        prev = q
+      }
+      if (mode === 'ball' && held) moveHeld(held, p)
     }
 
     const moveHeld = (b: Ball, p: { x: number; y: number }) => {
@@ -246,6 +306,8 @@ export function SnowPlay() {
       else return false
       last = { x: p.x, y: p.y, t: performance.now() }
       press = { ...last }
+      busyUntil = performance.now() + 600
+      laidAhead = 0
       vel = { x: 0, y: 0 }
       carry = 0
       setCursor('grabbing')
@@ -273,12 +335,18 @@ export function SnowPlay() {
         else if (!over && cursorSet) setCursor('')
         return
       }
-      const now = performance.now()
-      const dt = Math.max(1, now - last.t) / 1000
-      vel = { x: vel.x * 0.5 + ((p.x - last.x) / dt) * 0.5, y: vel.y * 0.5 + ((p.y - last.y) / dt) * 0.5 }
-      if (mode === 'plow') plow(p)
-      if (mode === 'ball' && held) moveHeld(held, p)
-      last = { x: p.x, y: p.y, t: now }
+      // Every position the browser saw since the last event, not only the last one: smoother strokes.
+      const all = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : []
+      for (const ev of all.length ? all : [e]) {
+        const q = toBox(ev.clientX, ev.clientY)
+        const now = ev.timeStamp || performance.now()
+        const dt = Math.max(1, now - last.t) / 1000
+        vel = { x: vel.x * 0.6 + ((q.x - last.x) / dt) * 0.4, y: vel.y * 0.6 + ((q.y - last.y) / dt) * 0.4 }
+        if (mode === 'plow') plow(q, Math.abs(vel.x))
+        else if (mode === 'ball' && held) moveHeld(held, q)
+        last = { x: q.x, y: q.y, t: now }
+      }
+      busyUntil = performance.now() + 600
     }
     /** A ball tapped (not dragged) crumbles back into snow where it is; anything on top of it falls. */
     const crumble = (b: Ball) => {
@@ -352,11 +420,13 @@ export function SnowPlay() {
         if (h[i]! < CAP) h[i] = h[i]! + dt * 0.22 * Math.sqrt(1 - h[i]! / CAP) * 6
       }
       // Steep snow slides; the ends thin out and spill.
-      for (let pass = 0; pass < 4; pass++) {
+      let slid = 0
+      for (let pass = 0; pass < 6; pass++) {
         for (let i = 0; i < h.length - 1; i++) {
           const d = h[i]! - h[i + 1]!
           if (Math.abs(d) > SLOPE) {
-            const m = (Math.abs(d) - SLOPE) * 0.4 * Math.sign(d)
+            const m = (Math.abs(d) - SLOPE) * 0.45 * Math.sign(d)
+            slid += Math.abs(m)
             h[i] = h[i]! - m
             h[i + 1] = h[i + 1]! + m
           }
@@ -370,6 +440,22 @@ export function SnowPlay() {
         }
       }
 
+      // Snow is soft: the top of a pile slumps outwards, so piles end up rounded, not pointed. Only where the
+      // surface bends downwards (a top) does snow move, so flat snow and hollows stay as they are.
+      for (let pass = 0; pass < 3; pass++) {
+        for (let i = 1; i < h.length - 1; i++) {
+          const bend = h[i - 1]! + h[i + 1]! - 2 * h[i]!
+          if (bend < -0.05) {
+            const m = -bend * 0.12
+            h[i] = h[i]! - m
+            h[i - 1] = h[i - 1]! + m / 2
+            h[i + 1] = h[i + 1]! + m / 2
+            slid += m
+          }
+        }
+      }
+      // Snow still sliding: keep the full frame rate so it settles smoothly.
+      if (slid > 0.2) busyUntil = Math.max(busyUntil, performance.now() + 100)
       const floorY = -(window.innerHeight - rect.top) // the bottom of the window, in box coordinates
       for (const b of [...balls]) {
         if (b.mode === 'held') continue
@@ -454,20 +540,25 @@ export function SnowPlay() {
       ctx.shadowColor = dark ? 'rgba(0,0,0,0.4)' : 'rgba(70,100,130,0.28)'
       ctx.shadowBlur = 4
       ctx.shadowOffsetY = 1.5
+      // Drawn from a softened copy of the heights, so the outline is a smooth curve, not steps.
+      if (sm.length !== h.length) {
+        sm = new Float32Array(h.length)
+        tmp = new Float32Array(h.length)
+      }
+      // Two box blurs of 6 px make a soft, round outline (close to a Gaussian); the snow itself is unchanged.
+      boxBlur(h, tmp, 6)
+      boxBlur(tmp, sm, 6)
       ctx.beginPath()
       const end = h.length - 1
       let px = X(INSET)
-      let py = Y(Math.max(0.5, h[0]!))
+      let py = Y(Math.max(0.5, sm[0]!))
       ctx.moveTo(px, Y(-drapeAt(0)))
       ctx.lineTo(px, py)
       for (let i = 1; i <= end; i++) {
-        const nx = X(INSET + i * COL)
-        const ny = Y(Math.max(0.5, h[i]!))
-        ctx.quadraticCurveTo(px, py, (px + nx) / 2, (py + ny) / 2)
-        px = nx
-        py = ny
+        px = X(INSET + i * COL)
+        py = Y(Math.max(0.5, sm[i]!))
+        ctx.lineTo(px, py)
       }
-      ctx.lineTo(px, py)
       let qy = Y(-drapeAt(end))
       ctx.lineTo(px, qy)
       for (let i = end - 1; i >= 0; i--) {
@@ -488,6 +579,19 @@ export function SnowPlay() {
       ctx.strokeStyle = edge
       ctx.lineWidth = 0.8
       ctx.stroke()
+      // A soft highlight just under the top of the snow, where the light catches it.
+      ctx.save()
+      ctx.beginPath()
+      for (let i = 0; i <= end; i++) {
+        const x = X(INSET + i * COL)
+        const y = Y(Math.max(0.5, sm[i]!)) + 1.2
+        if (i === 0) ctx.moveTo(x, y)
+        else ctx.lineTo(x, y)
+      }
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)'
+      ctx.lineWidth = 1.2
+      ctx.stroke()
+      ctx.restore()
 
       // Balls, lowest first, then the snowman's face, arms and scarf on top.
       for (const b of [...balls].sort((a, c) => a.y - c.y)) {
@@ -590,7 +694,7 @@ export function SnowPlay() {
     let idleFrames = 0
     const frame = (now: number) => {
       raf = requestAnimationFrame(frame)
-      const busy = mode !== 'none' || puffs.length > 0 || balls.some((b) => b.mode === 'fly' || Math.abs(b.vx) > 5)
+      const busy = mode !== 'none' || now < busyUntil || puffs.length > 0 || balls.some((b) => b.mode === 'fly' || Math.abs(b.vx) > 5)
       if (!busy && ++idleFrames % 8 !== 0) return
       const dt = Math.min(busy ? 0.05 : 0.25, (now - prev) / 1000)
       prev = now
