@@ -8,6 +8,8 @@ export type CityStop = {
   countryCode: string | null
   /** Nights / days the traveller wants there, when they said so. */
   days: number | null
+  /** The words the traveller wrote for it when they differ ("槟城" for George Town): still their own city. */
+  said?: string
   /** State or province for a name shared by several cities ("Portland" in Maine, not Oregon). */
   region?: string | null
 }
@@ -59,6 +61,12 @@ export type Brief = {
   flightOutDate?: string | null
   /** "1/3 是回国日": the day of the flight home — part of the trip, but no sightseeing. */
   homeDate?: string | null
+  /** How many of the travellers are children ("2大1小" → 1). */
+  children?: number | null
+  /** What they eat: places to eat must be marked as serving it. */
+  diet?: 'vegetarian' | 'vegan' | 'halal' | null
+  /** "不想走太多路": gentle days, nothing far out of town. */
+  lessWalking?: boolean
 }
 
 export const EXPERIENCE_KINDS = [
@@ -246,6 +254,22 @@ export type Conversation = {
 }
 
 /** What the model returns when it reads a new user message. */
+/** One change to an existing plan. */
+export type PlanChange = {
+  op: 'remove_place' | 'add_places' | 'regenerate_day' | 'replan' | ''
+  /** 1-based day, when the change is for one day. */
+  day?: number | null
+  /** The place to remove, as they named it. */
+  place?: string | null
+  /** How many places to add. */
+  count?: number | null
+  /** What to add or favour, in English words matched against place names and types ("temple", "museum"). */
+  keywords?: string[]
+  interests?: Category[]
+  avoid?: Category[]
+  popularity?: Brief['popularity'] | ''
+}
+
 export type Understanding = {
   brief: Partial<Brief>
   action: 'ask' | 'suggest_cities' | 'recommend' | 'plan' | 'modify' | 'answer'
@@ -254,6 +278,10 @@ export type Understanding = {
   /** For "recommend" when the user asks to go deeper ("具体一点"). */
   deeper?: boolean
   chosen_cities?: Array<string | Partial<CityStop>>
+  /** Every place name in the latest message as written (cities, states, islands; not countries). */
+  places_said?: string[]
+  /** Every change asked for in one message ("去掉 X、第 2 天加 2 个寺庙"), in order. */
+  changes?: PlanChange[]
   modify?: {
     op: 'regenerate_day' | 'remove_place' | 'replan' | ''
     day?: number | null

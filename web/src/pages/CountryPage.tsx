@@ -81,12 +81,12 @@ function Cities({ code }: { code: string }) {
                       {primary}
                       <ChevronRight className="size-4 shrink-0 text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-ink" aria-hidden />
                     </div>
-                    {secondary && <div className="text-[11px] text-muted">{secondary}</div>}
-                    <div className="mt-1 inline-flex items-center gap-1 text-[11px] text-ink-soft">
+                    {secondary && <div className="text-xs text-muted">{secondary}</div>}
+                    <div className="mt-1 inline-flex items-center gap-1 text-xs text-ink-soft">
                       <Users className="size-3" aria-hidden /> {t('country.population', { n: formatCompact(city.population, lang) })}
                     </div>
                     {landmarkLabel && (
-                      <div className="mt-0.5 flex items-center gap-1 truncate text-[11px] text-ink-soft">
+                      <div className="mt-0.5 flex items-center gap-1 truncate text-xs text-ink-soft">
                         <MapPin className="size-3 shrink-0" aria-hidden /> {landmarkLabel}
                       </div>
                     )}
@@ -96,7 +96,7 @@ function Cities({ code }: { code: string }) {
               )
             })}
           </ul>
-          <p className="mt-3 text-[11px] text-muted">{t('country.citiesSource')}</p>
+          <p className="mt-3 text-xs text-muted">{t('country.citiesSource')}</p>
         </>
       )}
     </Card>
@@ -121,7 +121,7 @@ export function CountryHero({ countryCode, countryName, landmark }: { countryCod
               <MapPin className="size-4" aria-hidden />
               {label}
               {landmark.status === 'curated' && (
-                <span className="inline-flex items-center gap-0.5 rounded-full bg-white/20 px-1.5 text-[10px] font-bold" title={t('landmark.curatedHint')}>
+                <span className="inline-flex items-center gap-0.5 rounded-full bg-white/20 px-1.5 text-xs font-bold" title={t('landmark.curatedHint')}>
                   <BadgeCheck className="size-3" aria-hidden /> {t('landmark.curated')}
                 </span>
               )}
@@ -157,7 +157,7 @@ export function CountryPage() {
 
   return (
     <Container className="pt-8">
-      <Link to="/explore" className="mb-4 inline-flex items-center gap-1 text-[13px] font-bold text-ink-soft hover:text-ink">
+      <Link to="/explore" className="mb-4 inline-flex items-center gap-1 text-sm font-bold text-ink-soft hover:text-ink">
         <ArrowLeft className="size-4" /> {t('nav.explore')}
       </Link>
 
@@ -189,7 +189,7 @@ export function CountryPage() {
                 </div>
                 {q.data.landmark?.primary && (
                   <div className="border-t border-line px-5 py-3.5">
-                    <div className="mb-2 text-[11px] font-bold text-ink-soft">{t('landmark.iconic')}</div>
+                    <div className="mb-2 text-xs font-bold text-ink-soft">{t('landmark.iconic')}</div>
                     <ul className="flex flex-wrap gap-1.5">
                       {[q.data.landmark.primary, ...q.data.landmark.secondary].map((l, i) => (
                         <li key={l.qid}>
@@ -216,7 +216,7 @@ export function CountryPage() {
               <Card className="p-5">
                 <CardTitle icon={<Info />}>{t('country.facts')}</CardTitle>
                 <Facts country={country} media={media} />
-                <p className="mt-3 text-[11px] text-muted">
+                <p className="mt-3 text-xs text-muted">
                   {t('explore.dataSource')}{' '}
                   <a href={q.data.source.url} target="_blank" rel="noreferrer" className="underline hover:text-ink-soft">
                     {q.data.source.name}

@@ -1,4 +1,4 @@
-import { classify, closedInWinter, closesEarly, familyOf, isChurch, isFullDay, isLateFriendly, isOuting, isShowVenue, isSummerPlace, isWater, isWild, notASight, servesFood, servesLocalFood, TYPE_RULES, USUAL_CLOSE_MIN } from './categories.js'
+import { classify, closedInWinter, closesEarly, familyOf, isChurch, isFullDay, isLateFriendly, isOuting, isShowVenue, isSummerPlace, isWater, isWild, notASight, servesDiet, servesFood, servesLocalFood, TYPE_RULES, USUAL_CLOSE_MIN } from './categories.js'
 
 const TYPE_WEIGHT_KEYS = TYPE_RULES
 import { isOpenDuring } from './openingHours.js'
@@ -428,12 +428,15 @@ export function isHot(date: string, weather: Weather): boolean {
  * Can the place be visited from `from` to `to` on this date? Recorded hours decide when they can be read;
  * without them, museums, gardens, zoos and palaces must be done by 17:00 (a cautious rule, not a fact).
  */
+/** The days most museums and shops close: 24–26 December and 1 January. */
+const CLOSED_HOLIDAYS = /^(12-2[456]|01-01)$/
+
 export function hoursOk(c: Candidate, date: string | undefined, from: number, to: number, holiday = false): boolean {
   const known = date ? isOpenDuring(c.openingHours, date, from, to, holiday) : null
   if (known !== null) return known
-  // A public holiday (Christmas, New Year): museums, shops and places with office hours are often shut,
-  // so without recorded hours they are not planned that day.
-  if (holiday && (closesEarly(c) || familyOf(c) === 'museum' || familyOf(c) === 'shopping')) return false
+  // Christmas and New Year's Day: museums and shops are mostly shut, so without recorded hours they are not
+  // planned. Other public holidays (Japan's Coming of Age Day…) are busy days out: temples and museums open.
+  if (holiday && date && CLOSED_HOLIDAYS.test(date.slice(5)) && (familyOf(c) === 'museum' || familyOf(c) === 'shopping')) return false
   return !(closesEarly(c) && to > USUAL_CLOSE_MIN)
 }
 
@@ -601,7 +604,12 @@ export function scheduleDay(
       warnings.add('too_far')
       continue
     }
-    if (leg && leg.min > rule.buffer && items[items.length - 1]?.kind === 'visit') t += leg.min - rule.buffer
+    // After a visit the pace buffer is already in t; after lunch or a break (taken near the previous stop) the
+    // whole trip still lies ahead — never start the next place the minute lunch ends.
+    if (leg) {
+      if (items[items.length - 1]?.kind === 'visit') t += Math.max(0, leg.min - rule.buffer)
+      else if (prev) t += leg.min
+    }
     // Start on the 5 minutes (15:05, not 15:01): easier to read, and travel times are not that exact.
     t = Math.ceil(t / 5) * 5
     // A park or nature stop before sunrise waits for first light (with only buildings left, the wait is short).
@@ -789,15 +797,17 @@ export function usablePlaces(candidates: Candidate[], input: PlanInput, season: 
   return candidates.filter((c) => {
     if (avoided(c)) return false
     if (!c.mealOnly && isChurch(c) && !churchesKept.has(c.id)) return false
-    if (c.mealOnly) return !wantsLocal || servesLocalFood(c, input.destination.countryCode)
+    if (c.mealOnly) return (!input.diet || servesDiet(c, input.diet)) && (!wantsLocal || servesLocalFood(c, input.destination.countryCode))
     // Hotels and stations are not sights, however famous the building.
     if (notASight(c)) return false
     // Amusement parks and outdoor gardens are closed or under snow in winter (unless hours show them open).
     if ((season.cold || season.dark) && closedInWinter(c)) return false
     const boosted = !!input.boostIds?.includes(c.id)
     if (!wantShows && !boosted && isShowVenue(c)) return false
-    // Reachable as a day out from the city (a place the traveller asked for may be a little further).
-    if (haversineKm(centre, c.latlng) > (boosted ? MAX_FROM_CENTRE_KM * 2 : MAX_FROM_CENTRE_KM)) return false
+    // Reachable as a day out from the city (a place the traveller asked for may be a little further);
+    // with less walking, only the city itself.
+    const reach = input.lessWalking ? Math.max(6, input.destination.radiusKm * 1.5) : MAX_FROM_CENTRE_KM
+    if (haversineKm(centre, c.latlng) > (boosted ? reach * 2 : reach)) return false
     // A lake's map point is the middle of the water; only very famous lakes, and not frozen or dark.
     if (isWater(c) && (c.sitelinks < 25 || season.cold || season.dark)) return false
     // Beaches, bathing sites and water parks are summer places.
@@ -817,6 +827,7 @@ function parkAllowance(input: PlanInput, pool: Candidate[], days: number): numbe
 }
 
 function outingAllowance(input: PlanInput, days: number): number {
+  if (input.lessWalking) return 0
   const keen = input.preferences.some((p) => p === 'nature' || p === 'adventure') || HIKE_WORDS.test(input.keywords.join(' '))
   if (days === 0) return 0
   return keen ? Math.max(1, Math.floor(days / 3)) : days >= 4 ? 1 : 0
@@ -897,7 +908,8 @@ export const ruleEngine: PlanningEngine = {
     const season = seasonOf(input, weather)
     const usable = usablePlaces(candidates, input, season)
     const pool = ranked(usable, input).filter((c) => worthy(c, input))
-    const food = usable.filter((c) => c.mealOnly || c.categories.includes('food'))
+    // As a meal, a place must fit the diet (a market sight stays a sight either way).
+    const food = usable.filter((c) => (c.mealOnly || c.categories.includes('food')) && (!input.diet || servesDiet(c, input.diet)))
     const warnings: PlanWarning[] = forecastWarning(dates, weather)
     if (pool.length === 0) warnings.push('no_candidates')
     else if (pool.length < dates.length * 2) warnings.push('few_candidates')
@@ -1041,7 +1053,8 @@ export const ruleEngine: PlanningEngine = {
     const current = new Set(visitIds(day))
     const usable = usablePlaces(candidates, input, { cold: !!day.cold, dark: day.sun === 'polar_night' })
     const usedFood = new Set(plan.days.flatMap((d, i) => (i === dayIndex ? [] : [...mealIds(d), ...visitIds(d)])))
-    const food = usable.filter((c) => c.mealOnly || c.categories.includes('food'))
+    // As a meal, a place must fit the diet (a market sight stays a sight either way).
+    const food = usable.filter((c) => (c.mealOnly || c.categories.includes('food')) && (!input.diet || servesDiet(c, input.diet)))
     // Theme parks and hikes only on a normal day; a regenerated day never doubles a park already on the trip.
     const byId = new Map(usable.map((c) => [c.id, c]))
     const parkElsewhere = [...others].some((id) => {
@@ -1107,7 +1120,9 @@ export const ruleEngine: PlanningEngine = {
     // The same rule as when planning: with local food wanted, only places serving it (this step picks the
     // meals the traveller finally sees).
     const local = wantsLocalFood(input)
-    const food = candidates.filter((c) => (c.mealOnly || c.categories.includes('food')) && (!local || !c.mealOnly || servesLocalFood(c, input.destination.countryCode)))
+    const food = candidates.filter(
+      (c) => (c.mealOnly || c.categories.includes('food')) && (!local || !c.mealOnly || servesLocalFood(c, input.destination.countryCode)) && (!input.diet || servesDiet(c, input.diet)),
+    )
     const usedFood = new Set<string>(visitsByDay.flat())
     const seen = new Set<string>()
     const days = plan.days.map((day, i) => {

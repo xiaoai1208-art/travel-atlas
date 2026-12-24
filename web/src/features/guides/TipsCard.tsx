@@ -96,7 +96,7 @@ export function TipsCard({ tips, monthsLabel, tripId }: { tips: Tip[]; monthsLab
           })}
         </ul>
       )}
-      <p className="mt-3 text-[11px] text-muted">{t('guide.tipsBasis')}</p>
+      <p className="mt-3 text-xs text-muted">{t('guide.tipsBasis')}</p>
     </Card>
   )
 }

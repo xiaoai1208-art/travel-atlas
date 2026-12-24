@@ -59,7 +59,7 @@ export function LoadingState({ label, slow = false }: { label?: string; slow?: b
           <div className="h-1 rounded-full bg-sage-500 transition-all duration-1000" style={{ width: `${Math.min(92, 15 + secs * 1.5)}%` }} />
         </div>
       )}
-      {slow && secs >= 8 && <p className="max-w-sm text-center text-[11px] text-muted">{t(secs >= 30 ? 'state.slowStill' : 'state.slowWhy')}</p>}
+      {slow && secs >= 8 && <p className="max-w-sm text-center text-xs text-muted">{t(secs >= 30 ? 'state.slowStill' : 'state.slowWhy')}</p>}
     </div>
   )
 }

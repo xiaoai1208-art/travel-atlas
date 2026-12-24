@@ -132,7 +132,7 @@ export function GuidesPage() {
             {t('guides.searchCities')}
           </Button>
         </form>
-        <p className="mt-1.5 text-[11px] text-muted">{t('guides.searchHint')}</p>
+        <p className="mt-1.5 text-xs text-muted">{t('guides.searchHint')}</p>
         {found.length > 0 && (
           <ul className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
             {found.map((c) => (

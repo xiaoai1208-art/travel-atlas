@@ -15,6 +15,7 @@ const TEXT: Record<PlanCheck['kind'], MessageKey> = {
   flight_time: 'check.kind.flight_time',
   empty_city: 'check.kind.empty_city',
   no_hours: 'check.kind.no_hours',
+  after_closing: 'check.kind.after_closing',
 }
 
 /**

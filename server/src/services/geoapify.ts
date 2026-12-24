@@ -27,6 +27,8 @@ export type Poi = {
   website: string | null
   phone: string | null
   cuisine: string[]
+  /** "vegetarian", "vegan", "halal" when OpenStreetMap marks the place as serving it (yes / only). */
+  diet: string[]
   stars: number | null
   brand: string | null
   wikidataId: string | null
@@ -97,6 +99,7 @@ function toPoi(f: Feature, kind: PoiKind): Poi | null {
     website: str(p.website) ?? str(raw.website) ?? str(raw['contact:website']),
     phone: str(p.contact?.phone) ?? str(raw.phone) ?? str(raw['contact:phone']),
     cuisine,
+    diet: ['vegetarian', 'vegan', 'halal'].filter((d) => /^(yes|only)$/i.test(String(raw[`diet:${d}`] ?? '')) || cuisine.some((c) => c.toLowerCase() === d)),
     stars: Number.isFinite(starsRaw) && starsRaw > 0 && starsRaw <= 7 ? starsRaw : null,
     brand: str(p.brand) ?? str(raw.brand),
     wikidataId: str(p.wiki_and_media?.wikidata) ?? str(raw.wikidata),

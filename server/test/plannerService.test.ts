@@ -111,3 +111,50 @@ test('multi-city plans: regenerating a day only uses that city and keeps segment
   assert.equal(edited.plan.days[0].segment, 0)
   assert.ok(edited.plan.days[1].warnings.includes('city_transfer'))
 })
+
+test('a trip saved in Chinese also carries the app text in English, for the English handbook', () => {
+  const db = seed()
+  const { tripId } = applyPlan(db, 'p1', { lang: 'zh' })
+  const trip = getTripDetail(db, tripId)
+  const acts = trip.days.flatMap((d) => d.activities)
+  const visit = acts.find((a) => a.sourceProvider === 'wikidata')!
+  assert.equal(visit.alt?.lang, 'en')
+  assert.match(visit.alt?.title ?? '', /Place Q/)
+  assert.match(visit.alt?.info ?? '', /not verified/i)
+  assert.doesNotMatch(visit.alt?.info ?? '', /[\u4e00-\u9fff]/, 'no Chinese in the English copy')
+  const lunch = acts.find((a) => a.title.startsWith('午餐'))!
+  assert.match(lunch.alt?.title ?? '', /^Lunch/)
+  assert.equal(trip.notesAlt?.lang, 'en')
+  assert.doesNotMatch(trip.notesAlt?.notes ?? '', /[\u4e00-\u9fff]/)
+})
+
+test('"add 2 temples on day 2" finds real temples of that city that are not in the plan yet', async () => {
+  const { placesToAdd } = await import('../src/assistant/service.ts')
+  const db = seed()
+  const extra = [place('Q200', [35.01, 135.76], ['Q44539']), place('Q201', [35.012, 135.762], ['Q44539'])]
+  extra[0]!.name = { zh: '东寺', en: 'Tō-ji' }
+  extra[1]!.name = { zh: '西本愿寺', en: 'Nishi Hongan-ji' }
+  const row = db.prepare('SELECT candidates FROM planner_plans WHERE id = ?').get('p1') as { candidates: string }
+  const all = [...(JSON.parse(row.candidates) as Candidate[]), ...extra]
+  db.prepare('UPDATE planner_plans SET candidates = ? WHERE id = ?').run(JSON.stringify(all), 'p1')
+  const view = getPlan(db, 'p1')
+  const picks = placesToAdd(view, all, 1, ['寺庙'], 2, [])
+  assert.deepEqual(picks.map((c) => c.id).sort(), ['Q200', 'Q201'])
+  assert.deepEqual(placesToAdd(view, all, 1, ['寺庙'], 2, ['东寺']).map((c) => c.id), ['Q201'], 'a place the traveller dropped is not added back')
+})
+
+test('places added to a day go where they are open — a temple is never put at 19:55', async () => {
+  const { fitIntoDay } = await import('../src/planner/service.ts')
+  const db = seed()
+  const view = getPlan(db, 'p1')
+  const lists = view.plan.days.map((d) => d.items.filter((i) => i.kind === 'visit').map((i) => (i as { candidateId: string }).candidateId))
+  const extra = place('Q300', [35.006, 135.751], ['Q5393308'])
+  const row = db.prepare('SELECT candidates FROM planner_plans WHERE id = ?').get('p1') as { candidates: string }
+  db.prepare('UPDATE planner_plans SET candidates = ? WHERE id = ?').run(JSON.stringify([...(JSON.parse(row.candidates) as Candidate[]), extra]), 'p1')
+  const fit = fitIntoDay(db, 'p1', lists, 0, ['Q300'])
+  if (fit.placed.length) {
+    const plan = ruleEngine.reschedule(input, [...(JSON.parse(row.candidates) as Candidate[]), extra], view.plan, lists.map((l, i) => (i === 0 ? fit.order : l)))
+    const v = plan.days[0]!.items.find((i) => i.kind === 'visit' && (i as { candidateId: string }).candidateId === 'Q300') as { end: string }
+    assert.ok(v.end <= '17:00', `ends ${v.end}`)
+  } else assert.deepEqual(fit.left, ['Q300'], 'a day with no daytime room says so instead')
+})

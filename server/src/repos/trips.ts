@@ -12,6 +12,8 @@ export type TransportMode = 'walk' | 'drive' | 'bike' | 'transit' | 'taxi' | 'fl
 export type Provenance = 'verified' | 'estimated' | 'user' | 'unavailable'
 
 export type Trip = {
+  /** The app's trip notes in the other language, until the traveller edits them. */
+  notesAlt?: AltText | null
   id: string
   name: string
   destinationName: string
@@ -32,7 +34,10 @@ export type Trip = {
   updatedAt: string
 }
 
-export type TripDay = { id: string; tripId: string; dayIndex: number; date: string; notes: string }
+/** The app's text in the other language: {lang, text} — only while the traveller has not edited it. */
+export type AltText = { lang: 'zh' | 'en'; title?: string; info?: string; notes?: string; placeName?: string | null; description?: string }
+
+export type TripDay = { id: string; tripId: string; dayIndex: number; date: string; notes: string; notesAlt?: AltText | null }
 
 export type Activity = {
   id: string
@@ -58,6 +63,10 @@ export type Activity = {
   info: string
   /** Stays only: nights from this day (check-out that many days later). */
   nights: number | null
+  /** The title and app text in the other language (from the planner). */
+  alt?: AltText | null
+  /** Parked here when the trip was shortened: the day (0-based) it came from; it returns if that day comes back. */
+  movedFrom?: number | null
   sourceProvider: string | null
   sourceUrl: string | null
   externalId: string | null
@@ -77,7 +86,7 @@ const fromMinor = (v: number | null) => (v === null ? null : v / 100)
 type TripRow = {
   id: string; name: string; destination_name: string; country_code: string | null; other_countries?: string | null; city_name: string | null; lat: number | null; lng: number | null
   start_date: string; end_date: string; travellers: number; budget_minor: number | null; currency: string; notes: string; status: TripStatus
-  created_at: string; updated_at: string
+  created_at: string; updated_at: string; notes_alt?: string | null
 }
 
 /** Main country first, then the others, each once. */
@@ -101,6 +110,7 @@ function tripFromRow(r: TripRow): Trip {
     budget: fromMinor(r.budget_minor),
     currency: r.currency,
     notes: r.notes,
+    notesAlt: parseAlt(r.notes_alt),
     status: r.status,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
@@ -112,7 +122,17 @@ type ActivityRow = {
   address: string | null; description: string; image_url: string | null; image_attribution: string | null; lat: number | null; lng: number | null
   duration_min: number | null; duration_provenance: Provenance; transport_mode: TransportMode | null; cost_minor: number | null
   cost_currency: string | null; cost_provenance: Provenance; notes: string; source_provider: string | null; source_url: string | null
-  external_id: string | null; created_at: string; updated_at: string; info: string | null; nights: number | null
+  external_id: string | null; created_at: string; updated_at: string; info: string | null; nights: number | null; alt?: string | null; moved_from?: number | null; moved_time?: string | null
+}
+
+export function parseAlt(s: string | null | undefined): AltText | null {
+  if (!s) return null
+  try {
+    const v = JSON.parse(s) as AltText
+    return v && (v.lang === 'zh' || v.lang === 'en') ? v : null
+  } catch {
+    return null
+  }
 }
 
 function activityFromRow(r: ActivityRow): Activity {
@@ -138,6 +158,8 @@ function activityFromRow(r: ActivityRow): Activity {
     notes: r.notes,
     info: r.info ?? '',
     nights: r.nights ?? null,
+    alt: parseAlt(r.alt),
+    movedFrom: r.moved_from ?? null,
     sourceProvider: r.source_provider,
     sourceUrl: r.source_url,
     externalId: r.external_id,
@@ -218,8 +240,8 @@ export function getTrip(db: DB, id: string): Trip {
 
 export function getTripDetail(db: DB, id: string): TripDetail {
   const trip = getTrip(db, id)
-  const days = db.prepare('SELECT id, trip_id, day_index, date, notes FROM trip_days WHERE trip_id = ? ORDER BY day_index').all(id) as Array<{
-    id: string; trip_id: string; day_index: number; date: string; notes: string
+  const days = db.prepare('SELECT id, trip_id, day_index, date, notes, notes_alt FROM trip_days WHERE trip_id = ? ORDER BY day_index').all(id) as Array<{
+    id: string; trip_id: string; day_index: number; date: string; notes: string; notes_alt: string | null
   }>
   const acts = db
     .prepare('SELECT a.* FROM activities a JOIN trip_days d ON d.id = a.trip_day_id WHERE d.trip_id = ? ORDER BY d.day_index, a.position')
@@ -232,7 +254,7 @@ export function getTripDetail(db: DB, id: string): TripDetail {
   }
   return {
     ...trip,
-    days: days.map((d) => ({ id: d.id, tripId: d.trip_id, dayIndex: d.day_index, date: d.date, notes: d.notes, activities: byDay.get(d.id) ?? [] })),
+    days: days.map((d) => ({ id: d.id, tripId: d.trip_id, dayIndex: d.day_index, date: d.date, notes: d.notes, notesAlt: parseAlt(d.notes_alt), activities: byDay.get(d.id) ?? [] })),
   }
 }
 
@@ -276,7 +298,7 @@ export function createTrip(db: DB, input: TripInput, ownerId?: string): TripDeta
  * Update trip fields. If the dates change, days are re-dated by position; added days are created,
  * and activities on removed days move to the new last day (never silently deleted).
  */
-export function updateTrip(db: DB, id: string, patch: Partial<TripInput>): { trip: TripDetail; movedActivities: number } {
+export function updateTrip(db: DB, id: string, patch: Partial<TripInput>): { trip: TripDetail; movedActivities: number; restoredActivities: number } {
   const cur = getTrip(db, id)
   const next = { ...cur, ...patch }
   checkDates(next.startDate, next.endDate)
@@ -287,7 +309,10 @@ export function updateTrip(db: DB, id: string, patch: Partial<TripInput>): { tri
       ? allCountries(patch.countryCode, cur.countryCodes.slice(1))
       : cur.countryCodes
   let moved = 0
+  let restored = 0
   db.transaction(() => {
+    // The traveller rewrote the notes: the app's other-language copy no longer matches.
+    if (patch.notes !== undefined && patch.notes !== cur.notes) db.prepare("UPDATE trips SET notes_alt = '' WHERE id = ?").run(id)
     db.prepare(
       `UPDATE trips SET name = ?, destination_name = ?, country_code = ?, other_countries = ?, city_name = ?, lat = ?, lng = ?, start_date = ?, end_date = ?,
          travellers = ?, budget_minor = ?, currency = ?, notes = ?, status = ?, updated_at = ? WHERE id = ?`,
@@ -321,20 +346,37 @@ export function updateTrip(db: DB, id: string, patch: Partial<TripInput>): { tri
       })
       const removed = days.slice(dates.length)
       if (removed.length) {
+        // Parked on the new last day, after its own plans and without a time (keeping 09:00 from another day
+        // would only make clashes); each remembers its day and time to go back if the trip grows again.
         const lastDayId = days[dates.length - 1]?.id ?? (db.prepare('SELECT id FROM trip_days WHERE trip_id = ? AND day_index = ?').get(id, dates.length - 1) as { id: string }).id
         let pos = (db.prepare('SELECT COALESCE(MAX(position), -1) AS p FROM activities WHERE trip_day_id = ?').get(lastDayId) as { p: number }).p
         for (const d of removed) {
           const acts = db.prepare('SELECT id FROM activities WHERE trip_day_id = ? ORDER BY position').all(d.id) as Array<{ id: string }>
           for (const a of acts) {
-            db.prepare('UPDATE activities SET trip_day_id = ?, position = ?, updated_at = ? WHERE id = ?').run(lastDayId, ++pos, now(), a.id)
+            db.prepare(
+              'UPDATE activities SET trip_day_id = ?, position = ?, moved_from = COALESCE(moved_from, ?), moved_time = CASE WHEN moved_from IS NULL THEN start_time ELSE moved_time END, start_time = NULL, updated_at = ? WHERE id = ?',
+            ).run(lastDayId, ++pos, d.day_index, now(), a.id)
             moved++
           }
           db.prepare('DELETE FROM trip_days WHERE id = ?').run(d.id)
         }
       }
+      // Longer again: parked activities whose day is back return to it, with their time.
+      const parked = db
+        .prepare('SELECT a.id, a.moved_from, a.moved_time FROM activities a JOIN trip_days d ON d.id = a.trip_day_id WHERE d.trip_id = ? AND a.moved_from IS NOT NULL ORDER BY a.position')
+        .all(id) as Array<{ id: string; moved_from: number; moved_time: string | null }>
+      const dayIds = db.prepare('SELECT id, day_index FROM trip_days WHERE trip_id = ?').all(id) as Array<{ id: string; day_index: number }>
+      for (const p of parked) {
+        const home = dayIds.find((d) => d.day_index === p.moved_from)
+        if (!home) continue
+        const at = (db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS p FROM activities WHERE trip_day_id = ?').get(home.id) as { p: number }).p
+        db.prepare('UPDATE activities SET trip_day_id = ?, position = ?, start_time = ?, moved_from = NULL, moved_time = NULL, updated_at = ? WHERE id = ?').run(home.id, at, p.moved_time, now(), p.id)
+        restored++
+      }
+      for (const d of dayIds) sortDayByTime(db, d.id)
     }
   })()
-  return { trip: getTripDetail(db, id), movedActivities: moved }
+  return { trip: getTripDetail(db, id), movedActivities: moved, restoredActivities: restored }
 }
 
 export function deleteTrip(db: DB, id: string) {
@@ -342,8 +384,14 @@ export function deleteTrip(db: DB, id: string) {
   db.prepare('DELETE FROM trips WHERE id = ?').run(id)
 }
 
-export function updateDayNotes(db: DB, tripId: string, dayId: string, notes: string) {
-  const r = db.prepare('UPDATE trip_days SET notes = ? WHERE id = ? AND trip_id = ?').run(notes, dayId, tripId)
+/** The app's trip notes in the other language (set by the planner when it makes the trip). */
+export function setTripNotesAlt(db: DB, tripId: string, alt: AltText | null) {
+  db.prepare('UPDATE trips SET notes_alt = ? WHERE id = ?').run(alt ? JSON.stringify(alt) : '', tripId)
+}
+
+export function updateDayNotes(db: DB, tripId: string, dayId: string, notes: string, alt: AltText | null = null) {
+  // Notes the traveller writes have no app translation: the other-language copy goes.
+  const r = db.prepare('UPDATE trip_days SET notes = ?, notes_alt = ? WHERE id = ? AND trip_id = ?').run(notes, alt ? JSON.stringify(alt) : '', dayId, tripId)
   if (r.changes === 0) throw new AppError(404, 'day_not_found', 'Day not found')
   touchTrip(db, tripId)
 }
@@ -377,6 +425,8 @@ export type ActivityInput = {
   notes?: string
   info?: string
   nights?: number | null
+  /** The app's text in the other language (planner only). */
+  alt?: AltText | null
   sourceProvider?: string | null
   sourceUrl?: string | null
   externalId?: string | null
@@ -397,8 +447,8 @@ export function createActivity(db: DB, tripId: string, dayId: string, input: Act
   db.prepare(
     `INSERT INTO activities (id, trip_day_id, position, start_time, title, place_id, place_name, address, description, image_url, image_attribution,
        lat, lng, duration_min, duration_provenance, transport_mode, cost_minor, cost_currency, cost_provenance, notes, source_provider, source_url,
-       external_id, fetched_at, created_at, updated_at, info, nights)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       external_id, fetched_at, created_at, updated_at, info, nights, alt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id,
     dayId,
@@ -428,6 +478,7 @@ export function createActivity(db: DB, tripId: string, dayId: string, input: Act
     t,
     input.info ?? '',
     input.nights ?? null,
+    input.alt ? JSON.stringify(input.alt) : '',
   )
   // A new activity with a time goes where its time puts it (not at the end of the day).
   if (input.startTime) sortDayByTime(db, dayId)
@@ -454,6 +505,7 @@ const columnFor: Record<keyof ActivityInput, string> = {
   notes: 'notes',
   info: 'info',
   nights: 'nights',
+  alt: 'alt',
   sourceProvider: 'source_provider',
   sourceUrl: 'source_url',
   externalId: 'external_id',
@@ -473,11 +525,17 @@ export function updateActivity(db: DB, tripId: string, id: string, patch: Partia
     } else if (k === 'cost') {
       sets.push('cost_minor = ?')
       values.push(toMinor(v as number | null))
+    } else if (k === 'alt') {
+      continue
     } else {
       sets.push(`${columnFor[k]} = ?`)
       values.push(v)
     }
   }
+  // The traveller changed the wording: the app's other-language copy no longer matches.
+  if (patch.title !== undefined || patch.info !== undefined) sets.push("alt = ''")
+  // Given a new time, a parked activity belongs where it is now.
+  if (patch.startTime !== undefined) sets.push('moved_from = NULL', 'moved_time = NULL')
   if (sets.length) {
     sets.push('updated_at = ?')
     values.push(now(), id)
@@ -525,6 +583,8 @@ export function moveActivity(db: DB, tripId: string, id: string, toDayId: string
     const set = db.prepare('UPDATE activities SET trip_day_id = ?, position = ?, updated_at = ? WHERE id = ?')
     const t = now()
     target.forEach((aid, i) => set.run(toDayId, i, t, aid))
+    // Placed by hand: no longer waiting to go back to its old day.
+    db.prepare('UPDATE activities SET moved_from = NULL, moved_time = NULL WHERE id = ?').run(id)
     if (from.id !== toDayId) {
       const rest = db.prepare('SELECT id FROM activities WHERE trip_day_id = ? ORDER BY position').all(from.id) as Array<{ id: string }>
       rest.forEach((r, i) => db.prepare('UPDATE activities SET position = ? WHERE id = ?').run(i, r.id))

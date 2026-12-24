@@ -30,6 +30,29 @@ export function applyTheme(choice: ThemeChoice = storedTheme()) {
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#151618' : '#f8f9f6')
 }
 
+/**
+ * For the whole visit (not only while a toggle is on screen): "follow the system" switches the moment the
+ * device does, and is checked again when the page comes back to the front (some browsers and phones
+ * change the setting without telling a page in the background).
+ */
+export function followSystemTheme() {
+  const again = () => {
+    if (storedTheme() !== 'system') return
+    const before = document.documentElement.classList.contains('dark')
+    applyTheme('system')
+    if (document.documentElement.classList.contains('dark') !== before) window.dispatchEvent(new Event(EVENT))
+  }
+  try {
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', again)
+  } catch {
+    // very old browsers: the checks below still run
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') again()
+  })
+  window.addEventListener('focus', again)
+}
+
 export function setTheme(choice: ThemeChoice) {
   try {
     if (choice === 'system') localStorage.removeItem(KEY)

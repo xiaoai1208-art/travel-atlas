@@ -290,3 +290,56 @@ test('Portland, Maine: the state goes into the search', async () => {
   assert.ok(c?.displayName.includes('Maine'))
   assert.ok(urls.some((u) => u.includes('Portland%2C%20Maine') || u.includes('Portland,%20Maine') || u.includes('Portland%2C+Maine')))
 })
+
+// ---------- 第三轮 QA：说去“槟城”，规划成了马六甲 ----------
+
+const penangState = {
+  place_id: 1, osm_type: 'relation', osm_id: 4445131, lat: '5.39', lon: '100.26', category: 'boundary', type: 'administrative', addresstype: 'state',
+  name: 'Penang', display_name: 'Penang, Malaysia', address: { country_code: 'my' }, extratags: { wikidata: 'Q188096' }, namedetails: { 'name:en': 'Penang' }, importance: 0.6,
+}
+function penangCtx(llm: unknown) {
+  return ctxWith((id, req) => {
+    const url = req.url ?? ''
+    if (id === 'nominatim') return url.includes('featureType=settlement') ? [] : [penangState]
+    if (id === 'wikidata' && url.includes('P36'))
+      return { results: { bindings: [{ s: { value: 'http://www.wikidata.org/entity/Q188096' }, cap: { value: 'http://www.wikidata.org/entity/Q185490' }, coord: { value: 'Point(100.3292 5.4144)' }, en: { value: 'George Town' }, zh: { value: '乔治市' } }] } }
+    if (id === 'wikidata') return { results: { bindings: [] } }
+    if (id === 'wikipedia') return { query: {} }
+    if (id === 'nominatim' || id === 'geoapify' || id === 'open-meteo') throw new Error('offline')
+    return llm
+  })
+}
+
+test('“槟城” (a state) resolves to its capital George Town, never another city', async () => {
+  const ctx = penangCtx(null)
+  const c = await resolveCity(ctx, '槟城', 'MY', 'zh', [])
+  assert.equal(c?.nameEn, 'George Town')
+  assert.ok(Math.abs(c!.latlng[0] - 5.41) < 0.02)
+})
+
+test('a place the traveller wrote that the model left out of the cities is used — or asked about, never swapped', async () => {
+  const ctx = penangCtx(completion({ brief: { countries: ['MY'], countryCode: 'MY', cities: [] }, places_said: ['槟城'], action: 'suggest_cities', reply: '' }))
+  const conv = createConversation(ctx, 'zh')
+  await sendMessage(ctx, conv.id, '槟城3天，喜欢美食和老街', 'zh')
+  const b = getConversation(ctx, conv.id).state.brief
+  assert.deepEqual(b.cities.map((x) => x.name), ['George Town'])
+
+  const lost = ctxWith((id) => {
+    if (id === 'nominatim') return []
+    if (id === 'wikidata') return { results: { bindings: [] } }
+    if (id === 'wikipedia') return { query: {} }
+    return completion({ brief: { countries: ['MY'], countryCode: 'MY', cities: [] }, places_said: ['槟呈'], action: 'plan', reply: '' })
+  })
+  const c2 = createConversation(lost, 'zh')
+  const after = await sendMessage(lost, c2.id, '槟呈3天', 'zh')
+  const last = after.messages[after.messages.length - 1]!
+  assert.match(last.text, /没有在地图数据里找到「槟呈」/)
+  assert.equal(getConversation(lost, c2.id).state.planId ?? null, null)
+})
+
+test('“槟城” is kept even when the model lists no place at all', async () => {
+  const ctx = penangCtx(completion({ brief: { countries: ['MY'], countryCode: 'MY', cities: [] }, action: 'suggest_cities', reply: '' }))
+  const conv = createConversation(ctx, 'zh')
+  await sendMessage(ctx, conv.id, '槟城3天，预算1500马币，喜欢历史和小吃', 'zh')
+  assert.deepEqual(getConversation(ctx, conv.id).state.brief.cities.map((x) => x.name), ['George Town'])
+})

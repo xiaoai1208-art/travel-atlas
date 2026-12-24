@@ -94,9 +94,17 @@ export function useActivityLocalizer(days: TripDay[] | undefined, country: strin
     if (!a.title.includes(a.placeName)) return null
     return names.data?.[a.externalId] ?? null
   }
+  // The planner's own copy in the reader's language, when it kept one (only until the traveller edits).
+  const altOf = (a: Activity) => (a.alt && a.alt.lang === lang ? a.alt : null)
   return {
-    title: (a: Activity) => cities(localizeTitle(a.title, lang, placeFor(a))),
-    placeName: (a: Activity) => placeFor(a) ?? a.placeName,
+    // The saved other-language copy still names cities as the plan had them ("Land and head into 京都市"):
+    // those are swapped like in any app line.
+    title: (a: Activity) => cities(altOf(a)?.title || localizeTitle(a.title, lang, placeFor(a))),
+    placeName: (a: Activity) => altOf(a)?.placeName || placeFor(a) || a.placeName,
+    /** The app's info line of an activity in the reader's language. */
+    info: (a: Activity) => cities(altOf(a)?.info ?? (a.info ? localizeNotes(a.info, lang) : a.info)),
+    /** A day's app notes in the reader's language. */
+    dayNotes: (d: TripDay) => cities(d.notesAlt && d.notesAlt.lang === lang ? (d.notesAlt.notes ?? '') : d.notes ? localizeNotes(d.notes, lang) : d.notes),
     notes: (text: string) => cities(localizeNotes(text, lang)),
   }
 }
@@ -107,15 +115,27 @@ export function useLocalizedTrip(trip: TripDetail | undefined): TripDetail | und
   const text = useLocalizedTripText(trip?.name ?? '', trip?.destinationName ?? '', countryParam(trip))
   const loc = useActivityLocalizer(trip?.days, countryParam(trip))
   if (!trip) return trip
+  // The planner kept its own text in the other language too: use it whole when it is the reader's.
+  const mine = (alt: TripDetail['notesAlt']) => (alt && alt.lang === lang ? alt : null)
   return {
     ...trip,
     name: text.name,
     destinationName: text.destination,
-    notes: trip.notes ? localizeNotes(trip.notes, lang) : trip.notes,
+    notes: mine(trip.notesAlt)?.notes ?? (trip.notes ? localizeNotes(trip.notes, lang) : trip.notes),
     days: trip.days.map((d) => ({
       ...d,
-      notes: d.notes ? loc.notes(d.notes) : d.notes,
-      activities: d.activities.map((a) => ({ ...a, title: loc.title(a), placeName: loc.placeName(a), info: a.info ? loc.notes(a.info) : a.info, notes: a.notes })),
+      notes: loc.dayNotes(d),
+      activities: d.activities.map((a) => {
+        const alt = mine(a.alt)
+        return {
+          ...a,
+          title: loc.title(a),
+          placeName: loc.placeName(a),
+          description: alt?.description || a.description,
+          info: loc.info(a),
+          notes: a.notes,
+        }
+      }),
     })),
   }
 }

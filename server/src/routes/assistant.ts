@@ -35,7 +35,8 @@ export function assistantRoutes(ctx: AppContext) {
     return c.json(createConversation(ctx, body.success ? body.data : 'zh', userOf(c).id), 201)
   })
 
-  r.get('/conversations/:id', (c) => c.json(getConversation(ctx, c.req.param('id'))))
+  // `busy`: a reply is still being made (the traveller may have left the page and come back).
+  r.get('/conversations/:id', (c) => c.json({ ...getConversation(ctx, c.req.param('id')), busy: busy.has(c.req.param('id')!) }))
 
   // What the assistant is doing right now for this conversation (while a reply is being made).
   r.get('/conversations/:id/progress', (c) => c.json({ progress: getProgress(c.req.param('id')!) }))

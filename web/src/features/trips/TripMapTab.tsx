@@ -83,22 +83,22 @@ export function TripMapTab({ trip }: { trip: TripDetail }) {
                   >
                     <span
                       className={cn(
-                        'mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold',
+                        'mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full text-xs font-bold',
                         s.kind === 'visit' ? 'bg-sage-500 text-white' : 'border border-sage-300 text-sage-500',
                       )}
                     >
                       {s.kind === 'meal' ? <Utensils className="size-3" /> : s.kind === 'stay' ? <BedDouble className="size-3" /> : s.label}
                     </span>
                     <span className="min-w-0">
-                      <span className="block truncate text-[13px] font-medium text-ink">{s.title}</span>
-                      {s.subtitle && <span className="block truncate text-[11px] text-ink-soft">{s.subtitle}</span>}
+                      <span className="block truncate text-sm font-medium text-ink">{s.title}</span>
+                      {s.subtitle && <span className="block truncate text-xs text-ink-soft">{s.subtitle}</span>}
                     </span>
                   </button>
                 </li>
               ))}
             </ol>
             {missing > 0 && (
-              <p className="mt-2 flex items-start gap-1 text-[11px] text-muted">
+              <p className="mt-2 flex items-start gap-1 text-xs text-muted">
                 <MapPin className="mt-0.5 size-3 shrink-0" /> {t('map.missing', { n: missing })}
               </p>
             )}

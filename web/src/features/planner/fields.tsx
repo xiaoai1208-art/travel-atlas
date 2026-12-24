@@ -54,7 +54,7 @@ export function PacePicker({ value, onChange }: { value: Pace; onChange: (v: Pac
           )}
         >
           <span className="block text-sm font-bold text-ink">{t(paceLabel[p])}</span>
-          <span className="block text-[11px] text-ink-soft">{t(paceHint[p])}</span>
+          <span className="block text-xs text-ink-soft">{t(paceHint[p])}</span>
         </button>
       ))}
     </div>

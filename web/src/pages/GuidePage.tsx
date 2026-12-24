@@ -93,7 +93,7 @@ function CityChips({ code, current, months }: { code: string; current: string | 
           )
         })}
       </ul>
-      <p className="mt-2 text-[11px] text-muted">{t('guide.cityGuidesHint')}</p>
+      <p className="mt-2 text-xs text-muted">{t('guide.cityGuidesHint')}</p>
     </Card>
   )
 }
@@ -140,7 +140,7 @@ export function GuidePage() {
 
   return (
     <Container className="pt-8">
-      <Link to="/guides" className="mb-4 inline-flex items-center gap-1 text-[13px] font-bold text-ink-soft hover:text-ink">
+      <Link to="/guides" className="mb-4 inline-flex items-center gap-1 text-sm font-bold text-ink-soft hover:text-ink">
         <ArrowLeft className="size-4" /> {t('nav.guides')}
       </Link>
       {q.isPending ? (

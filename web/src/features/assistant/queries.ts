@@ -11,7 +11,13 @@ export function useConversations() {
 }
 
 export function useConversation(id: string | null) {
-  return useQuery({ queryKey: ['assistant', 'conversation', id], queryFn: () => api<Conversation>(`/assistant/conversations/${id}`), enabled: Boolean(id) })
+  return useQuery({
+    queryKey: ['assistant', 'conversation', id],
+    queryFn: () => api<Conversation>(`/assistant/conversations/${id}`),
+    enabled: Boolean(id),
+    // Came back while a reply is still being made: look again until it is there (no refresh needed).
+    refetchInterval: (q) => (q.state.data?.busy ? 3000 : false),
+  })
 }
 
 export function useCreateConversation() {

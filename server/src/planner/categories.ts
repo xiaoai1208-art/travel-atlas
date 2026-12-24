@@ -192,6 +192,9 @@ export const servesFood = (c: Typed) => has(c, SERVES_FOOD)
 const CLOSES_EARLY = new Set([
   'Q33506', 'Q207694', 'Q1007870', 'Q16735822', 'Q17431399', 'Q1970365', 'Q588140', 'Q842478',
   'Q43501', 'Q2281788', 'Q167346', 'Q15835', 'Q1107656', 'Q16560', 'Q23413',
+  // Temples (most Buddhist temples in Japan, Korea and China close at 16:30–17:00; a QA plan had two at
+  // 18:10 and 19:55). Shrines and churches are left out: many have grounds open all day.
+  'Q44539', 'Q5393308',
 ])
 export const USUAL_CLOSE_MIN = 17 * 60
 export const closesEarly = (c: Typed) => has(c, CLOSES_EARLY)
@@ -332,6 +335,16 @@ const FOREIGN_NAME: Array<[RegExp, string]> = [
  * marked as coming from elsewhere. Used when the traveller wants local food: Phở, burgers and pizza in
  * Helsinki do not count.
  */
+/**
+ * Whether a place to eat is marked as serving the travellers' diet: vegan places serve vegetarians too.
+ * Unmarked places do not count — the app cannot know.
+ */
+export function servesDiet(c: { diet?: string[]; cuisine?: string[] }, diet: 'vegetarian' | 'vegan' | 'halal'): boolean {
+  const has = new Set([...(c.diet ?? []), ...(c.cuisine ?? []).map((x) => x.toLowerCase())])
+  if (diet === 'vegetarian') return has.has('vegetarian') || has.has('vegan')
+  return has.has(diet)
+}
+
 export function servesLocalFood(c: { name: { zh: string | null; en: string | null }; cuisine?: string[] }, country: string | null): boolean {
   const own = [...(country ? (LOCAL_CUISINE[country] ?? []) : []), ...ANYWHERE_LOCAL]
   const tags = (c.cuisine ?? []).map((x) => x.toLowerCase())

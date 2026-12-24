@@ -12,7 +12,7 @@ import { buttonClasses } from '../ui/Button'
 import { useLogout, useMe } from '../../features/auth/queries'
 import type { User } from '../../features/auth/queries'
 
-const linkBase = 'rounded-lg px-3 py-1.5 text-[13px] font-bold transition-colors'
+const linkBase = 'rounded-lg px-3 py-1.5 text-sm font-bold transition-colors'
 
 function MoreMenu() {
   const t = useT()
@@ -59,7 +59,7 @@ function MoreMenu() {
               role="menuitem"
               onClick={() => setOpen(false)}
               className={({ isActive }) =>
-                cn('block rounded-lg px-3 py-2 text-[13px] font-bold', isActive ? 'bg-sage-100 text-ink' : 'text-ink hover:bg-sage-50')
+                cn('block rounded-lg px-3 py-2 text-sm font-bold', isActive ? 'bg-sage-100 text-ink' : 'text-ink hover:bg-sage-50')
               }
             >
               {t(item.label)}
@@ -116,18 +116,18 @@ function UserMenu({ user }: { user: User }) {
       {open && (
         <div role="menu" className="absolute right-0 top-full z-50 mt-2 w-60 rounded-card border border-line bg-surface p-1.5 shadow-pop">
           <div className="px-3 py-2">
-            <div className="truncate text-[13px] font-bold text-ink">{user.name}</div>
+            <div className="truncate text-sm font-bold text-ink">{user.name}</div>
             <div className="truncate text-xs text-ink-soft">{user.email}</div>
           </div>
           <div className="my-1 border-t border-line" />
-          <Link to="/account" role="menuitem" onClick={() => setOpen(false)} className="flex items-center gap-2 rounded-lg px-3 py-2 text-[13px] font-bold text-ink hover:bg-sage-50">
+          <Link to="/account" role="menuitem" onClick={() => setOpen(false)} className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-bold text-ink hover:bg-sage-50">
             <UserRound className="size-4" aria-hidden /> {t('account.title')}
           </Link>
           <button
             type="button"
             role="menuitem"
             onClick={() => logout.mutate(undefined, { onSettled: () => navigate('/', { replace: true }) })}
-            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-bold text-ink hover:bg-sage-50"
+            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-bold text-ink hover:bg-sage-50"
           >
             <LogOut className="size-4" aria-hidden /> {t('auth.logout')}
           </button>

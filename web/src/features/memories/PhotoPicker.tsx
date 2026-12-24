@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ImagePlus, X } from 'lucide-react'
 import { useI18n } from '../../i18n/I18nProvider'
 import { ACCEPT, MAX_BYTES, MAX_FILES } from './types'
@@ -16,6 +16,8 @@ export function checkFiles(files: File[], t: (k: 'memories.err.type' | 'memories
 export function PhotoPicker({ files, onChange, id, label }: { files: File[]; onChange: (f: File[]) => void; id: string; label: string }) {
   const { t } = useI18n()
   const input = useRef<HTMLInputElement>(null)
+  // Files that cannot be sent are left out at once (not kept in the list to block saving), and said so.
+  const [left, setLeft] = useState<string | null>(null)
   const previews = useMemo(() => files.map((f) => ({ f, url: URL.createObjectURL(f) })), [files])
   useEffect(() => () => previews.forEach((p) => URL.revokeObjectURL(p.url)), [previews])
   return (
@@ -24,10 +26,10 @@ export function PhotoPicker({ files, onChange, id, label }: { files: File[]; onC
         {label}
       </label>
       <div className="flex items-center gap-2 rounded-xl border border-line-strong bg-surface">
-        <button type="button" onClick={() => input.current?.click()} className="rounded-l-xl border-r border-line-strong bg-page px-3 py-2.5 text-[13px] font-bold text-ink hover:bg-sage-100">
+        <button type="button" onClick={() => input.current?.click()} className="rounded-l-xl border-r border-line-strong bg-page px-3 py-2.5 text-sm font-bold text-ink hover:bg-sage-100">
           {t('memories.chooseFiles')}
         </button>
-        <span className="truncate text-[13px] text-ink-soft">{files.length ? t('memories.filesChosen', { n: files.length }) : t('memories.noFiles')}</span>
+        <span className="truncate text-sm text-ink-soft">{files.length ? t('memories.filesChosen', { n: files.length }) : t('memories.noFiles')}</span>
         <input
           ref={input}
           id={id}
@@ -36,11 +38,29 @@ export function PhotoPicker({ files, onChange, id, label }: { files: File[]; onC
           multiple
           className="sr-only"
           onChange={(e) => {
-            onChange([...files, ...Array.from(e.target.files ?? [])].slice(0, 30))
+            const picked = Array.from(e.target.files ?? []) as File[]
+            const okType = (f: File) => ACCEPT.split(',').includes(f.type)
+            const wrong = picked.filter((f) => !okType(f))
+            const big = picked.filter((f) => okType(f) && f.size > MAX_BYTES)
+            const good = picked.filter((f) => okType(f) && f.size <= MAX_BYTES)
+            const all = [...files, ...good]
+            const extra = Math.max(0, all.length - MAX_FILES)
+            onChange(all.slice(0, MAX_FILES))
+            const notes = [
+              ...wrong.map((f) => t('memories.err.type', { name: f.name })),
+              ...big.map((f) => t('memories.err.size', { name: f.name })),
+              ...(extra ? [t('memories.err.count', { n: MAX_FILES })] : []),
+            ]
+            setLeft(notes.length ? `${t('memories.leftOut')} ${notes.join(' ')}` : null)
             e.target.value = ''
           }}
         />
       </div>
+      {left && (
+        <p className="mt-1.5 text-xs text-warning" role="status">
+          {left}
+        </p>
+      )}
       {previews.length > 0 && (
         <ul className="mt-2 flex flex-wrap gap-2">
           {previews.map((p, i) => (

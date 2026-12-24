@@ -171,7 +171,7 @@ export function ActivityEditor({ tripId, activity, currency, onSaved }: { tripId
       </div>
       {/* What the app wrote (hours, phone, travel time) is shown, not edited: notes are the traveller's own. */}
       {activity.info && (
-        <div className="mb-3 rounded-lg bg-sage-50 px-3 py-2 text-[11px] leading-relaxed whitespace-pre-line text-ink-soft">
+        <div className="mb-3 rounded-lg bg-sage-50 px-3 py-2 text-xs leading-relaxed whitespace-pre-line text-ink-soft">
           <span className="font-bold text-forest-700">{t('activity.info')}：</span>
           {activity.info}
         </div>

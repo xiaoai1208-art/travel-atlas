@@ -84,11 +84,23 @@ function Hat({ kind }: { kind: HatFestive }) {
       return <WitchHat />
     case 'thanksgiving':
       return <WheatSprig />
+    case 'black_friday':
+      return <PriceTag />
   }
 }
 
 /** A hat sits on the top-right corner of the 36 px tile, a little tilted; it shakes when the logo is hovered. */
 function HatSvg({ children, className = '', w = 26, h = 22, top = -13, right = -9, view = '0 0 26 22' }: { children: ReactNode; className?: string; w?: number; h?: number; top?: number; right?: number; view?: string }) {
+  // The tile sits 10 px below the top of the window: a hat taller than the Santa hat (rabbit ears, a witch's hat) is made a
+  // little smaller, its brim where it was, so its tip is never cut off by the edge of the screen.
+  // (The Santa hat, at -13, stays exactly as it is.)
+  const ROOM = 11
+  if (-top > 13) {
+    const keep = h + top + ROOM
+    w = Math.round((w * keep) / h)
+    h = keep
+    top = -ROOM
+  }
   return (
     <svg className={`logo-hat pointer-events-none absolute z-10 overflow-visible ${className}`} style={{ top, right, width: w, height: h }} viewBox={view} aria-hidden>
       {children}
@@ -127,6 +139,18 @@ function SkullCap() {
         <circle cx="13" cy="4" r="2.3" fill="#e0342a" />
         <circle cx="12.4" cy="3.4" r="0.7" fill="#ff8a80" />
       </g>
+    </HatSvg>
+  )
+}
+
+/** Black Friday: a small black price tag on a gold string, hanging off the corner and swaying. */
+function PriceTag() {
+  return (
+    <HatSvg w={14} h={24} top={-4} right={-7} view="0 0 14 24" className="logo-hat-swing">
+      <path d="M7 0 V7" stroke="#c9a14a" strokeWidth="0.9" />
+      <path d="M3 7 H11 L12.5 9.5 V21.5 Q12.5 23 11 23 H3 Q1.5 23 1.5 21.5 V9.5 Z" fill="#1d1d1f" stroke="#c9a14a" strokeWidth="0.8" />
+      <circle cx="7" cy="10" r="1.1" fill="#f7f9f6" />
+      <text x="7" y="19.6" textAnchor="middle" fontSize="7" fontWeight="700" fill="#e0b553" fontFamily="Manrope, system-ui, sans-serif">%</text>
     </HatSvg>
   )
 }

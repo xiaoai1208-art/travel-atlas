@@ -60,8 +60,10 @@ test('an automatic plan keeps outdoor places in daylight: outdoors first, or lef
     const c = [museum, gallery, hike].find((x) => x.id === v.candidateId)!
     if (!c.indoor) assert.ok(toMin(v.end) <= toMin(sun.set) + 20, `${c.id} ends ${v.end} after sunset`)
   }
-  const hikeVisit = visitsOf(r.items).find((v) => v.candidateId === 'H')!
-  assert.ok(toMin(hikeVisit.start) >= toMin(sun.rise) - 20, `hike starts ${hikeVisit.start}, before sunrise`)
+  // The hike fits in the daylight, or (with the trip there after lunch counted) waits for another day.
+  const hikeVisit = visitsOf(r.items).find((v) => v.candidateId === 'H')
+  if (hikeVisit) assert.ok(toMin(hikeVisit.start) >= toMin(sun.rise) - 20, `hike starts ${hikeVisit.start}, before sunrise`)
+  else assert.ok(r.trimmed.some((c) => c.id === 'H'), 'a hike that no longer fits is left for another day')
   assert.equal(visitsOf(r.items)[0]!.candidateId, 'M', 'a museum fills the dark morning')
   assert.deepEqual(daylightOrder([museum, hike], 9 * 60, 15, { rise: '06:00', set: '20:00' }), [museum, hike], 'long days keep the order')
 })

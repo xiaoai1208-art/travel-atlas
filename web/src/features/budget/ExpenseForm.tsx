@@ -194,7 +194,7 @@ export function ExpenseForm({
           </Button>
         )}
       </div>
-      <p className="text-[11px] text-muted">{t('budget.form.amountsHint', { currency: tripCurrency })}</p>
+      <p className="text-xs text-muted">{t('budget.form.amountsHint', { currency: tripCurrency })}</p>
     </form>
   )
 }

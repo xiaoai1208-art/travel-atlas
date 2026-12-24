@@ -62,17 +62,17 @@ export function WeatherCard({ latlng, placeName }: { latlng: [number, number] | 
               const Icon = iconFor(d.weatherCode)
               return (
                 <li key={d.date} className="rounded-xl bg-sage-50 px-2 py-2.5 text-center" title={t(weatherKey(d.weatherCode))}>
-                  <div className="text-[11px] font-bold text-ink-soft">{formatDate(d.date, lang, { weekday: 'short' })}</div>
+                  <div className="text-xs font-bold text-ink-soft">{formatDate(d.date, lang, { weekday: 'short' })}</div>
                   <Icon className="mx-auto my-1.5 size-5 text-sage-500" aria-hidden />
                   <div className="text-xs font-bold text-ink">
                     {Math.round(d.maxC)}° <span className="font-normal text-muted">{Math.round(d.minC)}°</span>
                   </div>
-                  {d.precipitationProbability !== null && <div className="mt-0.5 text-[10px] text-sky-700">{d.precipitationProbability}%</div>}
+                  {d.precipitationProbability !== null && <div className="mt-0.5 text-xs text-sky-700">{d.precipitationProbability}%</div>}
                 </li>
               )
             })}
           </ol>
-          <p className="mt-3 text-[11px] text-muted">
+          <p className="mt-3 text-xs text-muted">
             {t('weather.source', { time: formatTime(q.data.source.fetchedAt, lang) })}{' '}
             <a href={q.data.source.url} target="_blank" rel="noreferrer" className="underline hover:text-ink-soft">
               Open-Meteo

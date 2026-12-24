@@ -56,7 +56,7 @@ function Facts({ detail }: { detail: PlaceDetail }) {
           }
         />
       </div>
-      <p className="mt-3 text-[11px] text-muted">
+      <p className="mt-3 text-xs text-muted">
         {t('place.factsSource')}{' '}
         <a href={place.osmUrl} target="_blank" rel="noreferrer" className="underline hover:text-ink-soft">{place.osmType === 'wikidata' ? 'Wikidata' : 'OpenStreetMap'}</a> ({place.osmType === 'wikidata' ? 'CC0' : 'ODbL'})
         {place.wikidataId && (
@@ -87,7 +87,7 @@ function Intro({ detail }: { detail: PlaceDetail }) {
             </p>
           )}
           <p className="text-sm leading-7 whitespace-pre-line text-ink">{s.extract}</p>
-          <p className="mt-3 text-[11px] text-muted">
+          <p className="mt-3 text-xs text-muted">
             {t('country.wikiSource')}{' '}
             <a href={s.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 underline hover:text-ink-soft">
               {s.title} <ExternalLink className="size-3" />
@@ -120,7 +120,7 @@ function Attractions({ place }: { place: GeoPlace }) {
             ))}
           </ul>
         )}
-        <p className="mt-3 text-[11px] text-muted">{t('place.attractionsSource')}</p>
+        <p className="mt-3 text-xs text-muted">{t('place.attractionsSource')}</p>
       </Card>
 
       <NearbyPanel target={placeTarget(place)} wikidataFood={q.data?.food} />
@@ -139,7 +139,7 @@ export function PlacePage() {
 
   return (
     <Container className="pt-8">
-      <Link to="/explore" className="mb-4 inline-flex items-center gap-1 text-[13px] font-bold text-ink-soft hover:text-ink">
+      <Link to="/explore" className="mb-4 inline-flex items-center gap-1 text-sm font-bold text-ink-soft hover:text-ink">
         <ArrowLeft className="size-4" /> {t('nav.explore')}
       </Link>
 

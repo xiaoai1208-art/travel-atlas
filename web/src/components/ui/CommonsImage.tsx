@@ -25,7 +25,7 @@ export function CreditLine({ credit, className, tone = 'muted' }: { credit: Imag
       href={credit.sourceUrl}
       target="_blank"
       rel="noreferrer"
-      className={cn('block truncate text-[11px] hover:underline', tone === 'light' ? 'text-white/80' : 'text-muted', className)}
+      className={cn('block truncate text-xs hover:underline', tone === 'light' ? 'text-white/80' : 'text-muted', className)}
       title={[credit.via === 'nearby' ? t('media.nearbyHint') : null, credit.title, ...parts].filter(Boolean).join(' · ')}
     >
       {credit.via === 'nearby' && (
@@ -44,7 +44,7 @@ export function RemoteImage({ src, alt, className, placeholder }: { src: string 
     return (
       <div className={cn('logo-tile flex items-center justify-center text-white/85', className)} role="img" aria-label={alt}>
         {placeholder ?? (
-          <span className="flex flex-col items-center gap-1 text-[11px]">
+          <span className="flex flex-col items-center gap-1 text-xs">
             <ImageOff className="size-5" aria-hidden />
             {t('media.noImage')}
           </span>

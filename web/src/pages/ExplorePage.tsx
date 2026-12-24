@@ -43,7 +43,7 @@ function PlaceResults({ q }: { q: string }) {
       ) : (
         <PlaceResultList results={search.data} linkFor={placeUrl} />
       )}
-      <p className="mt-3 text-[11px] text-muted">{t('explore.placesSource')}</p>
+      <p className="mt-3 text-xs text-muted">{t('explore.placesSource')}</p>
     </Card>
   )
 }
@@ -105,7 +105,7 @@ export function ExplorePage() {
             {t('explore.searchPlaces')}
           </Button>
         </form>
-        <p className="mt-1.5 text-[11px] text-muted">{t('explore.searchHint')}</p>
+        <p className="mt-1.5 text-xs text-muted">{t('explore.searchHint')}</p>
         <div className="mt-4">
           <Tabs
             items={tabs}

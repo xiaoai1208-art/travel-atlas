@@ -9,11 +9,11 @@ function Column({ title, items }: { title: string; items: NavItem[] }) {
   const t = useT()
   return (
     <div>
-      <h3 className="mb-3 text-[13px] font-bold text-white/90">{title}</h3>
+      <h3 className="mb-3 text-sm font-bold text-white/90">{title}</h3>
       <ul className="space-y-2">
         {items.map((item) => (
           <li key={item.to}>
-            <Link to={item.to} className="text-[13px] font-medium text-white/85 transition-colors hover:text-white">
+            <Link to={item.to} className="text-sm font-medium text-white/85 transition-colors hover:text-white">
               {t(item.label)}
             </Link>
           </li>

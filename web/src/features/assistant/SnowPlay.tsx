@@ -6,8 +6,12 @@ import { createPortal } from 'react-dom'
  * - it slowly gets deeper while the page is open;
  * - drag along it to sweep it — it piles up in front of the pointer and spills off the ends;
  * - keep pushing and the snow rolls into a ball that grows as it rolls over more snow;
- * - drop a ball onto a bigger one to build a snowman (coal eyes, carrot nose, stick arms, a sage scarf);
- * - throw a ball off the box and it falls down the page and bursts.
+ * - or press and hold on the snow to scoop a small ball where you are;
+ * - drop a ball onto another to build a snowman (coal eyes, carrot nose, stick arms, a sage scarf);
+ * - the snowman says hello, watches the pointer, looks down while you type, waves when you send, looks up
+ *   while the AI thinks and hops when it answers; tap it and it wobbles and blinks; hit it with a snowball and
+ *   it wobbles — or its head comes off;
+ * - throw a ball off the box and it falls down the page and bursts; press a ball into the box and it crumbles.
  * Drawn on one canvas that follows the box; pointer events are only taken where there is snow or a ball,
  * so the box and the page around it work as usual.
  */
@@ -25,6 +29,14 @@ const MAX_BALLS = 8
 
 type Ball = { id: number; x: number; y: number; r: number; vx: number; vy: number; rot: number; mode: 'rest' | 'held' | 'fly'; below: number | null; above: number | null; born: number }
 type Puff = { x: number; y: number; vx: number; vy: number; r: number; life: number }
+/** What a snowman is doing: times (ms) when each little movement started, and a word to say. */
+type Mood = { wobble?: number; wobbleAmp?: number; hop?: number; wave?: number; blinkUntil?: number; nextBlink?: number; bubble?: { text: string; at: number }; lastNear?: number }
+
+const CUE = 'travel-atlas:assistant'
+/** Tell the snowmen what the AI chat is doing: "sent" (wave), "replied" (hop), "done" (stop looking up). */
+export function snowmanCue(state: 'sent' | 'replied' | 'done') {
+  window.dispatchEvent(new CustomEvent(CUE, { detail: state }))
+}
 
 export function SnowPlay() {
   const anchor = useRef<HTMLSpanElement>(null)
@@ -147,6 +159,75 @@ export function SnowPlay() {
       return b
     }
 
+    // ---------- snowmen ----------
+    const moods = new Map<number, Mood>()
+    const mood = (b: Ball): Mood => {
+      let m = moods.get(b.id)
+      if (!m) {
+        m = { nextBlink: performance.now() + 2000 + Math.random() * 3000 }
+        moods.set(b.id, m)
+      }
+      return m
+    }
+    const rootOf = (b: Ball): Ball => {
+      let r = b
+      for (let k = 0; k < 4 && r.below !== null; k++) r = byId(r.below) ?? r
+      return r
+    }
+    const heads = () => balls.filter((b) => b.below !== null && b.above === null && b.mode !== 'held')
+    const zh = () => (document.documentElement.lang || 'zh').startsWith('zh')
+    const keepDrawing = (ms: number) => (busyUntil = Math.max(busyUntil, performance.now() + ms))
+    const say = (head: Ball, zhText: string, enText: string) => {
+      mood(head).bubble = { text: zh() ? zhText : enText, at: performance.now() }
+      keepDrawing(1900)
+    }
+    const waveArm = (head: Ball) => {
+      mood(head).wave = performance.now()
+      keepDrawing(1500)
+    }
+    const wobble = (b: Ball, amp = 0.16) => {
+      const m = mood(rootOf(b))
+      m.wobble = performance.now()
+      m.wobbleAmp = amp
+      keepDrawing(1300)
+    }
+    const blink = (head: Ball) => {
+      mood(head).blinkUntil = performance.now() + 170
+      keepDrawing(200)
+    }
+    /** A snowman was just finished: it says hello. */
+    const built = (head: Ball) => {
+      waveArm(head)
+      say(head, '你好！', 'Hi!')
+      mood(head).lastNear = performance.now()
+    }
+    // Where it looks: the pointer; down into the box while you type; up while the AI thinks.
+    let ptr = { x: 0, y: 0, at: 0 }
+    let typingUntil = 0
+    let thinking = false
+    const onInput = () => {
+      typingUntil = performance.now() + 1500
+      keepDrawing(1600)
+    }
+    const onCue = (e: Event) => {
+      const state = (e as CustomEvent<string>).detail
+      if (state === 'sent') {
+        thinking = true
+        for (const hd of heads()) waveArm(hd)
+      } else if (state === 'replied') {
+        thinking = false
+        const now = performance.now()
+        for (const hd of heads()) {
+          mood(rootOf(hd)).hop = now
+          blink(hd)
+        }
+        keepDrawing(600)
+      } else thinking = false
+      keepDrawing(300)
+    }
+    box.addEventListener('input', onInput)
+    window.addEventListener(CUE, onCue)
+
     // ---------- pointer ----------
     let mode: 'none' | 'plow' | 'ball' = 'none'
     let held: Ball | null = null
@@ -158,6 +239,7 @@ export function SnowPlay() {
     let cursorSet = false
     // Keep drawing every frame until this time (after a stroke, while the snow settles).
     let busyUntil = 0
+    let holdTimer = 0
 
     const toBox = (cx: number, cy: number) => ({ x: cx - rect.left, y: rect.top - cy })
     const onSnow = (p: { x: number; y: number }) => {
@@ -187,7 +269,9 @@ export function SnowPlay() {
     }
 
     const BRUSH = 12 // px: half the width of the sweep
-    const BALL_AT = 220 // px² of fresh snow swept before it rolls into a ball
+    // Fresh snow needed for a ball: more where the snow is deep, so a ball rolls up after about the same
+    // stroke (roughly 100 px) whether the snow is thin or thick.
+    let ballNeed = 110
     // What the last step laid ahead: picked up again by the next step, so it is not fresh snow.
     let laidAhead = 0
     /**
@@ -248,11 +332,11 @@ export function SnowPlay() {
         h[i] = h[i]! + add
       }
       // Only snow the brush reached for the first time packs into a ball, not the wave it keeps pushing.
-      carry += Math.max(0, removed - laidAhead) * 0.1 * COL
+      carry += Math.max(0, removed - laidAhead) * 0.2 * COL
       laidAhead = ahead
       // A little spray off the crest when sweeping fast.
       if (speed > 250 && Math.random() < 0.35) puff(centre, (surface(centre) ?? 2) + 1, 1, 0.45 + speed / 2000)
-      if (carry >= BALL_AT) {
+      if (carry >= ballNeed) {
         const r = Math.max(MIN_R, Math.sqrt(carry / Math.PI))
         carry = 0
         held = spawn(to.x + dir * (r + BRUSH * 0.6), r)
@@ -275,7 +359,7 @@ export function SnowPlay() {
     const moveHeld = (b: Ball, p: { x: number; y: number }) => {
       const nx = b.x + (p.x - b.x) * 0.6
       const s = surface(nx)
-      if (s !== null && p.y < s + b.r + 14) {
+      if (s !== null && p.y < s + b.r + 6) {
         // Rolling on the snow: it turns and picks snow up as it goes.
         const dx = nx - b.x
         b.rot += dx / b.r
@@ -302,8 +386,30 @@ export function SnowPlay() {
       const b = ballAt(p)
       pressed = b
       if (b) grab(b)
-      else if (onSnow(p)) mode = 'plow'
-      else return false
+      else if (onSnow(p)) {
+        mode = 'plow'
+        let depth = 0
+        for (let i = 0; i < h.length; i++) depth += h[i]!
+        depth /= Math.max(1, h.length)
+        ballNeed = Math.max(60, 16 * depth)
+        // Press and hold without moving: scoop a small ball right here.
+        clearTimeout(holdTimer)
+        holdTimer = window.setTimeout(() => {
+          if (mode !== 'plow' || Math.hypot(last.x - press.x, last.y - press.y) > 5) return
+          let area = 0
+          const lo = Math.max(0, Math.floor(colOf(press.x - 9)))
+          const hi = Math.min(h.length - 1, Math.ceil(colOf(press.x + 9)))
+          for (let i = lo; i <= hi; i++) {
+            const take = Math.max(0, h[i]! - 0.7) * 0.8
+            h[i] = h[i]! - take
+            area += take * COL
+          }
+          held = spawn(press.x, Math.min(9, Math.max(5, Math.sqrt(area / Math.PI))))
+          mode = 'ball'
+          puff(press.x, 4, 5, 0.5)
+          keepDrawing(400)
+        }, 450)
+      } else return false
       last = { x: p.x, y: p.y, t: performance.now() }
       press = { ...last }
       busyUntil = performance.now() + 600
@@ -329,6 +435,22 @@ export function SnowPlay() {
     }
     const onPointerMove = (e: PointerEvent) => {
       const p = toBox(e.clientX, e.clientY)
+      const now = performance.now()
+      ptr = { x: p.x, y: p.y, at: now }
+      const hs = heads()
+      if (hs.length) {
+        keepDrawing(250)
+        // Come close after being away a while: it waves hello.
+        for (const hd of hs) {
+          if (Math.hypot(hd.x - p.x, hd.y - p.y) > 70) continue
+          const m = mood(hd)
+          if (now - (m.lastNear ?? 0) > 15000 && now - (m.bubble?.at ?? 0) > 3000) {
+            waveArm(hd)
+            say(hd, '嗨～', 'Hey!')
+          }
+          m.lastNear = now
+        }
+      }
       if (mode === 'none') {
         const over = !!ballAt(p) || onSnow(p)
         if (over && !cursorSet) setCursor('grab')
@@ -348,7 +470,7 @@ export function SnowPlay() {
       }
       busyUntil = performance.now() + 600
     }
-    /** A ball tapped (not dragged) crumbles back into snow where it is; anything on top of it falls. */
+    /** A ball pressed into the box crumbles back into snow where it is; anything on top of it falls. */
     const crumble = (b: Ball) => {
       const area = Math.PI * b.r * b.r
       const lo = Math.max(0, Math.floor(colOf(b.x - b.r * 1.4)))
@@ -365,8 +487,9 @@ export function SnowPlay() {
 
     const onPointerUp = (e?: PointerEvent) => {
       const tap = !!e && performance.now() - press.t < 300 && Math.hypot(toBox(e.clientX, e.clientY).x - press.x, toBox(e.clientX, e.clientY).y - press.y) < 5
+      clearTimeout(holdTimer)
       if (held && tap) {
-        // The tapped ball breaks — not the head that was picked up with it, which goes back where it was.
+        // A tap: the ball (or snowman) wobbles and blinks; the head picked up with it goes back where it was.
         const target = pressed && balls.includes(pressed) ? pressed : held
         if (held !== target) {
           const under = byId(satOn)
@@ -376,7 +499,23 @@ export function SnowPlay() {
           }
           held.mode = 'rest'
         }
-        crumble(target)
+        if (target === held && satOn !== null && byId(satOn)?.above === null) {
+          const under = byId(satOn)!
+          held.below = under.id
+          under.above = held.id
+        }
+        held.mode = 'rest'
+        wobble(target)
+        const hd = top(rootOf(target))
+        if (hd.below !== null) blink(hd)
+        held = null
+        mode = 'none'
+        if (cursorSet) setCursor('')
+        return
+      }
+      if (held && last.y < -4) {
+        // Pressed down into the box: it crumbles.
+        crumble(held)
         held = null
         mode = 'none'
         if (cursorSet) setCursor('')
@@ -385,13 +524,26 @@ export function SnowPlay() {
       if (held) {
         const b = held
         // Let go right above another ball: it is put on top (a snowman), no aim needed.
-        const base = balls.find((o) => o !== b && o.mode !== 'held' && o.above === null && b.r <= o.r * 1.35 && Math.abs(o.x - b.x) < o.r + b.r * 0.5 && b.y > o.y && b.y - o.y < o.r + b.r + 24)
-        if (base) {
+        // Whatever their sizes: the bigger one goes underneath.
+        const base = balls.find((o) => o !== b && o.mode !== 'held' && o.above === null && Math.abs(o.x - b.x) < o.r + b.r * 0.5 && b.y > o.y && b.y - o.y < o.r + b.r + 24)
+        if (base && (b.r <= base.r * 1.1 || base.below !== null)) {
           b.mode = 'rest'
           b.below = base.id
           base.above = b.id
           b.vx = b.vy = 0
           puff(base.x, base.y + base.r, 4, 0.5)
+          built(b)
+        } else if (base) {
+          // The one let go is bigger: it goes down where the other was, the other sits on top.
+          b.mode = 'rest'
+          b.vx = b.vy = 0
+          b.x = base.x
+          b.y = (surface(base.x) ?? 0) + b.r * 0.9
+          base.mode = 'rest'
+          base.below = b.id
+          b.above = base.id
+          puff(b.x, b.y + b.r, 5, 0.5)
+          built(base)
         } else {
           b.mode = 'fly'
           b.vx = Math.max(-1200, Math.min(1200, vel.x))
@@ -457,7 +609,7 @@ export function SnowPlay() {
       // Snow still sliding: keep the full frame rate so it settles smoothly.
       if (slid > 0.2) busyUntil = Math.max(busyUntil, performance.now() + 100)
       const floorY = -(window.innerHeight - rect.top) // the bottom of the window, in box coordinates
-      for (const b of [...balls]) {
+      balls: for (const b of [...balls]) {
         if (b.mode === 'held') continue
         if (b.mode === 'rest') {
           const lower = byId(b.below)
@@ -471,7 +623,14 @@ export function SnowPlay() {
             b.mode = 'fly'
             continue
           }
-          // A pushed ball rolls a little, then stops.
+          // A pushed ball rolls a little, then stops — bumping into a snowman makes it wobble.
+          if (Math.abs(b.vx) > 150) {
+            const bump = balls.find((o) => o !== b && (o.below !== null || o.above !== null) && Math.hypot(o.x - b.x, o.y - b.y) < o.r + b.r)
+            if (bump) {
+              wobble(bump, 0.14)
+              b.vx = -b.vx * 0.2
+            }
+          }
           if (Math.abs(b.vx) > 5) {
             b.x += b.vx * dt
             b.rot += (b.vx * dt) / b.r
@@ -480,41 +639,74 @@ export function SnowPlay() {
           b.y += (s + b.r * 0.9 - b.y) * Math.min(1, dt * 12)
           continue
         }
-        // Flying or falling.
-        b.vy -= GRAVITY * dt
-        b.x += b.vx * dt
-        b.y += b.vy * dt
-        b.rot += (b.vx * dt) / b.r
-        // Dropped onto a ball at least about its size: a snowman.
-        const base = balls.find((o) => o !== b && o.mode === 'rest' && o.above === null && b.vy <= 0 && b.r <= o.r * 1.35 && Math.abs(o.x - b.x) < o.r * 0.8 && b.y > o.y && b.y - o.y < o.r + b.r * 0.9)
-        if (base) {
-          b.mode = 'rest'
-          b.below = base.id
-          base.above = b.id
-          b.vx = b.vy = 0
-          puff(b.x, b.y - b.r, 4, 0.5)
-          continue
-        }
-        const s = surface(b.x)
-        if (s !== null && b.vy <= 0 && b.y - b.r * 0.9 <= s && b.y > s - b.r) {
-          if (b.vy < -1500 && b.r < 7) {
-            // A small ball thrown hard bursts and adds to the snow.
-            puff(b.x, s + 2, 10)
-            const i = Math.round(colOf(b.x))
-            if (i >= 0 && i < h.length) h[i] = h[i]! + (Math.PI * b.r * b.r) / COL / 3
-            remove(b)
-            continue
+        // Flying or falling, in small steps so a fast ball cannot pass through a snowman between frames.
+        const steps = Math.min(8, Math.max(1, Math.ceil((Math.hypot(b.vx, b.vy) * dt) / Math.max(3, b.r * 0.5))))
+        const sub = dt / steps
+        for (let k = 0; k < steps; k++) {
+          b.vy -= GRAVITY * sub
+          b.x += b.vx * sub
+          b.y += b.vy * sub
+          b.rot += (b.vx * sub) / b.r
+          // Thrown at a snowman: the head comes off, or the snowman wobbles and complains.
+          if (Math.hypot(b.vx, b.vy) > 350) {
+            // The part it is closest to: a ball at head height knocks the head off.
+            const target = balls
+              .filter((o) => o !== b && o.mode === 'rest' && (o.below !== null || o.above !== null) && Math.hypot(o.x - b.x, o.y - b.y) < o.r + b.r * 0.8)
+              .sort((p1, p2) => Math.hypot(p1.x - b.x, p1.y - b.y) - p1.r - (Math.hypot(p2.x - b.x, p2.y - b.y) - p2.r))[0]
+            if (target) {
+              if (target.above === null && target.below !== null) {
+                const body = byId(target.below)
+                detach(target)
+                target.mode = 'fly'
+                target.vx = b.vx * 0.5 + Math.sign(b.vx || 1) * 80
+                target.vy = 260
+                if (body) wobble(body, 0.22)
+              } else {
+                wobble(target, 0.24)
+                const hd = top(rootOf(target))
+                if (hd.below !== null) {
+                  blink(hd)
+                  say(hd, '哎呀！', 'Oof!')
+                }
+              }
+              puff(b.x, b.y, 8, 0.8)
+              remove(b)
+              continue balls
+            }
           }
-          if (b.vy < -400) puff(b.x, s + 1, 5, 0.6)
-          b.mode = 'rest'
-          b.vy = 0
-          b.vx *= 0.35
-          continue
-        }
-        if (b.y - b.r <= floorY || b.x < -rect.left - 60 || b.x > window.innerWidth - rect.left + 60) {
-          // Off the box and down the page: it bursts on the ground.
-          puff(b.x, floorY + 4, 14, 1.2)
-          remove(b)
+          // Dropped onto a ball at least about its size: a snowman.
+          const base = balls.find((o) => o !== b && o.mode === 'rest' && o.above === null && b.vy <= 0 && b.r <= o.r * 1.35 && Math.abs(o.x - b.x) < o.r * 0.8 && b.y > o.y && b.y - o.y < o.r + b.r * 0.9)
+          if (base) {
+            b.mode = 'rest'
+            b.below = base.id
+            base.above = b.id
+            b.vx = b.vy = 0
+            puff(b.x, b.y - b.r, 4, 0.5)
+            built(b)
+            continue balls
+          }
+          const s = surface(b.x)
+          if (s !== null && b.vy <= 0 && b.y - b.r * 0.9 <= s && b.y > s - b.r) {
+            if (b.vy < -1500 && b.r < 7) {
+              // A small ball thrown hard bursts and adds to the snow.
+              puff(b.x, s + 2, 10)
+              const i = Math.round(colOf(b.x))
+              if (i >= 0 && i < h.length) h[i] = h[i]! + (Math.PI * b.r * b.r) / COL / 3
+              remove(b)
+              continue balls
+            }
+            if (b.vy < -400) puff(b.x, s + 1, 5, 0.6)
+            b.mode = 'rest'
+            b.vy = 0
+            b.vx *= 0.35
+            continue balls
+          }
+          if (b.y - b.r <= floorY || b.x < -rect.left - 60 || b.x > window.innerWidth - rect.left + 60) {
+            // Off the box and down the page: it bursts on the ground.
+            puff(b.x, floorY + 4, 14, 1.2)
+            remove(b)
+            continue balls
+          }
         }
       }
 
@@ -593,8 +785,9 @@ export function SnowPlay() {
       ctx.stroke()
       ctx.restore()
 
-      // Balls, lowest first, then the snowman's face, arms and scarf on top.
-      for (const b of [...balls].sort((a, c) => a.y - c.y)) {
+      // Each stack (a lone ball, or a snowman) is drawn bottom to top, wobbling or hopping as one.
+      const now = performance.now()
+      const drawBall = (b: Ball, lone: boolean) => {
         const cx = X(b.x)
         const cy = Y(b.y)
         const rg = ctx.createRadialGradient(cx - b.r * 0.35, cy - b.r * 0.4, b.r * 0.1, cx, cy, b.r)
@@ -608,7 +801,7 @@ export function SnowPlay() {
         ctx.lineWidth = 0.8
         ctx.stroke()
         // Faint marks that turn as it rolls.
-        if (b.below === null && b.above === null) {
+        if (lone) {
           ctx.strokeStyle = 'rgba(120,145,170,0.35)'
           ctx.lineWidth = 0.7
           for (const a of [b.rot, b.rot + 2.4]) {
@@ -618,29 +811,37 @@ export function SnowPlay() {
           }
         }
       }
-      for (const b of balls) {
-        if (b.below === null || b.above !== null) continue
-        const body = byId(b.below)
-        if (!body) continue
-        const cx = X(b.x)
-        const cy = Y(b.y)
-        const r = b.r
-        // Stick arms on the ball below the head.
+      const drawFeatures = (head: Ball, body: Ball) => {
+        const m = mood(head)
+        const cx = X(head.x)
+        const cy = Y(head.y)
+        const r = head.r
+        // Stick arms on the ball below the head; the right one waves when it says hello.
         const bx = X(body.x)
         const by = Y(body.y)
         ctx.strokeStyle = '#6b4a2f'
         ctx.lineCap = 'round'
         ctx.lineWidth = Math.max(1, body.r * 0.08)
-        for (const s of [-1, 1]) {
-          const sx = bx + s * body.r * 0.8
+        const waving = m.wave !== undefined && now - m.wave < 1400 ? now - m.wave : null
+        for (const sd of [-1, 1]) {
+          const sx = bx + sd * body.r * 0.8
           const sy = by - body.r * 0.15
-          const ex = bx + s * body.r * 1.65
-          const ey = by - body.r * 0.75
+          let vx = sd * body.r * 0.85
+          let vy = -body.r * 0.6
+          if (sd === 1 && waving !== null) {
+            const a = -(0.55 + 0.4 * Math.sin(waving * 0.02))
+            ;[vx, vy] = [vx * Math.cos(a) - vy * Math.sin(a), vx * Math.sin(a) + vy * Math.cos(a)]
+          }
+          const ex = sx + vx
+          const ey = sy + vy
           ctx.beginPath()
           ctx.moveTo(sx, sy)
           ctx.lineTo(ex, ey)
-          ctx.moveTo(sx + (ex - sx) * 0.65, sy + (ey - sy) * 0.65)
-          ctx.lineTo(sx + (ex - sx) * 0.65 + s * body.r * 0.25, sy + (ey - sy) * 0.65 - body.r * 0.05)
+          // A small twig off each arm.
+          const tx = sx + vx * 0.65
+          const ty = sy + vy * 0.65
+          ctx.moveTo(tx, ty)
+          ctx.lineTo(tx + vx * 0.25 - vy * 0.15 * sd, ty + vy * 0.25 - body.r * 0.12)
           ctx.stroke()
         }
         // A sage scarf where head meets body.
@@ -654,20 +855,112 @@ export function SnowPlay() {
         ctx.lineTo(cx + r * 0.2, cy + r * 1.5)
         ctx.closePath()
         ctx.fill()
-        // Coal eyes and a carrot nose.
-        ctx.fillStyle = '#2b2b2b'
-        for (const s of [-1, 1]) {
-          ctx.beginPath()
-          ctx.arc(cx + s * r * 0.3, cy - r * 0.18, Math.max(0.9, r * 0.09), 0, Math.PI * 2)
-          ctx.fill()
+        // Coal eyes looking at the pointer, down at the box while you type, up while the AI thinks; a blink now and then.
+        if (now > (m.nextBlink ?? 0)) {
+          m.blinkUntil = now + 160
+          m.nextBlink = now + 2500 + Math.random() * 4000
         }
+        let tx = ptr.x
+        let ty = ptr.y
+        if (thinking) {
+          tx = head.x + 20
+          ty = head.y + 300
+        } else if (now < typingUntil) {
+          tx = Math.min(rect.width - 40, Math.max(40, head.x))
+          ty = -40
+        } else if (now - ptr.at > 8000) {
+          tx = head.x
+          ty = head.y
+        }
+        const dx = tx - head.x
+        const dy = ty - head.y
+        const dist = Math.hypot(dx, dy)
+        const look = dist > 1 ? Math.min(1, dist / 40) * r * 0.08 : 0
+        const ox = dist > 1 ? (dx / dist) * look : 0
+        const oy = dist > 1 ? -(dy / dist) * look : 0
+        const er = Math.max(0.9, r * 0.09)
+        ctx.fillStyle = '#2b2b2b'
+        ctx.strokeStyle = '#2b2b2b'
+        for (const sd of [-1, 1]) {
+          const ex = cx + sd * r * 0.3 + ox
+          const ey = cy - r * 0.18 + oy
+          if (now < (m.blinkUntil ?? 0)) {
+            ctx.lineWidth = Math.max(0.8, er * 0.7)
+            ctx.beginPath()
+            ctx.moveTo(ex - er, ey)
+            ctx.lineTo(ex + er, ey)
+            ctx.stroke()
+          } else {
+            ctx.beginPath()
+            ctx.arc(ex, ey, er, 0, Math.PI * 2)
+            ctx.fill()
+          }
+        }
+        // The carrot points the way it looks.
+        const side = ox < -0.2 ? -1 : 1
         ctx.fillStyle = '#ee8a3a'
         ctx.beginPath()
-        ctx.moveTo(cx, cy + r * 0.02)
-        ctx.lineTo(cx + r * 0.55, cy + r * 0.14)
-        ctx.lineTo(cx, cy + r * 0.24)
+        ctx.moveTo(cx + ox * 0.6, cy + r * 0.02 + oy * 0.6)
+        ctx.lineTo(cx + side * r * 0.55 + ox, cy + r * 0.14 + oy)
+        ctx.lineTo(cx + ox * 0.6, cy + r * 0.24 + oy * 0.6)
         ctx.closePath()
         ctx.fill()
+      }
+      const drawBubble = (head: Ball) => {
+        const m = mood(head)
+        if (!m.bubble) return
+        const t = now - m.bubble.at
+        if (t > 1800) {
+          m.bubble = undefined
+          return
+        }
+        ctx.save()
+        ctx.globalAlpha = Math.min(1, t / 150, (1800 - t) / 300)
+        ctx.font = '600 11px system-ui, -apple-system, "Segoe UI", sans-serif'
+        const w = ctx.measureText(m.bubble.text).width + 12
+        const bx = X(head.x) - w / 2
+        const byTop = Y(head.y) - head.r - 26 - Math.min(4, t / 40)
+        ctx.beginPath()
+        ctx.roundRect(bx, byTop, w, 18, 9)
+        ctx.moveTo(X(head.x) - 4, byTop + 18)
+        ctx.lineTo(X(head.x), byTop + 23)
+        ctx.lineTo(X(head.x) + 4, byTop + 18)
+        ctx.fillStyle = '#ffffff'
+        ctx.fill()
+        ctx.strokeStyle = edge
+        ctx.lineWidth = 0.8
+        ctx.stroke()
+        ctx.fillStyle = '#2b3a33'
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        ctx.fillText(m.bubble.text, X(head.x), byTop + 9.5)
+        ctx.restore()
+      }
+      for (const root of balls.filter((b) => b.below === null).sort((a, c) => a.y - c.y)) {
+        const stack: Ball[] = [root]
+        for (let k = 0; k < 4; k++) {
+          const up = byId(stack[stack.length - 1]!.above)
+          if (!up) break
+          stack.push(up)
+        }
+        const m = moods.get(root.id)
+        ctx.save()
+        // Wobble about the bottom of the stack; hop straight up.
+        const wt = m?.wobble !== undefined ? now - m.wobble : Infinity
+        if (wt < 1200) {
+          const ang = (m!.wobbleAmp ?? 0.16) * Math.sin(wt * 0.016) * Math.exp(-wt / 350)
+          const px = X(root.x)
+          const py = Y(root.y - root.r)
+          ctx.translate(px, py)
+          ctx.rotate(ang)
+          ctx.translate(-px, -py)
+        }
+        const ht = m?.hop !== undefined ? now - m.hop : Infinity
+        if (ht < 450) ctx.translate(0, -8 * Math.sin((Math.PI * ht) / 450))
+        for (const b of stack) drawBall(b, stack.length === 1)
+        if (stack.length >= 2) drawFeatures(stack[stack.length - 1]!, stack[stack.length - 2]!)
+        ctx.restore()
+        if (stack.length >= 2) drawBubble(stack[stack.length - 1]!)
       }
 
       ctx.fillStyle = 'rgba(255,255,255,0.9)'
@@ -706,8 +999,22 @@ export function SnowPlay() {
       rect = r
       step(dt)
       draw()
+      shareDepth()
     }
     raf = requestAnimationFrame(frame)
+
+    // How high the snow (and anything built on it) stands above the box, for the chat above to leave room:
+    // the last lines of a reply are never hidden behind the pile.
+    let shared = -1
+    function shareDepth() {
+      let top = 0
+      for (let i = 0; i < h.length; i++) if (h[i]! > top) top = h[i]!
+      for (const b of balls) if (b.mode !== 'held' && b.mode !== 'fly') top = Math.max(top, b.y + b.r + 8)
+      const depth = Math.min(220, Math.ceil(top))
+      if (Math.abs(depth - shared) < 4) return
+      shared = depth
+      document.documentElement.style.setProperty('--snow-depth', `${depth}px`)
+    }
 
     return () => {
       cancelAnimationFrame(raf)
@@ -717,7 +1024,11 @@ export function SnowPlay() {
       window.removeEventListener('pointerup', onPointerUp)
       window.removeEventListener('pointercancel', onCancel)
       window.removeEventListener('resize', sizeCanvas)
+      window.removeEventListener(CUE, onCue)
+      box.removeEventListener('input', onInput)
+      clearTimeout(holdTimer)
       if (cursorSet) document.body.style.cursor = ''
+      document.documentElement.style.removeProperty('--snow-depth')
     }
   }, [])
 

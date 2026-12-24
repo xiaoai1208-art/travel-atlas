@@ -37,10 +37,10 @@ function Row({ p, to }: { p: GeoPlace; to: string }) {
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm font-medium text-ink">
             <span>{p.name}</span>
             {alt && <span className="text-ink-soft">· {alt}</span>}
-            <span className="rounded-full bg-sage-100 px-2 py-0.5 text-[10px] font-bold text-forest-700">{placeTypeLabel(p.placeType, t)}</span>
+            <span className="rounded-full bg-sage-100 px-2 py-0.5 text-xs font-bold text-forest-700">{placeTypeLabel(p.placeType, t)}</span>
             {countryName && <span className="text-xs font-bold text-ink-soft">{countryName}</span>}
           </div>
-          <div className="truncate text-[11px] text-muted">{p.displayName}</div>
+          <div className="truncate text-xs text-muted">{p.displayName}</div>
         </div>
         <ChevronRight className="size-4 shrink-0 text-muted group-hover:text-ink" aria-hidden />
       </Link>

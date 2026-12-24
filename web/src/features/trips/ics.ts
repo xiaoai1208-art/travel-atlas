@@ -1,3 +1,4 @@
+import { zoneOffsetMin } from '../../lib/timezone'
 import type { TripDetail } from './types'
 
 const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n')
@@ -24,11 +25,12 @@ function fold(line: string): string {
 
 /**
  * The trip as an .ics calendar: one all-day event for the trip and one event per activity that has a
- * start time. Times carry the destination's time zone (TZID, e.g. Asia/Ho_Chi_Minh) when it is known,
- * so a phone left on home time still shows them right; otherwise they are "floating" local times.
+ * start time. When the destination's time zone is known, times are written in UTC (…Z), worked out from
+ * that zone for that date: every calendar app reads them right, with no time-zone definition (VTIMEZONE)
+ * needed. Without a zone they are "floating" local times.
  * Activities without a duration get one hour, marked as an assumption in the description.
  */
-export function tripToIcs(trip: TripDetail, text: { assumedHour: string; source: string }, zoneOfDay: (dayIndex: number) => string | null = () => null): string {
+export function tripToIcs(trip: TripDetail, text: { assumedHour: string; source: string; hours?: (raw: string) => string }, zoneOfDay: (dayIndex: number) => string | null = () => null): string {
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Travel Atlas//Trip export//EN', 'CALSCALE:GREGORIAN', `X-WR-CALNAME:${esc(trip.name)}`]
   lines.push(
@@ -51,13 +53,24 @@ export function tripToIcs(trip: TripDetail, text: { assumedHour: string; source:
       const end = new Date(start.getTime() + dur * 60_000)
       const fmt = (d: Date) => d.toISOString().replace(/[-:]/g, '').slice(0, 15)
       const zone = zoneOfDay(day.dayIndex)
-      const desc = [a.description, a.info, a.notes, a.durationMin ? '' : text.assumedHour, a.sourceUrl ? `${text.source}: ${a.sourceUrl}` : ''].filter(Boolean).join('\n')
+      // Local time in the zone → UTC (checked again at the result, for the day clocks change).
+      let utcStart: Date | null = null
+      if (zone) {
+        const off1 = zoneOffsetMin(zone, new Date(start.getTime()))
+        const off2 = off1 === null ? null : zoneOffsetMin(zone, new Date(start.getTime() - off1 * 60_000))
+        if (off2 !== null) utcStart = new Date(start.getTime() - off2 * 60_000)
+      }
+      const utcEnd = utcStart ? new Date(utcStart.getTime() + dur * 60_000) : null
+      const fmtZ = (d: Date) => `${fmt(d)}Z`
+      // OpenStreetMap's "Mo-Su 11:00-23:00" written for people.
+      const info = text.hours ? (a.info ?? '').replace(/((?:Mo|Tu|We|Th|Fr|Sa|Su|PH)[^。.；;\n]*\d{1,2}:\d{2}[^。；;\n]*?)(?=[。.；;]\s|[。；;]|$)/g, (m) => text.hours!(m.trim())) : a.info
+      const desc = [a.description, info, a.notes, a.durationMin ? '' : text.assumedHour, a.sourceUrl ? `${text.source}: ${a.sourceUrl}` : ''].filter(Boolean).join('\n')
       lines.push(
         'BEGIN:VEVENT',
         `UID:${a.id}@travel-atlas`,
         `DTSTAMP:${stamp}`,
-        zone ? `DTSTART;TZID=${zone}:${fmt(start)}` : `DTSTART:${fmt(start)}`,
-        zone ? `DTEND;TZID=${zone}:${fmt(end)}` : `DTEND:${fmt(end)}`,
+        utcStart ? `DTSTART:${fmtZ(utcStart)}` : `DTSTART:${fmt(start)}`,
+        utcEnd ? `DTEND:${fmtZ(utcEnd)}` : `DTEND:${fmt(end)}`,
         `SUMMARY:${esc(a.title)}`,
         ...(a.placeName || a.address ? [`LOCATION:${esc([a.placeName, a.address].filter(Boolean).join(', '))}`] : []),
         ...(a.latlng ? [`GEO:${a.latlng[0].toFixed(6)};${a.latlng[1].toFixed(6)}`] : []),

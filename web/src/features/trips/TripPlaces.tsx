@@ -99,7 +99,7 @@ function AddToDay({ trip, externalId, build, days }: { trip: TripDetail; externa
   const already = addedOn(trip, externalId)
   if (already !== null) {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-sage-100 px-2 py-1 text-[11px] font-bold text-forest-700">
+      <span className="inline-flex items-center gap-1 rounded-full bg-sage-100 px-2 py-1 text-xs font-bold text-forest-700">
         <Check className="size-3" aria-hidden /> {t('trip.places.added', { n: already })}
       </span>
     )
@@ -110,7 +110,7 @@ function AddToDay({ trip, externalId, build, days }: { trip: TripDetail; externa
         value={dayId}
         onChange={(e) => setDayId(e.target.value)}
         aria-label={t('trip.places.chooseDay')}
-        className="h-8 max-w-28 rounded-full border border-line bg-surface px-2 text-[11px] text-ink"
+        className="h-8 max-w-28 rounded-full border border-line bg-surface px-2 text-xs text-ink"
       >
         {trip.days.map((d) => (
           <option key={d.id} value={d.id}>
@@ -130,7 +130,7 @@ function AddToDay({ trip, externalId, build, days }: { trip: TripDetail; externa
           // The server puts a timed activity where its time belongs in the day.
           add.mutate({ dayId, input: slot ? { ...input, startTime: slot.startTime } : input })
         }}
-        className="inline-flex h-8 items-center gap-1 rounded-full bg-sage-500 px-3 text-[11px] font-bold text-white hover:bg-sage-600 disabled:opacity-55"
+        className="inline-flex h-8 items-center gap-1 rounded-full bg-sage-500 px-3 text-xs font-bold text-white hover:bg-sage-600 disabled:opacity-55"
       >
         <Plus className="size-3.5" aria-hidden /> {t('trip.places.add')}
       </button>
@@ -191,7 +191,7 @@ function AreaChips({ areas, value, onChange }: { areas: Area[]; value: string; o
   if (areas.length < 2) return null
   return (
     <div className="mb-4 flex flex-wrap items-center gap-1.5" role="group" aria-label={t('trip.places.area')}>
-      <span className="text-[11px] font-bold text-ink-soft">{t('trip.places.area')}</span>
+      <span className="text-xs font-bold text-ink-soft">{t('trip.places.area')}</span>
       {areas.map((a) => (
         <button
           key={a.key}
@@ -241,7 +241,7 @@ function WikidataSights({ trip, target, days }: { trip: TripDetail; target: Plac
           ))}
         </ul>
       )}
-      <p className="mt-3 text-[11px] text-muted">{t('place.attractionsSource')}</p>
+      <p className="mt-3 text-xs text-muted">{t('place.attractionsSource')}</p>
     </Card>
   )
 }

@@ -24,16 +24,16 @@ function PoiRow({ p, action }: { p: Poi; action?: ReactNode }) {
       <div className="min-w-0 flex-1">
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="text-sm font-medium text-ink">{p.name}</span>
-        {type && <span className="rounded-full bg-sage-100 px-2 py-0.5 text-[10px] font-bold text-forest-700">{type}</span>}
+        {type && <span className="rounded-full bg-sage-100 px-2 py-0.5 text-xs font-bold text-forest-700">{type}</span>}
         {p.stars && (
-          <span className="inline-flex items-center gap-0.5 text-[11px] text-ink-soft" title={t('nearby.starsHint')}>
+          <span className="inline-flex items-center gap-0.5 text-xs text-ink-soft" title={t('nearby.starsHint')}>
             {p.stars} <Star className="size-3" aria-label={t('nearby.stars')} />
           </span>
         )}
-        {p.brand && <span className="rounded-full border border-line px-2 py-0.5 text-[10px] text-muted">{t('nearby.chain')}</span>}
+        {p.brand && <span className="rounded-full border border-line px-2 py-0.5 text-xs text-muted">{t('nearby.chain')}</span>}
       </div>
-      {cuisinesOf(p.cuisine, lang) && <div className="mt-0.5 text-[11px] text-ink-soft">{cuisinesOf(p.cuisine, lang)}</div>}
-      <div className="mt-1 space-y-0.5 text-[11px] text-muted">
+      {cuisinesOf(p.cuisine, lang) && <div className="mt-0.5 text-xs text-ink-soft">{cuisinesOf(p.cuisine, lang)}</div>}
+      <div className="mt-1 space-y-0.5 text-xs text-muted">
         <div className="flex items-start gap-1">
           <MapPin className="mt-0.5 size-3 shrink-0" aria-hidden />
           <span className="min-w-0">
@@ -48,7 +48,7 @@ function PoiRow({ p, action }: { p: Poi; action?: ReactNode }) {
         </div>
         )}
       </div>
-      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-muted">
+      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted">
         {p.website && (
           <a href={p.website} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 underline hover:text-ink-soft">
             <Globe className="size-3" /> {t('place.website')}
@@ -96,11 +96,11 @@ function AiBox({ result, items, renderAction }: { result: AiPicksResult; items: 
             const poi = p.source === 'geoapify' ? byId.get(p.ref) : undefined
             return (
               <li key={p.id} className="flex gap-2.5">
-                <span className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-sage-500 text-[11px] font-bold text-white">{i + 1}</span>
+                <span className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-sage-500 text-xs font-bold text-white">{i + 1}</span>
                 <div className="min-w-0 flex-1">
                   <div className="text-sm font-medium text-ink">
                     {p.name}
-                    {poi?.distanceM != null && <span className="ml-1.5 text-[11px] font-normal text-muted">{t('place.fromCentre', { km: (poi.distanceM / 1000).toFixed(1) })}</span>}
+                    {poi?.distanceM != null && <span className="ml-1.5 text-xs font-normal text-muted">{t('place.fromCentre', { km: (poi.distanceM / 1000).toFixed(1) })}</span>}
                   </div>
                   <p className="text-[12px] leading-5 text-ink-soft">{p.reason}</p>
                 </div>
@@ -112,7 +112,7 @@ function AiBox({ result, items, renderAction }: { result: AiPicksResult; items: 
       )}
       {result.mustTry.length > 0 && (
         <div className="mt-4">
-          <div className="mb-1.5 text-[11px] font-bold text-ink-soft">{t('nearby.mustTry')}</div>
+          <div className="mb-1.5 text-xs font-bold text-ink-soft">{t('nearby.mustTry')}</div>
           <ul className="flex flex-wrap gap-1.5">
             {result.mustTry.map((d) => (
               <li key={d.name} className="rounded-lg bg-surface px-2.5 py-1.5 text-[12px] text-ink shadow-card" title={d.note}>
@@ -121,10 +121,10 @@ function AiBox({ result, items, renderAction }: { result: AiPicksResult; items: 
               </li>
             ))}
           </ul>
-          <p className="mt-1.5 text-[10px] text-muted">{t('nearby.mustTryNote')}</p>
+          <p className="mt-1.5 text-xs text-muted">{t('nearby.mustTryNote')}</p>
         </div>
       )}
-      <p className="mt-3 text-[10px] text-muted">{t('nearby.aiNote', { provider: result.provider, model: result.model })}</p>
+      <p className="mt-3 text-xs text-muted">{t('nearby.aiNote', { provider: result.provider, model: result.model })}</p>
     </div>
   )
 }
@@ -158,7 +158,7 @@ function WikidataFood({ food }: { food: Place[] }) {
       {food.map((p) => (
         <li key={p.id} className="min-w-0 border-b border-line py-2.5 last:border-0">
           <div className="text-sm font-medium text-ink">{nameOf(p, lang)}</div>
-          {descOf(p, lang) && <p className="text-[11px] text-ink-soft">{descOf(p, lang)}</p>}
+          {descOf(p, lang) && <p className="text-xs text-ink-soft">{descOf(p, lang)}</p>}
           <PlaceLinks p={p} />
         </li>
       ))}
@@ -204,7 +204,7 @@ function KindList({
           <Button size="sm" icon={<Sparkles className="size-3.5" />} loading={ai.isPending} onClick={runAi}>
             {ai.isPending ? t('nearby.aiWorking') : t('nearby.aiButton')}
           </Button>
-          <span className="text-[11px] text-muted">{t('nearby.aiHint')}</span>
+          <span className="text-xs text-muted">{t('nearby.aiHint')}</span>
         </div>
       )}
       {ai.isError && !result && <p className="mb-3 text-xs text-danger">{ai.error.message}</p>}
@@ -215,7 +215,7 @@ function KindList({
           <SetupNote />
           {kind === 'food' && wikidataFood && (
             <>
-              <p className="mb-1 text-[11px] font-bold text-ink-soft">{t('nearby.wikidataFallback')}</p>
+              <p className="mb-1 text-xs font-bold text-ink-soft">{t('nearby.wikidataFallback')}</p>
               <WikidataFood food={wikidataFood} />
             </>
           )}
@@ -236,7 +236,7 @@ function KindList({
               </Button>
             </div>
           )}
-          <p className="mt-3 text-[11px] text-muted">
+          <p className="mt-3 text-xs text-muted">
             {t('nearby.source')}{' '}
             <a href={q.data.source.url} target="_blank" rel="noreferrer" className="underline hover:text-ink-soft">Geoapify</a> · {q.data.source.attribution}
           </p>

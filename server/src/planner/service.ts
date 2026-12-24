@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto'
 import type { DB } from '../db/index.js'
 import { AppError, ProviderError } from '../lib/errors.js'
 import type { ProviderFetcher } from '../providers/fetcher.js'
-import { createActivity, createTrip, deleteTrip, MAX_TRIP_DAYS, updateDayNotes, getTripDetail } from '../repos/trips.js'
+import { createActivity, createTrip, deleteTrip, MAX_TRIP_DAYS, setTripNotesAlt, updateDayNotes, getTripDetail } from '../repos/trips.js'
 import type { ActivityInput } from '../repos/trips.js'
-import { arrangeDay, datesBetween, dayStartOf, engines, legTravel, limitsOf, MAX_LEG_MIN, ruleEngine, scoreCandidate } from './ruleEngine.js'
+import { arrangeDay, datesBetween, dayStartOf, engines, hoursOk, legTravel, limitsOf, MAX_LEG_MIN, ruleEngine, scoreCandidate } from './ruleEngine.js'
 import type { Candidate, DayWarning, MealItem, Plan, PlanDay, PlanInput, PlanItem, StaySuggestion, Transfer, TravelLookup, VisitItem, Weather } from './types.js'
 import { haversineKm } from './geo.js'
 import { forecastFor } from './weather.js'
@@ -156,6 +156,27 @@ function segmentsOf(input: PlanInput) {
 /** One city's part of the trip. Only the first city starts the trip and only the last one ends it. */
 function subInput(input: PlanInput, seg: ReturnType<typeof segmentsOf>[number], index = 0, count = 1): PlanInput {
   return { ...input, destination: seg.destination, startDate: seg.startDate, endDate: seg.endDate, segments: undefined, tripStart: index === 0, tripEnd: index === count - 1 }
+}
+
+/**
+ * Where a city's sights really are. A map's centre of a city can be the middle of its whole boundary —
+ * George Town's covers all of Penang Island, so its "centre" is 8–9 km from the old town — and then the
+ * light days (arrival, departure), which only look 4 km around the centre, come out empty. The middle
+ * (median) of the best-known sights is used instead when it is clearly elsewhere.
+ */
+export function sightsCentre(candidates: Pick<Candidate, 'mealOnly' | 'sitelinks' | 'latlng'>[], centre: [number, number], radiusKm: number): [number, number] | null {
+  const top = candidates
+    .filter((c) => !c.mealOnly)
+    .sort((a, b) => b.sitelinks - a.sitelinks)
+    .slice(0, 15)
+  if (top.length < 6) return null
+  const median = (xs: number[]) => {
+    const v = [...xs].sort((a, b) => a - b)
+    return v.length % 2 ? v[(v.length - 1) / 2]! : (v[v.length / 2 - 1]! + v[v.length / 2]!) / 2
+  }
+  const mid: [number, number] = [median(top.map((c) => c.latlng[0])), median(top.map((c) => c.latlng[1]))]
+  const d = haversineKm(centre, mid)
+  return d > 2.5 && d < radiusKm * 1.5 + 5 ? mid : null
 }
 
 /** A city with this many notable places is big enough to have a real public-transport network. */
@@ -355,6 +376,14 @@ export async function createPlan(db: DB, fetcher: ProviderFetcher, input: PlanIn
     const sub = subInput(input, seg, i, segs.length)
     if (i > 0) sub.transferIn = await transferBetween(fetcher, segs[i - 1]!.destination, seg.destination)
     const candidates = (await lookups[i]!).filter((c) => !pool.has(c.id))
+    // Plan around where the sights are, not the middle of the city's boundary.
+    const mid = sightsCentre(candidates, sub.destination.latlng, sub.destination.radiusKm)
+    if (mid) {
+      sub.destination = { ...sub.destination, latlng: mid }
+      if (input.segments) input.segments[i] = { ...input.segments[i]!, destination: sub.destination }
+      else input.destination = sub.destination
+      for (const c of candidates) c.distanceFromCentreKm = Math.round(haversineKm(mid, c.latlng) * 10) / 10
+    }
     sub.transit = candidates.filter((c) => !c.mealOnly).length >= TRANSIT_CITY_SIGHTS
     if (sub.transit) input.segments ? (input.segments[i] = { ...input.segments[i]!, transit: true }) : (input.transit = true)
     if (opts.selectBoost && candidates.length) {
@@ -545,6 +574,11 @@ function load(db: DB, id: string) {
 
 export type DayOverrides = Partial<Pick<PlanInput, 'preferences' | 'keywords' | 'avoid' | 'popularity'>>
 
+/** The places a plan was made from (all of them, used or not), for adding one to a day. */
+export function planCandidates(db: DB, id: string): Candidate[] {
+  return load(db, id).candidates
+}
+
 export async function regenerateDay(db: DB, fetcher: ProviderFetcher, id: string, dayIndex: number, variant: number, overrides: DayOverrides = {}): Promise<PlanView> {
   const { row, engine, input, candidates, plan } = load(db, id)
   if (dayIndex < 0 || dayIndex >= plan.days.length) throw new AppError(400, 'invalid_day', 'No such day in this plan')
@@ -568,6 +602,50 @@ export async function regenerateDay(db: DB, fetcher: ProviderFetcher, id: string
   await withImages(fetcher, input, candidates, merged)
   save(db, { ...row, candidates: JSON.stringify(candidates), plan: JSON.stringify(merged) })
   return getPlan(db, id)
+}
+
+/**
+ * Where in a day new places go so that each one is open at its time (a temple or museum ends by its usual
+ * closing, a place with recorded hours inside them) and nothing ends late at night: among the positions
+ * that work, the one that adds the least distance. Places that fit nowhere in that day are left out.
+ */
+export function fitIntoDay(db: DB, id: string, lists: string[][], dayIndex: number, newIds: string[]): { order: string[]; placed: string[]; left: string[] } {
+  const { engine, input, candidates, plan } = load(db, id)
+  const byId = new Map(candidates.map((c) => [c.id, c]))
+  const date = plan.days[dayIndex]?.date
+  const holiday = !!plan.days[dayIndex]?.holiday
+  const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5))
+  const works = (order: string[], must: string[]) => {
+    const p = engine.reschedule(input, candidates, plan, lists.map((l, i) => (i === dayIndex ? order : l)))
+    const visits = (p.days[dayIndex]?.items ?? []).filter((x): x is VisitItem => x.kind === 'visit')
+    if (!must.every((m) => visits.some((v) => v.candidateId === m))) return false
+    return visits.every((v) => {
+      const c = byId.get(v.candidateId)
+      if (!c || !must.includes(c.id)) return toMin(v.end) <= 21 * 60
+      return hoursOk(c, date, toMin(v.start), toMin(v.end), holiday) && toMin(v.end) <= 19 * 60
+    })
+  }
+  const dist = (a?: string, b?: string) => {
+    const pa = a ? byId.get(a)?.latlng : undefined
+    const pb = b ? byId.get(b)?.latlng : undefined
+    return pa && pb ? haversineKm(pa, pb) : 0
+  }
+  let order = (lists[dayIndex] ?? []).filter((x) => !newIds.includes(x))
+  const placed: string[] = []
+  const left: string[] = []
+  for (const nid of newIds) {
+    const options: Array<{ o: string[]; cost: number }> = []
+    for (let k = 0; k <= order.length; k++) {
+      const o = [...order.slice(0, k), nid, ...order.slice(k)]
+      if (works(o, [...placed, nid])) options.push({ o, cost: dist(order[k - 1], nid) + dist(nid, order[k]) - dist(order[k - 1], order[k]) })
+    }
+    const best = options.sort((a, b) => a.cost - b.cost)[0]
+    if (best) {
+      order = best.o
+      placed.push(nid)
+    } else left.push(nid)
+  }
+  return { order, placed, left }
 }
 
 export async function editPlan(db: DB, fetcher: ProviderFetcher, id: string, visitsByDay: string[][]): Promise<PlanView> {
@@ -849,6 +927,9 @@ export function dayNotes(d: PlanDay, input: PlanInput, tx: (typeof TEXT)['zh']):
 export function applyPlan(db: DB, id: string, opts: { lang: 'zh' | 'en'; name?: string; userId?: string }): { tripId: string } {
   const { row, input, candidates, plan } = load(db, id)
   const tx = TEXT[opts.lang]
+  // The app's text is also kept in the other language, so the handbook in English (or Chinese) is whole.
+  const other: 'zh' | 'en' = opts.lang === 'zh' ? 'en' : 'zh'
+  const ox = TEXT[other]
   const byId = new Map(candidates.map((c) => [c.id, c]))
   const trip = createTrip(db, {
     name: opts.name?.trim() || tx.trip(input.destination.name),
@@ -864,18 +945,26 @@ export function applyPlan(db: DB, id: string, opts: { lang: 'zh' | 'en'; name?: 
     currency: input.currency,
     notes: tx.notes(new Date().toISOString().slice(0, 10), input.via === 'assistant'),
   }, opts.userId)
+  setTripNotesAlt(db, trip.id, { lang: other, notes: ox.notes(new Date().toISOString().slice(0, 10), input.via === 'assistant') })
   try {
     plan.days.forEach((d, i) => {
       const day = trip.days[i]
       // The planner's lines (hours, travel time, caveats) are app facts, apart from the traveller's notes.
       for (const item of d.items) {
         const a = activityFor(item, byId, opts.lang)
-        createActivity(db, trip.id, day.id, { ...a, info: a.notes ?? '', notes: '' })
+        const o = activityFor(item, byId, other)
+        createActivity(db, trip.id, day.id, { ...a, info: a.notes ?? '', notes: '', alt: { lang: other, title: o.title, info: o.notes ?? '', placeName: o.placeName ?? null, description: o.description ?? '' } })
       }
-      for (const st of (plan.stays ?? []).filter((x) => x.dayIndex === i)) createActivity(db, trip.id, day.id, stayActivity(st, opts.lang))
-      for (const x of d.extras ?? []) createActivity(db, trip.id, day.id, { title: x.need, info: tx.extraInfo, notes: '', sourceProvider: 'planner' })
-      if (d.aurora) createActivity(db, trip.id, day.id, { startTime: '21:00', title: tx.auroraTitle, info: tx.auroraInfo, notes: '', sourceProvider: 'planner' })
+      for (const st of (plan.stays ?? []).filter((x) => x.dayIndex === i)) {
+        const a = stayActivity(st, opts.lang)
+        const o = stayActivity(st, other)
+        createActivity(db, trip.id, day.id, { ...a, alt: { lang: other, title: o.title, info: o.info ?? '' } })
+      }
+      // A must-do keeps the traveller's own words as its title; only the app's line is translated.
+      for (const x of d.extras ?? []) createActivity(db, trip.id, day.id, { title: x.need, info: tx.extraInfo, notes: '', sourceProvider: 'planner', alt: { lang: other, title: x.need, info: ox.extraInfo } })
+      if (d.aurora) createActivity(db, trip.id, day.id, { startTime: '21:00', title: tx.auroraTitle, info: tx.auroraInfo, notes: '', sourceProvider: 'planner', alt: { lang: other, title: ox.auroraTitle, info: ox.auroraInfo } })
       let notes = dayNotes(d, input, tx)
+      let notesOther = dayNotes(d, input, ox)
       // Fewer crowds wanted, yet a very famous place is in the day: go early.
       if (input.popularity === 'offbeat') {
         const busy = d.items
@@ -883,9 +972,17 @@ export function applyPlan(db: DB, id: string, opts: { lang: 'zh' | 'en'; name?: 
           .map((v) => byId.get(v.candidateId))
           .filter((c): c is Candidate => !!c && c.sitelinks > BUSY_SITELINKS)
           .map((c) => (opts.lang === 'zh' ? (c.name.zh ?? c.name.en) : (c.name.en ?? c.name.zh)) ?? c.id)
-        if (busy.length) notes = [notes, tx.busy(busy.join(opts.lang === 'zh' ? '、' : ', '))].filter(Boolean).join('\n')
+        if (busy.length) {
+          notes = [notes, tx.busy(busy.join(opts.lang === 'zh' ? '、' : ', '))].filter(Boolean).join('\n')
+          const busyOther = d.items
+            .filter((x): x is VisitItem => x.kind === 'visit')
+            .map((v) => byId.get(v.candidateId))
+            .filter((c): c is Candidate => !!c && c.sitelinks > BUSY_SITELINKS)
+            .map((c) => (other === 'zh' ? (c.name.zh ?? c.name.en) : (c.name.en ?? c.name.zh)) ?? c.id)
+          notesOther = [notesOther, ox.busy(busyOther.join(other === 'zh' ? '、' : ', '))].filter(Boolean).join('\n')
+        }
       }
-      if (notes) updateDayNotes(db, trip.id, day.id, notes)
+      if (notes) updateDayNotes(db, trip.id, day.id, notes, notesOther ? { lang: other, notes: notesOther } : null)
     })
   } catch (e) {
     deleteTrip(db, trip.id)

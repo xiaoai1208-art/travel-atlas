@@ -162,7 +162,7 @@ export function MemoryDetail({ memory, trips, onClose }: { memory: Memory; trips
                 <img src={p.url} alt={p.caption || t('memories.photo')} loading="lazy" className="aspect-square w-full object-cover transition-transform group-hover:scale-[1.03]" />
               </button>
               <input
-                className="mt-1 w-full rounded-md border border-transparent bg-transparent px-1 py-0.5 text-[11px] text-ink-soft hover:border-line focus:border-sage-300 focus:outline-none"
+                className="mt-1 w-full rounded-md border border-transparent bg-transparent px-1 py-0.5 text-xs text-ink-soft hover:border-line focus:border-sage-300 focus:outline-none"
                 defaultValue={p.caption}
                 placeholder={t('memories.captionPlaceholder')}
                 aria-label={t('memories.caption')}

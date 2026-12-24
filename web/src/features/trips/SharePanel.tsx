@@ -45,8 +45,8 @@ function LinkRow({ tripId, tripName, role, link }: { tripId: string; tripName: s
     <div className="rounded-xl border border-line p-3.5">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <div className="text-[13px] font-bold text-ink">{t(role === 'editor' ? 'share.link.editor' : 'share.link.viewer')}</div>
-          <div className="mt-0.5 text-[11px] leading-relaxed text-ink-soft">{t(role === 'editor' ? 'share.role.editorHint' : 'share.role.viewerHint')}</div>
+          <div className="text-sm font-bold text-ink">{t(role === 'editor' ? 'share.link.editor' : 'share.link.viewer')}</div>
+          <div className="mt-0.5 text-xs leading-relaxed text-ink-soft">{t(role === 'editor' ? 'share.role.editorHint' : 'share.role.viewerHint')}</div>
         </div>
         {!link && (
           <Button size="sm" variant="secondary" loading={actions.createLink.isPending && actions.createLink.variables === role} onClick={() => actions.createLink.mutate(role)} icon={<Link2 className="size-3.5" />}>
@@ -62,7 +62,7 @@ function LinkRow({ tripId, tripName, role, link }: { tripId: string; tripName: s
               {t(copied ? 'share.copied' : 'share.copy')}
             </Button>
           </div>
-          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] text-ink-soft">
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-ink-soft">
             <span>
               {t('share.link.expires', { date: formatDate(link.expiresAt.slice(0, 10), lang) })} · {t('share.link.uses', { n: link.uses })}
             </span>
@@ -116,7 +116,7 @@ function MemberRow({ m, canManage, tripId }: { m: Member; canManage: boolean; tr
           {initial(m.name)}
         </span>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[13px] font-bold text-ink">
+          <div className="truncate text-sm font-bold text-ink">
             {m.name}
             {m.isYou && <span className="ml-1 font-normal text-ink-soft">{t('share.you')}</span>}
           </div>
@@ -142,7 +142,7 @@ function MemberRow({ m, canManage, tripId }: { m: Member; canManage: boolean; tr
             </IconButton>
           </>
         ) : (
-          <span className="rounded-full bg-sage-100 px-2.5 py-0.5 text-[11px] font-bold text-forest-700">{t(roleLabel[m.role])}</span>
+          <span className="rounded-full bg-sage-100 px-2.5 py-0.5 text-xs font-bold text-forest-700">{t(roleLabel[m.role])}</span>
         )}
       </div>
       {error && (
@@ -213,13 +213,13 @@ export function SharePanel({ tripId, tripName, onClose }: { tripId: string; trip
           <>
             {isOwner ? (
               <section>
-                <p className="mb-3 text-[13px] leading-relaxed text-ink-soft">{t('share.intro')}</p>
+                <p className="mb-3 text-sm leading-relaxed text-ink-soft">{t('share.intro')}</p>
                 <div className="flex flex-col gap-2.5">
                   {(['editor', 'viewer'] as const).map((role) => (
                     <LinkRow key={role} tripId={tripId} tripName={tripName} role={role} link={q.data.links.find((l) => l.role === role)} />
                   ))}
                 </div>
-                <p className="mt-2.5 text-[11px] leading-relaxed text-muted">{t('share.linkNote')}</p>
+                <p className="mt-2.5 text-xs leading-relaxed text-muted">{t('share.linkNote')}</p>
                 {isLocalOnly && <Notice>{t('share.localOnly')}</Notice>}
               </section>
             ) : (

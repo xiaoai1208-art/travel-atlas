@@ -124,14 +124,54 @@ export function isChainOutlet(name: string | null): boolean {
   return !!name && (CHAINS.test(name.trim()) || /®/.test(name))
 }
 
+/** A name in Chinese characters only (a Japanese name with kana, or Latin letters, is not one). */
+const hanOnly = (s: string | null | undefined) => (s && /^[\u3400-\u9fff\uf900-\ufaff々·・\s]+$/.test(s) ? s.replace(/・/g, '·') : null)
+
+/**
+ * The name most people know a place by, when Wikidata's Chinese label is its official name
+ * (鹿苑寺 → 金阁寺, 慈照寺 → 银阁寺): one Simplified alias of the same length and kind (same last
+ * character) that differs in at least two characters. Spelling variants of one name count once; two
+ * different candidates mean it is not clear, and nothing is added.
+ */
+export function commonAlias(label: string, alts: string[]): string | null {
+  const diff = (a: string, b: string) => [...a].filter((ch, i) => ch !== [...b][i]).length
+  const L = [...label]
+  const cands = [...new Set(alts)].filter((a) => {
+    const A = [...a]
+    return A.length === L.length && A.length >= 2 && A[A.length - 1] === L[L.length - 1] && !!hanOnly(a) && diff(a, label) >= 2
+  })
+  const groups: string[] = []
+  for (const a of cands) if (!groups.some((g) => diff(g, a) <= 1)) groups.push(a)
+  return groups.length === 1 ? groups[0]! : null
+}
+
+async function zhAliases(fetcher: ProviderFetcher, qids: string[]): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>()
+  for (let i = 0; i < qids.length; i += 150) {
+    const chunk = qids.slice(i, i + 150)
+    const { rows } = await sparql(
+      fetcher,
+      `SELECT ?i (GROUP_CONCAT(DISTINCT ?a; separator="|") AS ?alts) WHERE {
+  VALUES ?i { ${chunk.map((q) => `wd:${q}`).join(' ')} }
+  ?i skos:altLabel ?a FILTER(LANG(?a) = "zh-hans" || LANG(?a) = "zh-cn")
+} GROUP BY ?i`,
+    )
+    for (const r of rows) out.set(qidOf(r.i!.value), (r.alts?.value ?? '').split('|').filter(Boolean))
+  }
+  return out
+}
+
 export async function describe(fetcher: ProviderFetcher, qids: string[], centre: [number, number]): Promise<Candidate[]> {
   const out: Candidate[] = []
+  // Chinese characters to fall back on when there is no Simplified name (Traditional, or a Japanese kanji name).
+  const hanFallback = new Map<string, string>()
   for (let i = 0; i < qids.length; i += 150) {
     const chunk = qids.slice(i, i + 150)
     const query = `
 SELECT ?i (SAMPLE(?sl) AS ?sitelinks) (GROUP_CONCAT(DISTINCT ?t; separator=" ") AS ?types) (SAMPLE(?coord) AS ?c)
        (SAMPLE(?img) AS ?image) (SAMPLE(?web) AS ?website) (SAMPLE(?addr) AS ?address)
        (SAMPLE(?en) AS ?nameEn) (SAMPLE(?zhHans) AS ?nameZhHans) (SAMPLE(?zhCn) AS ?nameZhCn)
+       (SAMPLE(?zhAny) AS ?nameZhAny) (SAMPLE(?ja) AS ?nameJa)
        (SAMPLE(?dEn) AS ?descEn) (SAMPLE(?dZh) AS ?descZh) (SAMPLE(?wEn) AS ?wikiEn) (SAMPLE(?wZh) AS ?wikiZh)
        (SAMPLE(?whsFlag) AS ?whs) (SAMPLE(?disFlag) AS ?dis) (SAMPLE(?chainFlag) AS ?chain) (MAX(?pop) AS ?population)
 WHERE {
@@ -146,6 +186,8 @@ WHERE {
   OPTIONAL { ?i rdfs:label ?en FILTER(LANG(?en) = "en") }
   OPTIONAL { ?i rdfs:label ?zhHans FILTER(LANG(?zhHans) = "zh-hans") }
   OPTIONAL { ?i rdfs:label ?zhCn FILTER(LANG(?zhCn) = "zh-cn") }
+  OPTIONAL { ?i rdfs:label ?zhAny FILTER(LANG(?zhAny) = "zh" || LANG(?zhAny) = "zh-hant" || LANG(?zhAny) = "zh-tw" || LANG(?zhAny) = "zh-hk") }
+  OPTIONAL { ?i rdfs:label ?ja FILTER(LANG(?ja) = "ja") }
   OPTIONAL { ?i schema:description ?dEn FILTER(LANG(?dEn) = "en") }
   OPTIONAL { ?i schema:description ?dZh FILTER(LANG(?dZh) = "zh-hans" || LANG(?dZh) = "zh-cn") }
   OPTIONAL { ?wEn schema:about ?i ; schema:isPartOf <https://en.wikipedia.org/> }
@@ -181,6 +223,8 @@ GROUP BY ?i`
       // Simplified Chinese only: the bare "zh" label is often Traditional; without a Simplified name, English is used.
       const nameZh = r.nameZhHans?.value ?? r.nameZhCn?.value ?? null
       if (!nameEn && !nameZh) continue
+      const han = hanOnly(r.nameZhAny?.value) ?? hanOnly(r.nameJa?.value)
+      if (!nameZh && han) hanFallback.set(qid, han)
       const file = r.image?.value ? fileNameFromWikidataUrl(r.image.value) : null
       out.push({
         id: qid,
@@ -212,6 +256,22 @@ GROUP BY ?i`
       for (const c of missing) c.name.zh = conv.get(titleOf(c.wikipedia.zh!)) ?? null
     } catch {
       // keep the English name
+    }
+  }
+  // Still none: the Traditional or Japanese name in characters reads better in a Chinese plan than romaji
+  // ("高瀬川二条苑", not "Takasegawa Nijōen").
+  for (const c of out) if (!c.name.zh && hanFallback.has(c.id)) c.name.zh = hanFallback.get(c.id)!
+  // Famous places better known by another name: "鹿苑寺（金阁寺）".
+  const famous = out.filter((c) => c.name.zh && c.sitelinks >= 30)
+  if (famous.length) {
+    try {
+      const aka = await zhAliases(fetcher, famous.map((c) => c.id))
+      for (const c of famous) {
+        const a = commonAlias(c.name.zh!, aka.get(c.id) ?? [])
+        if (a) c.name.zh = `${c.name.zh}（${a}）`
+      }
+    } catch {
+      // the label alone
     }
   }
   return out

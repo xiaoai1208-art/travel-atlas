@@ -66,7 +66,7 @@ export function LoginPage() {
         <Button type="submit" loading={login.isPending} disabled={!email || !password} icon={<LogIn className="size-4" />}>
           {t('auth.login.cta')}
         </Button>
-        <Link to={withParams('/forgot-password', { email: email || null })} className="self-center text-[13px] font-bold text-ink-soft hover:text-ink">
+        <Link to={withParams('/forgot-password', { email: email || null })} className="self-center text-sm font-bold text-ink-soft hover:text-ink">
           {t('auth.forgot.link')}
         </Link>
       </form>
@@ -146,7 +146,7 @@ export function SignupPage() {
         <Button type="submit" loading={signup.isPending} disabled={!email || !password || (needsCode && !code.trim())} icon={<UserPlus className="size-4" />}>
           {t('auth.signup.cta')}
         </Button>
-        <p className="text-center text-[11px] leading-relaxed text-muted">{t('auth.signup.privacy')}</p>
+        <p className="text-center text-xs leading-relaxed text-muted">{t('auth.signup.privacy')}</p>
       </form>
     </AuthShell>
   )

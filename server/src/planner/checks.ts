@@ -1,4 +1,4 @@
-import { isFullDay, isOpenAccess, isSummerPlace } from './categories.js'
+import { closesEarly, isFullDay, isOpenAccess, isSummerPlace, USUAL_CLOSE_MIN } from './categories.js'
 import { needsDaylight } from './ruleEngine.js'
 import type { Candidate, Plan, PlanDay, PlanInput, TransferItem, VisitItem } from './types.js'
 
@@ -21,6 +21,7 @@ export type PlanCheck = {
     | 'flight_time' // arrival / departure times not known yet
     | 'empty_city' // no sights found for a city
     | 'no_hours' // places whose opening hours could not be found
+    | 'after_closing' // places that usually close in the late afternoon, visited after 17:00
   /** 0-based day of the trip; null for checks about the whole trip. */
   day: number | null
   date?: string
@@ -59,6 +60,12 @@ export function planChecks(input: PlanInput, candidates: Candidate[], plan: Plan
     const names = (cs: Candidate[]) => cs.map(nameOf).filter((n): n is Name => !!n)
     const ids = (cs: Candidate[]) => cs.map((c) => c.id)
     if (d.warnings.includes('closed_then')) out.push({ level: 'fail', kind: 'closed_then', day: i, date: d.date })
+    // A temple or museum without recorded hours, still being visited after it usually closes.
+    const late = d.items
+      .filter((x): x is VisitItem => x.kind === 'visit' && minutesOf(x.end) > USUAL_CLOSE_MIN)
+      .map((v) => byId.get(v.candidateId))
+      .filter((c): c is Candidate => !!c && !c.openingHours && closesEarly(c))
+    if (late.length) out.push({ level: 'fail', kind: 'after_closing', day: i, date: d.date, names: names(late), ids: ids(late) })
     if (d.warnings.includes('empty_city')) {
       const seg = d.segment !== undefined ? input.segments?.[d.segment] : undefined
       out.push({ level: 'verify', kind: 'empty_city', day: i, date: d.date, to: (seg?.destination ?? input.destination).name })

@@ -75,7 +75,13 @@ export function GuidedPlanner() {
     setStep(STEPS[idx + 1])
   }
 
+  // Follows the conversation once it moves on — not when the page opens (it used to land at the bottom).
+  const moved = useRef(false)
   useEffect(() => {
+    if (!moved.current) {
+      moved.current = true
+      return
+    }
     end.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [step, results])
 
@@ -148,7 +154,7 @@ export function GuidedPlanner() {
                   </span>
                 </button>
               ))}
-              <p className="text-[11px] text-muted">{t('planner.dest.osm')}</p>
+              <p className="text-xs text-muted">{t('planner.dest.osm')}</p>
             </div>
           )
         )

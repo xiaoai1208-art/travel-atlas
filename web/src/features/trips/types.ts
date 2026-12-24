@@ -2,7 +2,12 @@ export type Provenance = 'verified' | 'estimated' | 'user' | 'unavailable'
 export type TransportMode = 'walk' | 'drive' | 'bike' | 'transit' | 'taxi' | 'flight' | 'other'
 export const transportModes: TransportMode[] = ['walk', 'transit', 'drive', 'taxi', 'bike', 'flight', 'other']
 
+/** The app's own text in the other language, kept until the traveller edits it. */
+export type AltText = { lang: 'zh' | 'en'; title?: string; info?: string; notes?: string; placeName?: string | null; description?: string }
+
 export type Trip = {
+  /** The app's trip notes in the other language. */
+  notesAlt?: AltText | null
   id: string
   name: string
   destinationName: string
@@ -49,6 +54,10 @@ export type Activity = {
   info: string
   /** Stays only: nights from this day (check-out that many days later). */
   nights: number | null
+  /** The title and app text in the other language (planner trips). */
+  alt?: AltText | null
+  /** Parked here by a shorter trip: the day (0-based) it came from. */
+  movedFrom?: number | null
   sourceProvider: string | null
   sourceUrl: string | null
   externalId: string | null
@@ -56,7 +65,7 @@ export type Activity = {
   updatedAt: string
 }
 
-export type TripDay = { id: string; tripId: string; dayIndex: number; date: string; notes: string; activities: Activity[] }
+export type TripDay = { id: string; tripId: string; dayIndex: number; date: string; notes: string; notesAlt?: AltText | null; activities: Activity[] }
 export type TripDetail = Trip & { days: TripDay[] }
 
 export type TripInput = {

@@ -34,7 +34,7 @@ export function CountryChips({ codes, value, onChange, className }: { codes: str
             <Flag code={code} className="!h-3 !w-4" /> {name(code)}
           </button>
         ) : (
-          <span key={code} className="inline-flex items-center gap-1.5 rounded-full bg-sage-100 px-2.5 py-0.5 text-[11px] font-bold text-forest-700">
+          <span key={code} className="inline-flex items-center gap-1.5 rounded-full bg-sage-100 px-2.5 py-0.5 text-xs font-bold text-forest-700">
             <Flag code={code} className="!h-3 !w-4" /> {name(code)}
           </span>
         ),

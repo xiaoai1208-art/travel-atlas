@@ -26,7 +26,7 @@ export function CountryIntro({ code }: { code: string }) {
             </p>
           )}
           <p className="text-sm leading-7 whitespace-pre-line text-ink">{q.data.summary.extract}</p>
-          <p className="mt-3 text-[11px] text-muted">
+          <p className="mt-3 text-xs text-muted">
             {t('country.wikiSource')}{' '}
             <a href={q.data.summary.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 underline hover:text-ink-soft">
               {q.data.summary.title} <ExternalLink className="size-3" />

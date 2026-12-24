@@ -213,7 +213,7 @@ export function BackupPanel() {
         <div className="mb-1 flex items-center gap-1.5 text-xs font-bold text-ink">
           <History className="size-3.5" aria-hidden /> {t('backup.snapshots')}
         </div>
-        <p className="mb-2 text-[11px] text-muted">{t('backup.snapshotsHint', { dir: snaps.data?.directory ?? '' })}</p>
+        <p className="mb-2 text-xs text-muted">{t('backup.snapshotsHint', { dir: snaps.data?.directory ?? '' })}</p>
         {snaps.data && snaps.data.snapshots.length > 0 ? (
           <ul className="space-y-1 text-xs text-ink-soft">
             {snaps.data.snapshots.slice(0, 8).map((s) => (

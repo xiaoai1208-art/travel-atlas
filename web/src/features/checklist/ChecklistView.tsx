@@ -111,7 +111,7 @@ function ItemRow({
       />
       <div className="min-w-0 flex-1">
         <div className={cn('font-bold', item.done ? 'text-muted line-through' : 'text-ink')}>{checklistTitle(item.title, lang)}</div>
-        <div className="text-[11px] text-ink-soft">
+        <div className="text-xs text-ink-soft">
           {t(checklistCategoryLabel[item.category])}
           {item.assignee && ` · ${item.assignee}`}
         </div>
@@ -312,7 +312,7 @@ export function ChecklistTabCard({ tripId }: { tripId: string }) {
                   />
                   <div className="min-w-0">
                     <div className={cn('text-sm font-bold', item.done ? 'text-muted line-through' : 'text-ink')}>{checklistTitle(item.title, lang)}</div>
-                    <div className="text-[11px] text-ink-soft">
+                    <div className="text-xs text-ink-soft">
                       {t(checklistCategoryLabel[item.category])}
                       {item.assignee && ` · ${item.assignee}`}
                     </div>

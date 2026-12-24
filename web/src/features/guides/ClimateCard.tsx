@@ -78,7 +78,7 @@ export function ClimateChart({ months, selected, onToggle, height = 170, detail 
           })}
         </svg>
       </div>
-      <table className="w-full table-fixed text-center text-[10px] text-ink-soft sm:text-[11px]">
+      <table className="w-full table-fixed text-center text-xs text-ink-soft sm:text-xs">
         <caption className="sr-only">
           {t('guide.climateTable')}: {months.map((m) => `${monthShort(m.month, lang)} ${Math.round(m.maxC)}° / ${Math.round(m.minC)}°`).join(', ')}. {t('guide.legendRain')}. {t('guide.legendDaylight')}.
         </caption>
@@ -115,7 +115,7 @@ export function ClimateChart({ months, selected, onToggle, height = 170, detail 
           )}
         </tbody>
       </table>
-      <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted">
+      <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
         <span>{t('guide.legendBar')}</span>
         <span>{t('guide.legendRain')}</span>
         {months.some((m) => m.daylightH !== null) && <span>{t('guide.legendDaylight')}</span>}
@@ -167,7 +167,7 @@ export function ClimateCard({
         <>
           {onToggle && <p className="mb-2 text-xs text-ink-soft">{t('guide.pickMonths')}</p>}
           <ClimateChart months={q.data.months} selected={selected} onToggle={onToggle} />
-          <p className="mt-2 text-[11px] text-muted">
+          <p className="mt-2 text-xs text-muted">
             {t('guide.climateSource', { from: q.data.years[0]!, to: q.data.years.at(-1)! })}{' '}
             <a href={q.data.source.url} target="_blank" rel="noreferrer" className="underline hover:text-ink-soft">
               Open-Meteo (ERA5)

@@ -392,4 +392,25 @@ ALTER TABLE activities ADD COLUMN nights INTEGER;
 ALTER TABLE activities ADD COLUMN info TEXT NOT NULL DEFAULT '';
 `,
   },
+  {
+    version: 11,
+    name: 'app-written text in the other language too',
+    sql: `
+-- A plan turned into a trip in Chinese also keeps the app's English (and the other way round), so the
+-- handbook in the other language is not half Chinese. JSON; emptied when the traveller edits the text.
+ALTER TABLE activities ADD COLUMN alt TEXT NOT NULL DEFAULT '';
+ALTER TABLE trip_days ADD COLUMN notes_alt TEXT NOT NULL DEFAULT '';
+ALTER TABLE trips ADD COLUMN notes_alt TEXT NOT NULL DEFAULT '';
+`,
+  },
+  {
+    version: 12,
+    name: 'activities parked by a shorter trip remember their day',
+    sql: `
+-- Shortening a trip parks the removed days' activities on the new last day without a time; they remember
+-- the day (index) and time they had, and go back there if the trip gets that day again.
+ALTER TABLE activities ADD COLUMN moved_from INTEGER;
+ALTER TABLE activities ADD COLUMN moved_time TEXT;
+`,
+  },
 ]

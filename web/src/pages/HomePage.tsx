@@ -107,7 +107,7 @@ function Features() {
             <Card key={f.title} className="p-5 transition-shadow hover:shadow-pop">
               <IconTile>{f.icon}</IconTile>
               <h3 className="mt-4 text-[15px] font-medium text-ink">{t(f.title)}</h3>
-              <p className="mt-2 text-[13px] leading-relaxed text-ink-soft">{t(f.body)}</p>
+              <p className="mt-2 text-sm leading-relaxed text-ink-soft">{t(f.body)}</p>
             </Card>
           ))}
         </div>
@@ -137,7 +137,7 @@ function Steps() {
                 </span>
                 <div>
                   <h3 className="text-[15px] font-medium text-ink">{t(s.title)}</h3>
-                  <p className="mt-1.5 text-[13px] leading-relaxed text-ink-soft">{t(s.body)}</p>
+                  <p className="mt-1.5 text-sm leading-relaxed text-ink-soft">{t(s.body)}</p>
                 </div>
               </Card>
             </li>
@@ -188,7 +188,7 @@ function NextTrip() {
     <Container className="-mt-10 relative z-10">
       <Card className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <div className="text-[11px] font-bold tracking-wide text-sage-500 uppercase">{t(tripPhase(next) === 'ongoing' ? 'home.next.ongoing' : 'home.next.title')}</div>
+          <div className="text-xs font-bold tracking-wide text-sage-500 uppercase">{t(tripPhase(next) === 'ongoing' ? 'home.next.ongoing' : 'home.next.title')}</div>
           <Link to={`/trips/${next.id}`} className="mt-1 block truncate text-xl font-medium text-ink hover:underline">
             {text.name}
           </Link>

@@ -25,6 +25,7 @@ export function MemoriesTabCard({ tripId }: { tripId: string }) {
       >
         {t('trip.tab.memories')}
       </CardTitle>
+      <p className="-mt-2 mb-3 text-xs text-muted">{t('memories.private')}</p>
       {q.isPending ? (
         <LoadingState />
       ) : q.isError ? (

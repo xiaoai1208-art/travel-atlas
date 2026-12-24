@@ -25,13 +25,14 @@ export type Festive =
   | 'easter'
   | 'halloween'
   | 'thanksgiving'
+  | 'black_friday'
   | 'christmas'
   | 'winter'
   | 'spring'
   | 'autumn'
   | 'none'
 
-export const FESTIVE_KINDS: Festive[] = ['spring_festival', 'lantern', 'qingming', 'dragon_boat', 'qixi', 'zhongyuan', 'mid_autumn', 'chongyang', 'dongzhi', 'nye', 'new_year', 'april_fools', 'mothers_day', 'fathers_day', 'midsummer', 'oktoberfest', 'valentine', 'easter', 'halloween', 'thanksgiving', 'christmas', 'winter', 'spring', 'autumn', 'none']
+export const FESTIVE_KINDS: Festive[] = ['spring_festival', 'lantern', 'qingming', 'dragon_boat', 'qixi', 'zhongyuan', 'mid_autumn', 'chongyang', 'dongzhi', 'nye', 'new_year', 'april_fools', 'mothers_day', 'fathers_day', 'midsummer', 'oktoberfest', 'valentine', 'easter', 'halloween', 'thanksgiving', 'black_friday', 'christmas', 'winter', 'spring', 'autumn', 'none']
 
 type Ymd = { y: number; m: number; d: number }
 const ymd = (date: Date): Ymd => ({ y: date.getFullYear(), m: date.getMonth() + 1, d: date.getDate() })
@@ -175,6 +176,8 @@ export function festiveOn(date: Date): Festive {
   }
   if (near(easter(t.y), 2, 1)) return 'easter'
   if ((t.m === 10 && t.d >= 25) || (t.m === 11 && t.d === 1)) return 'halloween'
+  // Black Friday: the day after Thanksgiving (before Thanksgiving's "day after" claims it).
+  if (n === dayNo(thanksgiving(t.y)) + 1) return 'black_friday'
   if (near(thanksgiving(t.y), 1, 1)) return 'thanksgiving'
   if (t.m === 12 || t.m <= 2) return 'winter'
   if (t.m >= 3 && t.m <= 5) return 'spring'
@@ -213,6 +216,7 @@ export function festivalDay(date: Date): HatFestive | null {
   if (on(easter(t.y))) return 'easter'
   if (t.m === 10 && t.d === 31) return 'halloween'
   if (on(thanksgiving(t.y))) return 'thanksgiving'
+  if (n === dayNo(thanksgiving(t.y)) + 1) return 'black_friday'
   return null
 }
 

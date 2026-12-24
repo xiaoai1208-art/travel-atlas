@@ -63,7 +63,7 @@ function RecentPlans({ plans }: { plans: PlanSummary[] }) {
           {showPast && <ul className="mt-1 divide-y divide-line">{past.map((p) => row(p, true))}</ul>}
         </div>
       )}
-      {plans.length > unique.length && <p className="mt-2 text-[11px] text-muted">{t('planner.foldedRepeats', { n: plans.length - unique.length })}</p>}
+      {plans.length > unique.length && <p className="mt-2 text-xs text-muted">{t('planner.foldedRepeats', { n: plans.length - unique.length })}</p>}
     </Card>
   )
 }
@@ -105,7 +105,7 @@ export function PlannerPage() {
           </>
         )}
       </Card>
-      {tab === 'form' && <p className="mt-3 text-[11px] leading-relaxed text-muted">{t('planner.howItWorks')}</p>}
+      {tab === 'form' && <p className="mt-3 text-xs leading-relaxed text-muted">{t('planner.howItWorks')}</p>}
 
       {plans.data && plans.data.length > 0 && <RecentPlans plans={plans.data} />}
     </Container>

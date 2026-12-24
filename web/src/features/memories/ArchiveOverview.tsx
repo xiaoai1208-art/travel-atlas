@@ -39,10 +39,10 @@ function TripRow({ trip }: { trip: ArchiveTrip }) {
         <Link to={`/trips/${trip.id}`} className="font-bold text-ink hover:underline">
           {text.name}
         </Link>
-        <div className="text-[11px] text-ink-soft">
+        <div className="text-xs text-ink-soft">
           {text.destination} · {formatDate(trip.startDate, lang)} – {formatDate(trip.endDate, lang)} · {t('trip.days', { n: trip.days })}
         </div>
-        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-ink-soft">
+        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-ink-soft">
           <span>{t('archive.activities', { n: trip.activities })}</span>
           <span>{t('archive.spent', { amount: formatMoney(trip.spent, trip.currency, lang) })}</span>
           <Link to={`/memories?trip=${trip.id}`} className="underline hover:text-ink">
@@ -135,7 +135,7 @@ export function ArchiveOverview() {
           >
             {t('archive.add')}
           </Button>
-          <p className="w-full text-[11px] text-muted">{t('archive.countriesHint')}</p>
+          <p className="w-full text-xs text-muted">{t('archive.countriesHint')}</p>
         </div>
       </Card>
 
@@ -153,7 +153,7 @@ export function ArchiveOverview() {
           </ul>
         </Card>
       )}
-      <p className="flex items-center gap-1.5 text-[11px] text-muted">
+      <p className="flex items-center gap-1.5 text-xs text-muted">
         <Camera className="size-3.5" aria-hidden /> <Images className="size-3.5" aria-hidden /> {t('archive.finishedHint')}
       </p>
     </div>

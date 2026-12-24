@@ -66,7 +66,7 @@ export function DestinationPicker({ value, onChange, error }: { value: Destinati
           <div className="min-w-0">
             <div className="font-bold text-ink">{value.name}</div>
             <div className="truncate text-xs text-ink-soft">{value.displayName}</div>
-            <div className="text-[11px] text-muted">{t('planner.dest.radius', { km: value.radiusKm })}</div>
+            <div className="text-xs text-muted">{t('planner.dest.radius', { km: value.radiusKm })}</div>
           </div>
         </div>
         <Button variant="secondary" size="sm" icon={<X className="size-3.5" />} onClick={() => onChange(null)}>
@@ -118,7 +118,7 @@ export function DestinationPicker({ value, onChange, error }: { value: Destinati
               ))}
             </ul>
           )}
-          <p className="mt-1 text-[11px] text-muted">{t('planner.dest.osm')}</p>
+          <p className="mt-1 text-xs text-muted">{t('planner.dest.osm')}</p>
         </div>
       )}
       <div className="rounded-xl bg-page px-3 py-3">
@@ -150,7 +150,7 @@ export function DestinationPicker({ value, onChange, error }: { value: Destinati
                     </button>
                   ))}
                 </div>
-                <p className="mt-1.5 text-[11px] text-muted">{t('planner.dest.citiesSource')}</p>
+                <p className="mt-1.5 text-xs text-muted">{t('planner.dest.citiesSource')}</p>
               </>
             )}
           </div>

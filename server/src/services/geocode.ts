@@ -1,6 +1,6 @@
 import type { ProviderFetcher } from '../providers/fetcher.js'
 import { haversineKm } from '../planner/geo.js'
-import { itemNames, zhSimplifiedTitles } from './wikimedia.js'
+import { itemNames, parseWktPoint, sparql, zhSimplifiedTitles } from './wikimedia.js'
 
 /** A city / town found through Nominatim (OpenStreetMap). */
 export type CityResult = {
@@ -104,7 +104,59 @@ export async function searchCities(fetcher: ProviderFetcher, q: string, lang: 'z
     .sort((a, b) => Number(exact(b)) - Number(exact(a)) || b.importance - a.importance)
     .slice(0, 12)
     .map(({ importance: _, ...r }) => r)
-  return lang === 'zh' ? localizeNames(fetcher, ranked) : ranked
+  const withCapitals = await addCapitals(fetcher, ranked, lang)
+  return lang === 'zh' ? localizeNames(fetcher, withCapitals) : withCapitals
+}
+
+const STATE_TYPES = /^(state|province|region|prefecture)$/
+
+/**
+ * "槟城" is first of all the state of Penang, whose middle is far from George Town, where a visitor goes.
+ * Right after a state / province in the results comes its capital city (Wikidata P36), so the city is
+ * one tap away instead of a plan centred on the middle of a whole state.
+ */
+async function addCapitals(fetcher: ProviderFetcher, results: CityResult[], lang: 'zh' | 'en'): Promise<CityResult[]> {
+  const states = results.filter((r) => STATE_TYPES.test(r.placeType) && r.wikidataId && /^Q\d+$/.test(r.wikidataId)).slice(0, 3)
+  if (!states.length) return results
+  try {
+    const { rows } = await sparql(
+      fetcher,
+      `SELECT ?s ?cap ?coord ?en ?zh WHERE {
+  VALUES ?s { ${states.map((r) => `wd:${r.wikidataId}`).join(' ')} }
+  ?s wdt:P36 ?cap . ?cap wdt:P625 ?coord .
+  OPTIONAL { ?cap rdfs:label ?en FILTER(LANG(?en) = "en") }
+  OPTIONAL { ?cap rdfs:label ?zh FILTER(LANG(?zh) = "zh-hans" || LANG(?zh) = "zh-cn") }
+}`,
+    )
+    const out = [...results]
+    for (const st of states) {
+      const row = rows.find((r) => r.s?.value.endsWith(`/${st.wikidataId}`))
+      const qid = row?.cap?.value.split('/').pop()
+      const latlng = parseWktPoint(row?.coord?.value)
+      if (!row || !qid || !latlng) continue
+      // Already in the list (as itself, or a place right there).
+      if (out.some((r) => r.wikidataId === qid || (!STATE_TYPES.test(r.placeType) && haversineKm(r.latlng, latlng) < 3))) continue
+      const en = row.en?.value ?? null
+      const name = (lang === 'zh' ? (row.zh?.value ?? en) : (en ?? row.zh?.value)) ?? qid
+      const at = out.indexOf(st)
+      out.splice(at + 1, 0, {
+        name,
+        nameEn: en,
+        displayName: `${name}, ${st.displayName}`,
+        countryCode: st.countryCode,
+        latlng,
+        radiusKm: 6,
+        osmType: 'wikidata',
+        osmId: Number(qid.slice(1)),
+        osmUrl: `https://www.wikidata.org/wiki/${qid}`,
+        wikidataId: qid,
+        placeType: 'city',
+      })
+    }
+    return out.slice(0, 12)
+  } catch {
+    return results
+  }
 }
 
 /**

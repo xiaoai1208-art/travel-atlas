@@ -27,7 +27,7 @@ export function UserAdmin() {
   return (
     <Card className="p-5">
       <CardTitle icon={<Users />}>{t('admin.users', { n: q.data?.users.length ?? 0 })}</CardTitle>
-      <p className="mt-1 text-[13px] text-ink-soft">{t('admin.usersBody')}</p>
+      <p className="mt-1 text-sm text-ink-soft">{t('admin.usersBody')}</p>
       {q.isPending ? (
         <LoadingState />
       ) : q.isError ? (
@@ -37,8 +37,8 @@ export function UserAdmin() {
           {q.data.users.map((u) => (
             <li key={u.id} className="flex items-center gap-3 py-2.5">
               <div className="min-w-0 flex-1">
-                <div className="truncate text-[13px] font-bold text-ink">
-                  {u.name} {u.isAdmin && <span className="ml-1 rounded-full bg-sage-100 px-2 py-0.5 text-[10px] text-forest-700">{t('admin.adminBadge')}</span>}
+                <div className="truncate text-sm font-bold text-ink">
+                  {u.name} {u.isAdmin && <span className="ml-1 rounded-full bg-sage-100 px-2 py-0.5 text-xs text-forest-700">{t('admin.adminBadge')}</span>}
                 </div>
                 <div className="truncate text-xs text-ink-soft">
                   {u.email} · {t('admin.joined', { date: formatDate(u.createdAt.slice(0, 10), lang) })} · {t('admin.trips', { n: u.trips })}

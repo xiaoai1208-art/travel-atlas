@@ -4,7 +4,8 @@ import { getCountry } from '../data/countries.js'
 import { AppError, ProviderError } from '../lib/errors.js'
 import { pastClimate } from '../planner/climate.js'
 import { datesBetween, scoreCandidate } from '../planner/ruleEngine.js'
-import { createPlan, editPlan, getPlan, MAX_PLAN_CITIES, MAX_PLAN_DAYS, regenerateDay } from '../planner/service.js'
+import { createPlan, editPlan, fitIntoDay, getPlan, MAX_PLAN_CITIES, MAX_PLAN_DAYS, planCandidates, regenerateDay } from '../planner/service.js'
+import { familyOf } from '../planner/categories.js'
 import type { PlanView } from '../planner/service.js'
 import { CATEGORIES } from '../planner/types.js'
 import type { Candidate, Category, PlanInput } from '../planner/types.js'
@@ -14,14 +15,14 @@ import { itemCoordinate, itemNames } from '../services/wikimedia.js'
 import { placeNameIn } from '../services/placeName.js'
 import { haversineKm } from '../planner/geo.js'
 import { completeJson } from './llm.js'
-import { checkTrip, SLOT_KINDS } from './tripCheck.js'
+import { checkTrip, namesMeatDish, SLOT_KINDS } from './tripCheck.js'
 import { recommendFor } from './recommend.js'
 import { nextOccurrence, splitDays } from './timeCheck.js'
-import { conversationLangOf, countriesInText, isCorrection, ownWishes, routeInText, travelDaysInText } from './textRules.js'
+import { placeWordsInText, conversationLangOf, countriesInText, dietInText, isCorrection, lessWalkingInText, ownWishes, peopleInText, routeInText, travelDaysInText } from './textRules.js'
 import type { LlmMessage } from './llm.js'
 import { boostPrompt, boostSchema, placeNamesSchema, recommendPrompt, recommendSchema, replyLanguage, summaryPrompt, summarySchema, understandPrompt, understandSchema } from './prompts.js'
 import { emptyBrief, EXPERIENCE_KINDS } from './types.js'
-import type { PlacesCard, CheckCard, FollowUp, TimeNote, Experience, Brief, Card, ChatMessage, CitySuggestion, CityStop, Conversation, ConversationState, PlanCardDay, Understanding } from './types.js'
+import type { PlacesCard, CheckCard, FollowUp, TimeNote, Experience, Brief, Card, ChatMessage, CitySuggestion, CityStop, Conversation, ConversationState, PlanCardDay, PlanChange, Understanding } from './types.js'
 
 type Lang = 'zh' | 'en'
 type Row = { id: string; title: string; state: string; messages: string; created_at: string; updated_at: string }
@@ -37,6 +38,7 @@ const T = {
     failed: '抱歉，这次没能完成，请再试一次。',
     noCities: '这个国家暂时找不到可用的城市数据，可以直接告诉我想去的城市名。',
     cityNotFound: (n: string) => `没有在地图数据里找到「${n}」，可以换个写法或说英文名吗？`,
+    placeAs: (said: string, city: string) => `「${said}」按${city}安排（${said}是一个州 / 地区，${city}是它的首府或主要城市）。想住别的城市请告诉我。`,
     tooManyCities: (c: number, d: number) => `${c} 个城市排不进 ${d} 天，请多加几天或少去一个城市。`,
     planTitle: (dest: string, n: number) => `${dest} · ${n} 天行程`,
     planFallback: (n: number, hi: string[]) => `${n} 天的行程排好了${hi.length ? `，重点包括${hi.join('、')}` : ''}。完整安排见下面的卡片；开放时间未核实，出发前请确认。`,
@@ -70,6 +72,7 @@ const T = {
     failed: 'Sorry, that did not work. Please try again.',
     noCities: 'No city data is available for this country right now — just tell me the city you want.',
     cityNotFound: (n: string) => `I could not find “${n}” in the map data. Could you try another spelling?`,
+    placeAs: (said: string, city: string) => `“${said}” is planned from ${city} (its capital or main city). Tell me if you would rather stay somewhere else.`,
     tooManyCities: (c: number, d: number) => `${c} cities do not fit into ${d} days. Add days or drop a city.`,
     planTitle: (dest: string, n: number) => `${dest} · ${n}-day itinerary`,
     planFallback: (n: number, hi: string[]) => `Your ${n}-day plan is ready${hi.length ? `, with ${hi.join(', ')}` : ''}. The full schedule is in the card below; opening hours are not verified.`,
@@ -218,6 +221,9 @@ export function mergeBrief(prev: Brief, next: Partial<Brief> | undefined): Brief
   if (typeof next.budgetIncludesFlights === 'boolean') b.budgetIncludesFlights = next.budgetIncludesFlights
   if (next.flightOutDate !== undefined) b.flightOutDate = isoDate(next.flightOutDate) ?? prev.flightOutDate ?? null
   if (next.homeDate !== undefined) b.homeDate = isoDate(next.homeDate) ?? prev.homeDate ?? null
+  if (typeof next.children === 'number' && next.children >= 0 && next.children <= 50) b.children = Math.round(next.children)
+  if (next.diet === 'vegetarian' || next.diet === 'vegan' || next.diet === 'halal') b.diet = next.diet
+  if (next.lessWalking === true) b.lessWalking = true
   if (next.audience === 'young' || next.audience === 'family' || next.audience === 'seniors' || next.audience === 'couple') b.audience = next.audience
   if (Array.isArray(next.experiences)) {
     const seen = new Set<string>()
@@ -403,23 +409,36 @@ export async function resolveCity(ctx: AppContext, name: string, countryCode: st
   const inTrip = (cc: string | null) => !allowed.length || (!!cc && allowed.includes(cc))
   const hit = known.find((k) => inTrip(k.countryCode) && (norm(k.name) === norm(name) || norm(k.nameEn ?? '') === norm(name) || norm(k.displayName).startsWith(norm(name))))
   if (hit) return hit
-  const results = (await searchCities(ctx.fetcher, name, lang, allowed.length ? { country: allowed.join(',') } : {})).filter((x) => inTrip(x.countryCode))
+  const scope = allowed.length ? { country: allowed.join(',') } : {}
+  let results = (await searchCities(ctx.fetcher, name, lang, scope)).filter((x) => inTrip(x.countryCode))
+  // Not a town by that name: a state, island or region ("槟城" is the state of Penang) — searched too, and
+  // its capital (which the search adds right after it) is where the trip is based.
+  if (!results.length) results = (await searchCities(ctx.fetcher, name, lang, { ...scope, broad: true })).filter((x) => inTrip(x.countryCode))
   // Prefer the city itself over a prefecture / state / province of the same name (Nagano, Penang…).
   const cityLike = new Set(['city', 'town', 'village', 'municipality', 'suburb', 'borough', 'quarter'])
   const r = results.find((x) => cityLike.has(x.placeType)) ?? results[0] ?? null
   if (!r) return null
+  // Planned from a state's capital rather than a town of that name: the reply says so.
+  const region = /^(state|province|region|prefecture|island)$/.test(results[0]!.placeType) && r !== results[0]
+  const mark = (s: CitySuggestion) => {
+    if (region) fromRegion.add(s)
+    return s
+  }
   // Plan around the city centre Wikidata records when the map's point for the area is well away from it.
   if (r.wikidataId) {
     try {
       const centre = await itemCoordinate(ctx.fetcher, r.wikidataId)
       const d = centre ? haversineKm(centre, r.latlng) : 0
-      if (centre && d > 2 && d < 40) return toSuggestion({ ...r, latlng: centre }, null)
+      if (centre && d > 2 && d < 40) return mark(toSuggestion({ ...r, latlng: centre }, null))
     } catch {
       // keep the map's point
     }
   }
-  return toSuggestion(r, null)
+  return mark(toSuggestion(r, null))
 }
+
+/** Cities found as the capital of the state / island the traveller named (槟城 → George Town). */
+const fromRegion = new WeakSet<CitySuggestion>()
 
 // ---------- actions ----------
 
@@ -522,7 +541,7 @@ export function pickStops(brief: CityStop[], chosen: CityStop[]): CityStop[] {
   if (!brief.every((s) => chosen.some((c) => key(c) === key(s)))) return brief
   return chosen.map((c) => {
     const known = brief.find((s) => key(s) === key(c))
-    return { name: c.name, countryCode: c.countryCode ?? known?.countryCode ?? null, days: c.days ?? known?.days ?? null }
+    return { name: c.name, countryCode: c.countryCode ?? known?.countryCode ?? null, days: c.days ?? known?.days ?? null, ...(known?.said ? { said: known.said } : {}) }
   })
 }
 
@@ -610,8 +629,11 @@ async function buildPlan(
     }
     const said = pre.userText.toLowerCase()
     const norm = (x: string) => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    // Cities found from the words the traveller wrote ("槟城" → George Town) are theirs too.
+    const fromWords = new Set(b.cities.filter((c) => c.said).map((c) => foldName(c.name)))
     fixed = named.filter((n) => {
       const alt = n.city.wikidataId ? names.get(n.city.wikidataId) : undefined
+      if ([n.city.name, n.city.nameEn ?? ''].some((x) => x && fromWords.has(foldName(x)))) return true
       return [n.city.name, n.city.nameEn, alt?.zh, alt?.en]
         .filter((x): x is string => !!x)
         .flatMap((x) => [x, bare(x)])
@@ -703,6 +725,8 @@ async function buildPlan(
     arriveAt: b.arriveAt,
     leaveAt: b.leaveAt,
     edgeDays: b.edgeDays ?? 'half',
+    ...(b.diet ? { diet: b.diet } : {}),
+    ...(b.lessWalking ? { lessWalking: true } : {}),
     flightDayFirst: !!b.flightOutDate && b.flightOutDate === b.startDate,
     flightDayLast: !!b.homeDate && b.homeDate === b.endDate,
     avoidPlaces: b.avoidPlaces,
@@ -785,7 +809,7 @@ async function buildPlan(
     { role: 'system', content: summaryPrompt(lang) },
     {
       role: 'user',
-      content: `Wishes: ${JSON.stringify(b)}\nPlan:\n${compact}\nHow the days are shaped: ${shape.join('; ') || 'normal'}\nCaveats: ${[...view.plan.warnings, ...budgetNote, 'opening hours not verified', 'visit lengths are estimates'].join('; ')}${
+      content: `Wishes: ${JSON.stringify(b)}${b.diet ? `\nThe traveller eats ${b.diet}: never name a dish with meat, fish or seafood (no sushi, ramen, takoyaki, kushikatsu…); name only ${b.diet} food, or none.` : ''}\nPlan:\n${compact}\nHow the days are shaped: ${shape.join('; ') || 'normal'}\nCaveats: ${[...view.plan.warnings, ...budgetNote, 'opening hours not verified', 'visit lengths are estimates'].join('; ')}${
         problems.length ? `\nProblems the app found — say these FIRST, plainly, with what to do instead, before any highlight: ${problems.join('; ')}` : ''
       }`,
     },
@@ -812,6 +836,9 @@ async function buildPlan(
     reply = await summarise()
     if (asksForFlightTimes(reply)) reply = ''
   }
+  // Vegetarian / vegan / halal: a sentence that still names a dish they do not eat is left out.
+  const diet = b.diet
+  if (reply && diet && diet !== 'halal') reply = reply.split(/(?<=[。！？!?\n]|\. )/).filter((x) => !namesMeatDish(x)).join('').trim()
   if (!inLanguage(reply, lang)) {
     const card0 = card as Extract<Card, { type: 'plan' }>
     const highlights = card0.days.flatMap((d) => d.places).slice(0, 3)
@@ -930,44 +957,168 @@ async function recommendPlaces(ctx: AppContext, state: ConversationState, u: Und
   return { text: r.reply || lead, card: r.card, cards }
 }
 
-async function modifyPlan(ctx: AppContext, state: ConversationState, u: Understanding, lang: Lang, history: LlmMessage[], userId?: string): Promise<{ text: string; card: Card | null }> {
-  const m = u.modify
-  if (!state.planId || !m || !m.op || m.op === 'replan') {
-    const lead = !state.planId && m?.op && m.op !== 'replan' ? `${T[lang].noPlanYet}\n\n` : ''
+/** What a trip-wide change in the brief means, in one line ("人数改为 3 人（含 1 名儿童）"). */
+export function tripWideChanges(before: Brief, after: Brief, lang: Lang): string[] {
+  const zh = lang === 'zh'
+  const out: string[] = []
+  if ((after.travellers ?? null) !== (before.travellers ?? null) || (after.children ?? null) !== (before.children ?? null)) {
+    if (after.travellers) out.push(zh ? `人数改为 ${after.travellers} 人${after.children ? `（含 ${after.children} 名儿童）` : ''}` : `${after.travellers} travellers${after.children ? ` (${after.children} ${after.children === 1 ? 'child' : 'children'})` : ''}`)
+  }
+  const DIET = { vegetarian: ['素食', 'vegetarian'], vegan: ['全素', 'vegan'], halal: ['清真', 'halal'] } as const
+  if (after.diet && after.diet !== before.diet) out.push(zh ? `饮食：${DIET[after.diet][0]}` : `Diet: ${DIET[after.diet][1]}`)
+  const PACE = { relaxed: ['轻松', 'relaxed'], moderate: ['适中', 'moderate'], intensive: ['紧凑', 'packed'] } as const
+  if (after.pace && after.pace !== before.pace) out.push(zh ? `节奏改为${PACE[after.pace][0]}` : `Pace: ${PACE[after.pace][1]}`)
+  if (after.lessWalking && !before.lessWalking) out.push(zh ? '少走路：只排市内的地方，不去城外远处' : 'Less walking: only places in town, nothing far out')
+  if (after.startDate !== before.startDate || after.endDate !== before.endDate) if (after.startDate && after.endDate) out.push(zh ? `日期改为 ${after.startDate} 至 ${after.endDate}` : `Dates: ${after.startDate} to ${after.endDate}`)
+  const names = (b: Brief) => b.cities.map((c) => c.name.toLowerCase()).join('|')
+  if (names(after) !== names(before) && after.cities.length) out.push(zh ? `城市改为 ${after.cities.map((c) => c.name).join('、')}` : `Cities: ${after.cities.map((c) => c.name).join(', ')}`)
+  const prefs = (b: Brief) => [b.interests.join(','), b.avoid.join(','), b.keywords.join(','), b.popularity ?? '', b.foodFocus].join('|')
+  if (prefs(after) !== prefs(before)) out.push(zh ? '偏好已更新' : 'Preferences updated')
+  return out
+}
+
+/** Words for a kind of place, matched against names (any language) and Wikidata families. */
+const KIND_MATCH: Array<{ words: RegExp; name: RegExp; family?: string }> = [
+  { words: /temple|shrine|寺|庙|神社/i, name: /temple|shrine|寺|庙|宫|神社|jinja|dera|-ji\b|taisha/i, family: 'worship' },
+  { words: /church|cathedral|教堂/i, name: /church|cathedral|chapel|教堂/i, family: 'worship' },
+  { words: /museum|gallery|博物馆|美术馆/i, name: /museum|gallery|博物馆|美术馆|museo|musée/i, family: 'museum' },
+  { words: /park|garden|公园|花园|庭园/i, name: /park|garden|公园|花园|庭园|苑|gyoen/i, family: 'green' },
+  { words: /castle|palace|城|宫殿/i, name: /castle|palace|城|宫/i, family: 'palace' },
+  { words: /market|shopping|市场|购物|商店街/i, name: /market|市场|shotengai|商店街|mall/i, family: 'shopping' },
+]
+
+/**
+ * Places of the asked kind ("temple") for one day: real candidates of that day's city, not in the plan and
+ * not ones the traveller dropped, the ones nearest the day's route first.
+ */
+export function placesToAdd(view: PlanView, candidates: Candidate[], dayIndex: number, keywords: string[], count: number, avoidNames: string[]): Candidate[] {
+  const day = view.plan.days[dayIndex]
+  if (!day) return []
+  const used = new Set(view.plan.days.flatMap((d) => d.items.filter((i) => i.kind === 'visit').map((i) => (i as { candidateId: string }).candidateId)))
+  const kw = keywords.join(' ')
+  const kinds = KIND_MATCH.filter((k) => k.words.test(kw))
+  const words = keywords.map((k) => k.toLowerCase()).filter((k) => k.length >= 3)
+  const dropped = avoidNames.map((n) => n.toLowerCase())
+  const here = day.items.filter((i) => i.kind === 'visit').map((i) => view.places[(i as { candidateId: string }).candidateId]?.latlng).filter((x): x is [number, number] => !!x)
+  const centre: [number, number] = here.length ? [here.reduce((a, p) => a + p[0], 0) / here.length, here.reduce((a, p) => a + p[1], 0) / here.length] : view.input.destination.latlng
+  const fits = (c: Candidate) => {
+    const name = `${c.name.en ?? ''} ${c.name.zh ?? ''}`
+    if (kinds.length) return kinds.some((k) => k.name.test(name) || (!!k.family && familyOf(c) === k.family && k.family !== 'worship'))
+    return words.some((w) => name.toLowerCase().includes(w) || c.categories.some((cat) => cat.includes(w)))
+  }
+  return candidates
+    .filter((c) => !c.mealOnly && !used.has(c.id) && (day.segment === undefined || c.segment === undefined || c.segment === day.segment))
+    .filter((c) => !dropped.some((d) => d && [c.name.zh, c.name.en].some((n) => n && n.toLowerCase().includes(d))))
+    .filter(fits)
+    .sort((a, b) => haversineKm(centre, a.latlng) - haversineKm(centre, b.latlng) || b.sitelinks - a.sitelinks)
+    .slice(0, count)
+}
+
+/**
+ * Change a plan the way the traveller asked — every change in the message, not just the first — and say
+ * plainly which were done and which were not (and why). The text is the app's, never the model's guess.
+ */
+async function modifyPlan(ctx: AppContext, state: ConversationState, u: Understanding, lang: Lang, history: LlmMessage[], userId: string | undefined, before: Brief): Promise<{ text: string; card: Card | null; cards?: Card[] }> {
+  const zh = lang === 'zh'
+  const listed = (u.changes ?? []).filter((c) => c && typeof c.op === 'string' && c.op)
+  const changes: PlanChange[] = listed.length ? listed : u.modify?.op ? [u.modify as PlanChange] : []
+  const wide = tripWideChanges(before, state.brief, lang)
+  if (!state.planId) {
     const r = await buildPlan(ctx, state, u.chosen_cities ?? [], lang, history, userId)
-    return { text: lead + r.text, card: r.card }
+    return { text: `${T[lang].noPlanYet}\n\n${r.text}`, card: r.card }
   }
-  let view = getPlan(ctx.db, state.planId)
+  const done: string[] = []
+  const notDone: string[] = []
+  const removals = changes.filter((c) => c.op === 'remove_place' && c.place).map((c) => c.place!.trim())
+  let card: Card | null = null
+  let check: Card | null = null
+  // People, diet, pace, walking, dates or cities changed: the whole plan is made again (places they dropped
+  // stay out of it), then the day-level changes are made on the new plan.
+  if (wide.length || changes.some((c) => c.op === 'replan')) {
+    state.brief = { ...state.brief, avoidPlaces: [...new Set([...(state.brief.avoidPlaces ?? []), ...removals])] }
+    const r = await buildPlan(ctx, state, u.chosen_cities ?? [], lang, history, userId)
+    if (!r.card || r.card.type !== 'plan') return { text: r.text, card: r.card }
+    card = r.card
+    check = (r as { cards?: Card[] }).cards?.find((x) => x.type === 'check') ?? null
+    done.push(...(wide.length ? wide : [zh ? '整个行程已重新安排' : 'The whole plan was made again']))
+  }
+  let view = getPlan(ctx.db, state.planId!)
   const nm = (id: string) => (view.places[id] ? placeName(view.places[id], lang) : id)
-  if (m.op === 'regenerate_day') {
-    const day = Math.min(Math.max(1, m.day ?? 1), view.plan.days.length) - 1
-    view = await regenerateDay(ctx.db, ctx.fetcher, view.id, day, (Date.now() % 97) + 1, {
-      ...(m.interests?.length ? { preferences: m.interests.filter(isCategory) } : {}),
-      ...(m.keywords?.length ? { keywords: m.keywords.filter((k) => typeof k === 'string').slice(0, 10) } : {}),
-      ...(m.avoid?.length ? { avoid: m.avoid.filter(isCategory) } : {}),
-      ...(m.popularity ? { popularity: m.popularity } : {}),
-    })
-    const places = view.plan.days[day].items.filter((i) => i.kind === 'visit').map((i) => nm((i as { candidateId: string }).candidateId))
-    return { text: T[lang].regenerated(day + 1, places.join(' → ')), card: planCard(view, lang) }
+  const lists = () => view.plan.days.map((d) => d.items.filter((i) => i.kind === 'visit').map((i) => (i as { candidateId: string }).candidateId))
+  const matches = (id: string, target: string) => {
+    const p = view.places[id]
+    const t = target.toLowerCase()
+    return !!t && !!p && [p.name.zh, p.name.en].some((n) => n && (n.toLowerCase().includes(t) || t.includes(n.toLowerCase())))
   }
-  // remove_place
-  const target = (m.place ?? '').toLowerCase().trim()
-  const lists = view.plan.days.map((d) => d.items.filter((i) => i.kind === 'visit').map((i) => (i as { candidateId: string }).candidateId))
-  let removed: string | null = null
-  lists.forEach((l, di) => {
-    if (removed || (m.day && di !== m.day - 1)) return
-    const idx = l.findIndex((id) => {
-      const p = view.places[id]
-      return target && p && [p.name.zh, p.name.en].some((n) => n && (n.toLowerCase().includes(target) || target.includes(n.toLowerCase())))
-    })
-    if (idx >= 0) {
-      removed = nm(l[idx])
-      l.splice(idx, 1)
+  for (const c of changes) {
+    if (c.op === 'remove_place' && c.place) {
+      const ls = lists()
+      let removed: string | null = null
+      ls.forEach((l, di) => {
+        if (removed || (c.day && di !== c.day - 1)) return
+        const idx = l.findIndex((id) => matches(id, c.place!))
+        if (idx >= 0) {
+          removed = nm(l[idx]!)
+          l.splice(idx, 1)
+        }
+      })
+      if (removed) {
+        view = await editPlan(ctx.db, ctx.fetcher, view.id, ls)
+        done.push(zh ? `去掉了「${removed}」` : `Removed “${removed}”`)
+      } else if (card) done.push(zh ? `「${c.place}」不在新行程里` : `“${c.place}” is not in the new plan`)
+      else notDone.push(zh ? `「${c.place}」：行程里没有找到这个地方` : `“${c.place}”: not found in the plan`)
+    } else if (c.op === 'add_places') {
+      const di = Math.min(Math.max(1, c.day ?? 1), view.plan.days.length) - 1
+      const want = Math.min(4, Math.max(1, c.count ?? 1))
+      const kw = (c.keywords ?? []).filter((k) => typeof k === 'string')
+      const kindWord = kw.join('、') || (zh ? '地方' : 'places')
+      const found = placesToAdd(view, planCandidates(ctx.db, view.id), di, kw, want, state.brief.avoidPlaces ?? [])
+      if (!found.length) {
+        notDone.push(zh ? `第 ${di + 1} 天加「${kindWord}」：这座城市的候选里没有找到合适的` : `Day ${di + 1}, add ${kindWord}: none found among this city's places`)
+        continue
+      }
+      const ls = lists()
+      // Into the day where each is open at its time (a temple is not visited at 19:55), the route kept short.
+      const fit = fitIntoDay(ctx.db, view.id, ls, di, found.map((f) => f.id))
+      if (fit.placed.length) {
+        ls[di] = fit.order
+        view = await editPlan(ctx.db, ctx.fetcher, view.id, ls)
+      }
+      // Check what really made it into the day.
+      const inDay = new Set(lists()[di])
+      const added = found.filter((f) => inDay.has(f.id)).map((f) => placeName(f, lang))
+      const late = found.filter((f) => fit.left.includes(f.id)).map((f) => placeName(f, lang))
+      if (added.length) done.push(zh ? `第 ${di + 1} 天加了：${added.join('、')}${added.length < want ? `（只找到 ${added.length} 个合适的）` : ''}` : `Day ${di + 1}: added ${added.join(', ')}${added.length < want ? ` (only ${added.length} found)` : ''}`)
+      if (late.length)
+        notDone.push(
+          zh
+            ? `第 ${di + 1} 天再加「${late.join('、')}」就只能排到傍晚以后（这类地方通常傍晚前关门），所以没有加；可以换到别的日子，或去掉这天的一个地方`
+            : `Day ${di + 1}: ${late.join(', ')} would only fit in the evening, after places like this usually close — not added; try another day or drop a place that day`,
+        )
+      else if (!added.length) notDone.push(zh ? `第 ${di + 1} 天加「${kindWord}」：这一天排不下了` : `Day ${di + 1}, add ${kindWord}: the day is full`)
+    } else if (c.op === 'regenerate_day') {
+      const di = Math.min(Math.max(1, c.day ?? 1), view.plan.days.length) - 1
+      view = await regenerateDay(ctx.db, ctx.fetcher, view.id, di, (Date.now() % 97) + 1, {
+        ...(c.interests?.length ? { preferences: c.interests.filter(isCategory) } : {}),
+        ...(c.keywords?.length ? { keywords: c.keywords.filter((k) => typeof k === 'string').slice(0, 10) } : {}),
+        ...(c.avoid?.length ? { avoid: c.avoid.filter(isCategory) } : {}),
+        ...(c.popularity ? { popularity: c.popularity } : {}),
+      })
+      const places = lists()[di]!.map(nm)
+      done.push(T[lang].regenerated(di + 1, places.join(' → ')))
     }
-  })
-  if (!removed) return { text: T[lang].placeNotFound(m.place ?? ''), card: null }
-  view = await editPlan(ctx.db, ctx.fetcher, view.id, lists)
-  return { text: T[lang].removed(removed), card: planCard(view, lang) }
+  }
+  // A diet the data cannot serve is said, not hidden.
+  if (state.brief.diet && (wide.length || card)) {
+    const meals = view.plan.days.flatMap((d) => d.items.filter((i) => i.kind === 'meal' && (i as { suggestionId?: string | null }).suggestionId))
+    const label = zh ? { vegetarian: '素食', vegan: '全素', halal: '清真' }[state.brief.diet] : state.brief.diet
+    if (!meals.length) notDone.push(zh ? `${label}餐厅：OpenStreetMap 里附近没有标明「${label}」的餐厅，所以没有推荐餐厅，请到当地确认` : `${label} places to eat: none nearby is marked ${label} in OpenStreetMap, so none is suggested — check locally`)
+    else done.push(zh ? `餐厅只选了标明「${label}」的地方（${meals.length} 餐）` : `Only places marked ${label} are suggested (${meals.length} meals)`)
+  }
+  if (!done.length && !notDone.length) return { text: zh ? '这次没有看出要改什么：可以说具体一点吗？比如「第 2 天去掉 X」。' : 'I could not tell what to change — could you say it more exactly, e.g. “remove X from day 2”?', card: null }
+  const lines = [...done.map((x) => `✓ ${x}`), ...notDone.map((x) => `✗ ${x}`)]
+  const planNow = planCard(view, lang)
+  return { text: lines.join('\n'), card: planNow, ...(check ? { cards: [check, planNow] } : {}) }
 }
 
 // ---------- one turn ----------
@@ -1005,6 +1156,9 @@ export async function sendMessage(ctx: AppContext, id: string, text: string, uiL
   const userMsg: ChatMessage = { id: randomUUID(), role: 'user', text: text.slice(0, 2000), createdAt: now() }
   conv.messages.push(userMsg)
   if (conv.messages.filter((m) => m.role === 'user').length === 1) conv.title = text.trim().slice(0, 40)
+  // Stored at once: someone who leaves while the reply is made sees their message (and the progress) on return.
+  conv.updatedAt = now()
+  saveConversation(ctx, conv)
 
   const history: LlmMessage[] = conv.messages
     .slice(-9, -1)
@@ -1018,6 +1172,7 @@ export async function sendMessage(ctx: AppContext, id: string, text: string, uiL
     // "我问的是澳洲" / "不对": the last answer was wrong — read the latest message again, admit it first.
     const correcting = isCorrection(userMsg.text)
     const placesBefore = briefCountries(conv.state.brief)
+    const briefBefore: Brief = JSON.parse(JSON.stringify(conv.state.brief))
     const context = `Current brief: ${JSON.stringify(conv.state.brief)}\nLast city suggestions: ${conv.state.suggestions.map((s) => s.name).join(', ') || 'none'}\nCurrent plan:\n${planContext(plan, lang)}\nReply language: ${replyLanguage(lang)}${
       correcting ? '\nThe traveller says your last answer was WRONG. Take the destination, dates and wishes from their LATEST message (it wins over the brief and earlier turns); do not repeat the last answer.' : ''
     }`
@@ -1046,6 +1201,16 @@ export async function sendMessage(ctx: AppContext, id: string, text: string, uiL
     // Only wishes the traveller wrote in THIS conversation: what the season suggests is not theirs.
     if (conv.state.brief.experiences?.length) conv.state.brief = { ...conv.state.brief, experiences: ownWishes(conv.state.brief.experiences, userText) }
     if (/本地特色|当地特色|本地菜|当地菜|地道|当地美食|本地美食|local (food|dishes|cuisine)/i.test(userText) && !conv.state.brief.foodFocus) conv.state.brief = { ...conv.state.brief, foodFocus: true }
+    // Said plainly in this message, it holds whatever the model kept: "我们是 3 个人" / "2大1小", "吃素",
+    // "不想走太多路" (gentle days, nothing far out).
+    {
+      const said = peopleInText(userMsg.text)
+      if (said) conv.state.brief = { ...conv.state.brief, travellers: said.total, ...(said.children !== null ? { children: said.children } : {}) }
+      const diet = dietInText(userMsg.text)
+      if (diet) conv.state.brief = { ...conv.state.brief, diet }
+      if (lessWalkingInText(userMsg.text)) conv.state.brief = { ...conv.state.brief, lessWalking: true, pace: 'relaxed' }
+      if (conv.state.brief.children && !conv.state.brief.audience) conv.state.brief = { ...conv.state.brief, audience: 'family' }
+    }
     // "吉隆坡 → … → 吉隆坡": home is where the route starts and ends.
     const route = routeInText(userMsg.text)
     if (route?.origin && !conv.state.brief.origin) conv.state.brief = { ...conv.state.brief, origin: route.origin }
@@ -1065,6 +1230,33 @@ export async function sendMessage(ctx: AppContext, id: string, text: string, uiL
         if (u.action === 'suggest_cities') u.action = 'recommend'
       }
     }
+    // A place the traveller wrote is never swapped for another: "槟城" with no city in the brief once became
+    // Melaka. Each place they named (as the model lists them) is looked up — a state or island is planned
+    // from its capital, said so — and one not found is asked about instead of choosing for them.
+    let placeNotFound: string | null = null
+    const placeNotes: string[] = []
+    if (['recommend', 'plan', 'suggest_cities'].includes(u.action) && conv.state.brief.cities.length === 0) {
+      const fromModel = (u.places_said ?? []).filter((p): p is string => typeof p === 'string' && p.trim().length >= 2).map((p) => p.trim())
+      // The model does not always list them: what the message itself reads as a place is tried too (but only
+      // a place the model named is asked about when it cannot be found — the words are only a guess).
+      const fromWords = placeWordsInText(userMsg.text)
+      const said = [...new Set([...fromModel, ...fromWords])].filter((p) => !countriesInText(p).length).slice(0, 4)
+      const found: CityStop[] = []
+      for (const p of said) {
+        const c = await resolveCity(ctx, p, cityScope({ countryCode: null }, conv.state.brief), lang, conv.state.suggestions).catch(() => null)
+        if (!c) {
+          if (fromModel.includes(p)) placeNotFound ??= p
+          continue
+        }
+        if (found.some((f) => foldName(f.name) === foldName(c.nameEn ?? c.name))) continue
+        found.push({ name: c.nameEn ?? c.name, countryCode: c.countryCode, days: null, said: p })
+        if (fromRegion.has(c)) placeNotes.push(T[lang].placeAs(p, c.name))
+      }
+      if (found.length && !placeNotFound) {
+        conv.state.brief = { ...conv.state.brief, cities: found }
+        if (u.action === 'suggest_cities') u.action = 'recommend'
+      }
+    }
     const today = new Date().toISOString().slice(0, 10)
     // Dates the app assumed earlier are not the model's guess.
     const guessedDates = Boolean(conv.state.brief.startDate) && conv.state.brief.startDate !== conv.state.assumedStart && !mentionsDate(userText)
@@ -1080,7 +1272,7 @@ export async function sendMessage(ctx: AppContext, id: string, text: string, uiL
       lead = ''
     }
     const notes: TimeNote[] = []
-    const assumptions: string[] = []
+    const assumptions: string[] = [...placeNotes]
     let pastYear: { said: string; assumed: string } | null = null
     // A date already past: plan the next time it comes round, say so at the top, and ask once.
     const b1 = conv.state.brief
@@ -1139,13 +1331,16 @@ export async function sendMessage(ctx: AppContext, id: string, text: string, uiL
       if (!b0.pace) assumptions.push(T[lang].assumedPace)
     }
     let result: { text: string; card: Card | null; cards?: Card[] } = { text: '', card: null }
-    if (u.action === 'suggest_cities') result = await suggestCities(ctx, conv.state, toStops(u.consider_cities ?? []).map((c) => c.name), lang, history)
+    if (placeNotFound) {
+      result = { text: T[lang].cityNotFound(placeNotFound), card: null }
+      lead = ''
+    } else if (u.action === 'suggest_cities') result = await suggestCities(ctx, conv.state, toStops(u.consider_cities ?? []).map((c) => c.name), lang, history)
     else if (u.action === 'recommend') {
       setProgress(id, { stage: 'places' })
       result = await recommendPlaces(ctx, conv.state, u, lang, notes, lastPlaces(conv))
     }
     else if (u.action === 'plan') result = await buildPlan(ctx, conv.state, u.chosen_cities ?? [], lang, history, ownerOf(ctx, conv.id), { notes, assumptions, userText, onProgress: (p) => setProgress(id, p) })
-    else if (u.action === 'modify') result = await modifyPlan(ctx, conv.state, u, lang, history, ownerOf(ctx, conv.id))
+    else if (u.action === 'modify') result = await modifyPlan(ctx, conv.state, u, lang, history, ownerOf(ctx, conv.id), briefBefore)
     // Planning and changes speak for themselves: the model's lead-in was written before the app tried, so it
     // could promise a plan that then failed ("正在为您生成…" above "没有找到…"). Only the app's own text is shown.
     // "萨里塞尔卡去了哪里": a question about the plan is answered before the plan is shown again.

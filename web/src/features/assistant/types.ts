@@ -71,7 +71,8 @@ export type Card =
 
 export type ChatMessage = { id: string; role: 'user' | 'assistant'; text: string; createdAt: string; cards?: Card[]; error?: boolean; detail?: string }
 
-export type Conversation = { id: string; title: string; messages: ChatMessage[]; createdAt: string; updatedAt: string; state: { planId: string | null } }
+/** `busy`: the server is still making a reply (also after leaving the page and coming back). */
+export type Conversation = { id: string; title: string; messages: ChatMessage[]; createdAt: string; updatedAt: string; state: { planId: string | null }; busy?: boolean }
 
 export type ConversationSummary = { id: string; title: string; createdAt: string; updatedAt: string }
 

@@ -55,10 +55,10 @@ export function CategoryDonut({ summary, measure = 'actual' }: { summary: Budget
             return el
           })
         )}
-        <text x="100" y="96" textAnchor="middle" className="fill-ink-soft text-[10px]">
+        <text x="100" y="96" textAnchor="middle" className="fill-ink-soft text-xs">
           {focus ? t(expenseCategoryLabel[focus.category]) : t(measure === 'actual' ? 'budget.actual' : 'budget.planned')}
         </text>
-        <text x="100" y="114" textAnchor="middle" className="fill-ink text-[13px] font-bold">
+        <text x="100" y="114" textAnchor="middle" className="fill-ink text-sm font-bold">
           {formatMoney(focus ? focus.value : total, summary.currency, lang)}
         </text>
       </svg>

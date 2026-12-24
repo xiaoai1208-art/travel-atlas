@@ -33,7 +33,7 @@ function HandbookCard({ trip, landmark }: { trip: TripSummary; landmark: Landmar
         />
       </Link>
       <div className="p-4">
-        <span className="rounded-full bg-sage-100 px-2.5 py-0.5 text-[11px] font-bold text-forest-700">{t(phaseLabel[tripPhase(trip)])}</span>
+        <span className="rounded-full bg-sage-100 px-2.5 py-0.5 text-xs font-bold text-forest-700">{t(phaseLabel[tripPhase(trip)])}</span>
         <h3 className="mt-2 text-lg font-medium text-ink">{text.name}</h3>
         <p className="mt-1 flex items-center gap-1 text-xs text-ink-soft">
           <CalendarDays className="size-3.5" aria-hidden /> {formatDateRange(trip.startDate, trip.endDate, lang)} · {t('trip.days', { n: trip.dayCount })}
@@ -100,7 +100,7 @@ export function HandbooksPage() {
             </li>
           ))}
         </ol>
-        <p className="mt-3 text-[11px] text-muted">{t('handbooks.howTo')}</p>
+        <p className="mt-3 text-xs text-muted">{t('handbooks.howTo')}</p>
       </Card>
     </Container>
   )

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import {
   ArrowDown,
@@ -30,6 +30,7 @@ import { Button, ButtonLink, IconButton } from '../components/ui/Button'
 import { Card, CardTitle } from '../components/ui/Card'
 import { CreditLine, RemoteImage } from '../components/ui/CommonsImage'
 import { ConfirmDialog } from '../components/ui/ConfirmDialog'
+import { DayJump, useDayInView } from '../components/ui/DayJump'
 import { PageHeader } from '../components/ui/PageHeader'
 import { ProvenanceBadge } from '../components/ui/ProvenanceBadge'
 import { StatTile } from '../components/ui/StatTile'
@@ -89,7 +90,7 @@ type Edits = ReturnType<typeof useEdits>
 function PlaceLinks({ place }: { place: Place }) {
   const { t, lang } = useI18n()
   const wiki = lang === 'zh' ? (place.wikipedia.zh ?? place.wikipedia.en) : (place.wikipedia.en ?? place.wikipedia.zh)
-  const link = 'inline-flex items-center gap-0.5 text-[11px] text-ink-soft underline hover:text-ink'
+  const link = 'inline-flex items-center gap-0.5 text-xs text-ink-soft underline hover:text-ink'
   return (
     <>
       <a href={place.sourceUrl} target="_blank" rel="noreferrer" className={link}>
@@ -119,7 +120,7 @@ function VisitRow({ view, dayIndex, item, index, count, edits }: { view: PlanVie
       <div className="flex gap-4">
         <div className="w-12 shrink-0 pt-0.5 text-sm font-bold text-ink">
           {item.start}
-          <div className="text-[11px] font-normal text-muted">{item.end}</div>
+          <div className="text-xs font-normal text-muted">{item.end}</div>
         </div>
         <div className="hidden w-24 shrink-0 sm:block">
           <RemoteImage src={place.image?.url} alt={nameOf(place, lang)} className="aspect-[4/3] w-24 rounded-lg" />
@@ -133,19 +134,18 @@ function VisitRow({ view, dayIndex, item, index, count, edits }: { view: PlanVie
           </div>
           <div className="mt-0.5 flex flex-wrap gap-1">
             {place.categories.map((c) => (
-              <span key={c} className="rounded-full bg-sage-100 px-2 py-0.5 text-[10px] font-bold text-forest-700">
+              <span key={c} className="rounded-full bg-sage-100 px-2 py-0.5 text-xs font-bold text-forest-700">
                 {t(categoryLabel[c])}
               </span>
             ))}
-            {place.indoor && <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-800">{t('planner.plan.indoor')}</span>}
-            {place.whs && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-warning">{t('planner.plan.whs')}</span>}
+            {place.indoor && <span className="rounded-full bg-sky-50 px-2 py-0.5 text-xs font-bold text-sky-800">{t('planner.plan.indoor')}</span>}
+            {place.whs && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-bold text-warning">{t('planner.plan.whs')}</span>}
           </div>
           {desc && <p className="mt-1 text-xs text-ink-soft">{desc}</p>}
           <dl className="mt-1.5 grid gap-0.5 text-xs text-ink-soft">
             <div className="flex flex-wrap items-center gap-1.5">
               <dt className="sr-only">{t('planner.plan.stay')}</dt>
               <dd>{t('planner.plan.stayAbout', { n: item.visitMin })}</dd>
-              <ProvenanceBadge kind="estimated" source={t('planner.plan.stayBasis')} />
             </div>
             {item.travelMin != null && item.travelMode ? (
               <div className="flex flex-wrap items-center gap-1.5">
@@ -153,16 +153,10 @@ function VisitRow({ view, dayIndex, item, index, count, edits }: { view: PlanVie
                   {t(item.travelMode === 'walk' ? 'planner.plan.travelWalk' : item.travelMode === 'transit' ? 'planner.plan.travelTransit' : 'planner.plan.travelDrive', { n: item.travelMin })}
                   {item.legKm !== null && <span className="text-muted"> · {t('planner.plan.legShort', { km: formatNumber(item.legKm, lang, 1) })}</span>}
                 </dd>
-                <ProvenanceBadge kind="estimated" source={t(item.travelSource === 'routed' ? 'planner.plan.travelRouted' : 'planner.plan.travelRough')} />
               </div>
             ) : (
               item.legKm !== null && <dd>{t('planner.plan.leg', { km: formatNumber(item.legKm, lang, 1) })}</dd>
             )}
-            <div className="flex flex-wrap items-center gap-1.5">
-              <dt>{t('planner.plan.hours')}</dt>
-              {/* The badge already says "unavailable"; no need to repeat it in words. */}
-              <ProvenanceBadge kind="unavailable" />
-            </div>
             {place.address && (
               <div className="flex items-start gap-1">
                 <MapPin className="mt-0.5 size-3 shrink-0" aria-hidden />
@@ -171,7 +165,6 @@ function VisitRow({ view, dayIndex, item, index, count, edits }: { view: PlanVie
             )}
           </dl>
           <div className="mt-1.5 flex flex-wrap items-center gap-2">
-            <ProvenanceBadge kind="verified" source="Wikidata" />
             <PlaceLinks place={place} />
           </div>
           {place.image && <CreditLine credit={place.image} className="mt-1" />}
@@ -227,11 +220,10 @@ function MealRow({ view, item }: { view: PlanView; item: MealItem }) {
           <div className="mt-0.5 text-xs text-ink-soft">
             {t('planner.plan.mealNear', { name: nameOf(place, lang), km: formatNumber(item.suggestionKm ?? 0, lang, 1) })}
             <span className="ml-1.5 inline-flex flex-wrap items-center gap-2 align-middle">
-              <ProvenanceBadge kind="verified" source={place.source === 'geoapify' ? 'OpenStreetMap' : 'Wikidata'} />
               <PlaceLinks place={place} />
             </span>
-            {cuisinesOf(place.cuisine, lang) && <div className="text-[11px] text-ink-soft">{cuisinesOf(place.cuisine, lang)}</div>}
-            <div className="text-[11px] text-muted">
+            {cuisinesOf(place.cuisine, lang) && <div className="text-xs text-ink-soft">{cuisinesOf(place.cuisine, lang)}</div>}
+            <div className="text-xs text-muted">
               {place.openingHours
                 ? t('planner.plan.mealHoursOsm', { hours: readableHours(place.openingHours, lang) })
                 : t('planner.plan.mealUnverified')}
@@ -252,13 +244,13 @@ function DaySection({ view, day, index, edits }: { view: PlanView; day: PlanDay;
   const visits = day.items.filter((i): i is VisitItem => i.kind === 'visit')
   const Icon = day.weather ? iconFor(day.weather.weatherCode) : null
   return (
-    <section aria-labelledby={`day-${index}`} className="rounded-card border border-line bg-surface/60 p-4 sm:p-5">
+    <section id={`plan-day-${index}`} data-day={index} aria-labelledby={`day-${index}`} className="scroll-mt-32 rounded-card border border-line bg-surface/60 p-4 sm:p-5">
       <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 id={`day-${index}`} className="text-base font-bold text-ink">
             {t('planner.day', { n: index + 1 })} · {formatDate(day.date, lang, { month: 'short', day: 'numeric', weekday: 'short' })}
             {day.segment !== undefined && view.input.segments?.[day.segment] && (
-              <span className="ml-2 rounded-full bg-sage-100 px-2 py-0.5 align-middle text-[11px] font-bold text-forest-700">{view.input.segments[day.segment].destination.name}</span>
+              <span className="ml-2 rounded-full bg-sage-100 px-2 py-0.5 align-middle text-xs font-bold text-forest-700">{view.input.segments[day.segment].destination.name}</span>
             )}
           </h2>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-soft">
@@ -271,9 +263,9 @@ function DaySection({ view, day, index, edits }: { view: PlanView; day: PlanDay;
             ) : (
               <span>{t('planner.plan.noForecast')}</span>
             )}
-            {day.rainy && <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-800">{t('planner.plan.rainyDay')}</span>}
+            {day.rainy && <span className="rounded-full bg-sky-50 px-2 py-0.5 text-xs font-bold text-sky-800">{t('planner.plan.rainyDay')}</span>}
             {day.holiday && (
-              <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-warning" title={day.holiday}>
+              <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-bold text-warning" title={day.holiday}>
                 {t('planner.plan.holiday')}
               </span>
             )}
@@ -348,7 +340,7 @@ function DaySection({ view, day, index, edits }: { view: PlanView; day: PlanDay;
                         : item.edge === 'arrive'
                           ? t('planner.plan.arriveTitle', { city: item.toName })
                           : t('planner.plan.leaveTitle', { city: item.fromName })}
-                      {!item.timeKnown && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-warning">{t('planner.plan.provisional')}</span>}
+                      {!item.timeKnown && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-bold text-warning">{t('planner.plan.provisional')}</span>}
                     </div>
                     <p className="mt-0.5 text-xs text-ink-soft">
                       {item.flightDay
@@ -433,12 +425,12 @@ function Alternatives({ view, edits }: { view: PlanView; edits: Edits }) {
               <RemoteImage src={p.image?.url} alt={nameOf(p, lang)} className="aspect-square w-14 shrink-0 rounded-lg" placeholder={<MapPin className="size-4" />} />
               <div className="min-w-0 flex-1">
                 <div className="truncate text-sm font-bold text-ink">{nameOf(p, lang)}</div>
-                <div className="truncate text-[11px] text-ink-soft">
+                <div className="truncate text-xs text-ink-soft">
                   {p.categories.map((c) => t(categoryLabel[c])).join(' · ')}
                   {p.categories.length > 0 && ' · '}
                   {t('planner.alt.fromCentre', { km: formatNumber(p.distanceFromCentreKm, lang, 1) })}
                 </div>
-                <a href={p.sourceUrl} target="_blank" rel="noreferrer" className="text-[11px] text-muted underline">
+                <a href={p.sourceUrl} target="_blank" rel="noreferrer" className="text-xs text-muted underline">
                   Wikidata
                 </a>
               </div>
@@ -460,6 +452,7 @@ function PlanBody({ view }: { view: PlanView }) {
   const apply = useApplyPlan(view.id)
   const del = useDeletePlan()
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const activeDay = useDayInView(view.plan.days.length, 'plan-day-')
   const { input, plan } = view
   const days = plan.days.length
   const perDay = input.budget !== null ? input.budget / days : null
@@ -503,17 +496,49 @@ function PlanBody({ view }: { view: PlanView }) {
       {apply.isError && <p className="mb-4 rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">{t('planner.err.apply')}</p>}
       {edits.error && <p className="mb-4 rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">{t('planner.err.edit')}</p>}
 
+      <DayJump
+        prefix="plan-day-"
+        active={activeDay}
+        label={t('planner.plan.dayNav')}
+        labels={plan.days.map((d, i) => `${t('planner.day', { n: i + 1 })} · ${formatDate(d.date, lang, { month: 'numeric', day: 'numeric' })}`)}
+      />
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="min-w-0 space-y-4">
-          {plan.warnings.length > 0 && (
-            <ul className="space-y-1.5">
-              {plan.warnings.map((w) => (
-                <li key={w} className="flex items-start gap-1.5 rounded-lg bg-amber-50 px-3 py-2 text-xs text-warning">
-                  <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden /> {t(planWarningLabel[w])}
-                </li>
-              ))}
-            </ul>
+          {/* What to confirm before going: one line, opened on request — the days come first. */}
+          {(plan.warnings.length > 0 || (view.checks?.length ?? 0) > 0) && (
+            <details className="group rounded-card border border-line bg-surface px-4 py-3">
+              <summary className="flex cursor-pointer list-none items-center gap-2 text-sm font-bold text-ink [&::-webkit-details-marker]:hidden">
+                <ListChecks className="size-4 shrink-0 text-warning" aria-hidden />
+                {t('planner.plan.toConfirm', { n: plan.warnings.length + (view.checks?.length ?? 0) })}
+                <span className="ml-auto text-xs font-normal text-ink-soft group-open:hidden">{t('planner.plan.showDetails')}</span>
+                <span className="ml-auto hidden text-xs font-normal text-ink-soft group-open:inline">{t('planner.plan.hideDetails')}</span>
+              </summary>
+              <div className="mt-3 space-y-3">
+                {plan.warnings.length > 0 && (
+                  <ul className="space-y-1.5">
+                    {plan.warnings.map((w) => (
+                      <li key={w} className="flex items-start gap-1.5 rounded-lg bg-amber-50 px-3 py-2 text-xs text-warning">
+                        <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden /> {t(planWarningLabel[w])}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {view.checks && view.checks.length > 0 && (
+                  <>
+                    <p className="text-xs leading-relaxed text-ink-soft">{t('check.intro')}</p>
+                    <PlanChecks checks={view.checks} />
+                  </>
+                )}
+              </div>
+            </details>
           )}
+          {/* Said once here instead of on every card ("estimated" 19 times was noise). */}
+          <p className="flex items-start gap-1.5 text-xs text-ink-soft">
+            <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden /> {t('planner.plan.provenanceOnce')}
+          </p>
+          {plan.days.map((d, i) => (
+            <DaySection key={d.date} view={view} day={d} index={i} edits={edits} />
+          ))}
           {view.plan.stays && view.plan.stays.length > 0 && (
             <Card className="p-5">
               <CardTitle icon={<BedDouble />}>{t('planner.stays.title')}</CardTitle>
@@ -528,20 +553,9 @@ function PlanBody({ view }: { view: PlanView }) {
                   </li>
                 ))}
               </ul>
-              <p className="mt-2 text-[11px] text-muted">{t('planner.stays.note')}</p>
+              <p className="mt-2 text-xs text-muted">{t('planner.stays.note')}</p>
             </Card>
           )}
-          {view.checks && (
-            <Card className="p-5">
-              <CardTitle icon={<ListChecks />}>{t('check.title')}</CardTitle>
-              <p className="mb-3 text-xs leading-relaxed text-ink-soft">{t('check.intro')}</p>
-              <PlanChecks checks={view.checks} />
-            </Card>
-          )}
-          <PlanMap view={view} />
-          {plan.days.map((d, i) => (
-            <DaySection key={d.date} view={view} day={d} index={i} edits={edits} />
-          ))}
           <Alternatives view={view} edits={edits} />
         </div>
 
@@ -587,11 +601,15 @@ function PlanBody({ view }: { view: PlanView }) {
                 — {t('planner.sources.destination', { name: input.destination.displayName })}
               </li>
             </ul>
-            <p className="mt-2 text-[11px] text-muted">{t('planner.sources.generated', { date: formatDate(view.createdAt, lang, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) })}</p>
+            <p className="mt-2 text-xs text-muted">{t('planner.sources.generated', { date: formatDate(view.createdAt, lang, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) })}</p>
           </Card>
           <Button variant="danger" size="sm" icon={<Trash2 className="size-3.5" />} onClick={() => setConfirmDelete(true)}>
             {t('planner.plan.delete')}
           </Button>
+          {/* The map stays in view beside the days and shows the day being read. */}
+          <div className="lg:sticky lg:top-32">
+            <PlanMap view={view} followDay={activeDay + 1} />
+          </div>
         </aside>
       </div>
       <ConfirmDialog
@@ -608,10 +626,13 @@ function PlanBody({ view }: { view: PlanView }) {
   )
 }
 
-/** The plan on a map, one day at a time (all days on request). */
-function PlanMap({ view }: { view: PlanView }) {
+/** The plan on a map, one day at a time (all days on request); it follows the day being read. */
+function PlanMap({ view, followDay }: { view: PlanView; followDay?: number }) {
   const { t, lang } = useI18n()
   const [day, setDay] = useState<number | null>(1)
+  useEffect(() => {
+    if (followDay) setDay((d) => (d === null ? d : followDay))
+  }, [followDay])
   const stops: MapStop[] = view.plan.days.flatMap((d, di) => {
     let n = 0
     return d.items.flatMap((item, ii): MapStop[] => {

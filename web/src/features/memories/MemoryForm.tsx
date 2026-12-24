@@ -48,7 +48,7 @@ export function MemoryForm({ tripId, defaultDate }: { tripId: string | null; def
       <div className="flex flex-wrap items-center gap-3">
         <span className="text-xs font-bold text-ink">{t('memories.rating')}</span>
         <Stars value={rating} onChange={setRating} />
-        <span className="text-[11px] text-muted">{t('memories.ratingHint')}</span>
+        <span className="text-xs text-muted">{t('memories.ratingHint')}</span>
       </div>
       <p className="text-xs text-muted">{t('memories.form.photosHint', { n: MAX_FILES })}</p>
       {(fileError || error) && (

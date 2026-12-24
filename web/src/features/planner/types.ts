@@ -135,7 +135,7 @@ export type StaySuggestion = {
 /** One item of the "before you go" check (server: planner/checks.ts). */
 export type PlanCheck = {
   level: 'fail' | 'verify'
-  kind: 'closed_then' | 'long_transfer' | 'winter_drive' | 'season_unknown' | 'dark_outdoor' | 'holiday' | 'flight_time' | 'empty_city' | 'no_hours'
+  kind: 'closed_then' | 'long_transfer' | 'winter_drive' | 'season_unknown' | 'dark_outdoor' | 'holiday' | 'flight_time' | 'empty_city' | 'no_hours' | 'after_closing'
   day: number | null
   date?: string
   names?: Array<{ zh: string | null; en: string | null }>

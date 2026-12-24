@@ -27,7 +27,7 @@ export function CountryPlaces({ code }: { code: string }) {
             ))}
           </ul>
         )}
-        <p className="mt-3 text-[11px] text-muted">{t('country.attractionsSource')}</p>
+        <p className="mt-3 text-xs text-muted">{t('country.attractionsSource')}</p>
       </Card>
 
       {q.data && (
@@ -48,17 +48,17 @@ export function CountryPlaces({ code }: { code: string }) {
                     <RemoteImage src={d.image?.url} alt={name} className="aspect-[16/10] w-full" placeholder={<UtensilsCrossed className="size-5" />} />
                     <div className="px-3 py-2.5">
                       <div className="text-sm font-medium text-ink">{name}</div>
-                      {other && <div className="truncate text-[11px] text-muted">{other}</div>}
-                      {desc && <p className="mt-0.5 line-clamp-2 text-[11px] text-ink-soft">{desc}</p>}
+                      {other && <div className="truncate text-xs text-muted">{other}</div>}
+                      {desc && <p className="mt-0.5 line-clamp-2 text-xs text-ink-soft">{desc}</p>}
                       <PlaceLinks p={d} />
-                      {d.image && <CreditLine credit={d.image} className="mt-0.5 !text-[10px]" />}
+                      {d.image && <CreditLine credit={d.image} className="mt-0.5 !text-xs" />}
                     </div>
                   </li>
                 )
               })}
             </ul>
           )}
-          <p className="mt-3 text-[11px] text-muted">{t('country.dishesSource')}</p>
+          <p className="mt-3 text-xs text-muted">{t('country.dishesSource')}</p>
         </Card>
       )}
 

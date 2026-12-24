@@ -19,7 +19,7 @@ export function MemoryCard({ memory, active, onOpen }: { memory: Memory; active:
         <div className="relative">
           <img src={cover.url} alt={cover.caption || memory.title} loading="lazy" className="aspect-[4/3] w-full object-cover" />
           {memory.photos.length > 1 && (
-            <span className="absolute right-2 bottom-2 flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-bold text-white">
+            <span className="absolute right-2 bottom-2 flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-xs font-bold text-white">
               <Images className="size-3" aria-hidden /> {memory.photos.length}
             </span>
           )}
@@ -31,7 +31,7 @@ export function MemoryCard({ memory, active, onOpen }: { memory: Memory; active:
       )}
       <div className="flex flex-1 flex-col gap-1 p-4">
         <div className="font-bold text-ink">{memory.title}</div>
-        <div className="flex flex-wrap items-center gap-2 text-[11px] text-ink-soft">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-ink-soft">
           {memory.date ? formatDate(memory.date, lang, { year: 'numeric', month: 'short', day: 'numeric' }) : t('memories.noDate')}
           <Stars value={memory.rating} size="sm" />
         </div>

@@ -29,7 +29,7 @@ function TripSummaryCard({ p }: { p: LinkPreview }) {
         {p.trip.countryCode && <Flag code={p.trip.countryCode} className="rounded-sm" />}
         <div className="truncate text-lg font-medium text-ink">{p.trip.name}</div>
       </div>
-      <div className="mt-1 text-[13px] text-ink-soft">{p.trip.destinationName}</div>
+      <div className="mt-1 text-sm text-ink-soft">{p.trip.destinationName}</div>
       <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-ink-soft">
         <span className="inline-flex items-center gap-1">
           <CalendarDays className="size-3.5" aria-hidden /> {formatDateRange(p.trip.startDate, p.trip.endDate, lang)}
@@ -38,7 +38,7 @@ function TripSummaryCard({ p }: { p: LinkPreview }) {
           <Users className="size-3.5" aria-hidden /> {t('share.cardShared', { n: p.members })}
         </span>
       </div>
-      <div className="mt-3 text-[13px] text-ink">{t(p.role === 'editor' ? 'share.invitedAsEditor' : 'share.invitedAsViewer', { name: p.invitedBy ?? '—' })}</div>
+      <div className="mt-3 text-sm text-ink">{t(p.role === 'editor' ? 'share.invitedAsEditor' : 'share.invitedAsViewer', { name: p.invitedBy ?? '—' })}</div>
     </div>
   )
 }
@@ -96,7 +96,7 @@ export function InvitePage() {
             <Notice tone="error">{errorText(join.error)}</Notice>
           </div>
         )}
-        <p className="mb-3 text-[13px] text-ink-soft">{t('share.invite.signedInAs', { name: me.data.user.name })}</p>
+        <p className="mb-3 text-sm text-ink-soft">{t('share.invite.signedInAs', { name: me.data.user.name })}</p>
         <Button className="w-full" loading={join.isPending} onClick={() => join.mutate()} icon={<Check className="size-4" />}>
           {t('share.invite.accept')}
         </Button>
@@ -105,12 +105,12 @@ export function InvitePage() {
   } else {
     body = (
       <>
-        <p className="mb-4 text-[13px] leading-relaxed text-ink-soft">{t('share.invite.needAccount')}</p>
+        <p className="mb-4 text-sm leading-relaxed text-ink-soft">{t('share.invite.needAccount')}</p>
         <div className="flex flex-col gap-2">
           <ButtonLink to={`/signup?invite=${encodeURIComponent(token)}&next=${encodeURIComponent(here)}`} icon={<UserPlus className="size-4" />}>
             {t('share.invite.signupCta')}
           </ButtonLink>
-          <Link to={`/login?next=${encodeURIComponent(here)}`} className="inline-flex items-center justify-center gap-1.5 self-center text-[13px] font-bold text-ink-soft hover:text-ink">
+          <Link to={`/login?next=${encodeURIComponent(here)}`} className="inline-flex items-center justify-center gap-1.5 self-center text-sm font-bold text-ink-soft hover:text-ink">
             <LogIn className="size-3.5" aria-hidden /> {t('share.invite.loginCta')}
           </Link>
         </div>

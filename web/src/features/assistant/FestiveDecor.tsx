@@ -72,7 +72,7 @@ function useNow(active: boolean): Date {
   return now
 }
 
-type ParticleKind = 'snow' | 'petal' | 'leaf' | 'confetti' | 'spark' | 'heart' | 'gold' | 'ember' | 'feather' | 'star' | 'sprinkle' | 'rain' | 'glow' | 'mum' | 'carnation' | 'plane' | 'meadow' | 'bubble' | 'prank' | 'droplet'
+type ParticleKind = 'tag' | 'snow' | 'petal' | 'leaf' | 'confetti' | 'spark' | 'heart' | 'gold' | 'ember' | 'feather' | 'star' | 'sprinkle' | 'rain' | 'glow' | 'mum' | 'carnation' | 'plane' | 'meadow' | 'bubble' | 'prank' | 'droplet'
 const PARTICLES: Partial<Record<Festive, ParticleKind>> = {
   winter: 'snow',
   christmas: 'snow',
@@ -80,6 +80,7 @@ const PARTICLES: Partial<Record<Festive, ParticleKind>> = {
   easter: 'sprinkle',
   autumn: 'leaf',
   thanksgiving: 'feather',
+  black_friday: 'tag',
   new_year: 'confetti',
   spring_festival: 'spark',
   lantern: 'spark',
@@ -98,6 +99,7 @@ const PARTICLES: Partial<Record<Festive, ParticleKind>> = {
   april_fools: 'prank',
 }
 const COLORS: Record<ParticleKind, string[]> = {
+  tag: ['#1d1d1f', '#2a2a2d', '#1d1d1f'],
   snow: ['#ffffff'],
   petal: ['#f7c6d3', '#f9d9e2', '#f2b3c4'],
   leaf: ['#d9822b', '#c4572e', '#e0a83a', '#a8542a'],
@@ -152,6 +154,7 @@ function ParticleLayer({ kind, ambient = true }: { kind: ParticleKind; ambient?:
         : kind === 'plane' ? 5 + Math.random() * 2
         : kind === 'prank' ? 3 + Math.random() * 3
         : kind === 'feather' ? 5 + Math.random() * 3
+        : kind === 'tag' ? 3.2 + Math.random() * 1.6
         : 3 + Math.random() * 3
       const speed = kind === 'snow' ? 0.25 + r * 0.18 : kind === 'leaf' ? 0.5 + Math.random() * 0.4 : kind === 'star' ? 0.08 + Math.random() * 0.1 : kind === 'feather' ? 0.3 + Math.random() * 0.2 : kind === 'rain' ? 2.2 + Math.random() * 1.2 : kind === 'glow' ? 0.12 + Math.random() * 0.12 : kind === 'plane' ? 0.12 + Math.random() * 0.1 : kind === 'bubble' ? 0.35 + Math.random() * 0.35 : 0.3 + Math.random() * 0.4
       const vx = kind === 'plane' ? 0.6 + Math.random() * 0.4 : (Math.random() - 0.5) * 0.3
@@ -177,7 +180,7 @@ function ParticleLayer({ kind, ambient = true }: { kind: ParticleKind; ambient?:
       canvas.width = Math.round(w * dpr)
       canvas.height = Math.round(h * dpr)
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-      const want = Math.min(kind === 'snow' ? 70 : kind === 'rain' ? 45 : kind === 'star' ? 36 : kind === 'glow' ? 14 : 28, Math.round(w / (kind === 'snow' ? 10 : kind === 'rain' ? 12 : kind === 'star' ? 16 : kind === 'glow' ? 40 : kind === 'plane' ? 120 : 24)))
+      const want = Math.min(kind === 'snow' ? 70 : kind === 'rain' ? 45 : kind === 'star' ? 36 : kind === 'glow' ? 14 : kind === 'tag' ? 12 : 28, Math.round(w / (kind === 'snow' ? 10 : kind === 'rain' ? 12 : kind === 'star' ? 16 : kind === 'glow' ? 40 : kind === 'plane' ? 120 : kind === 'tag' ? 60 : 24)))
       ps = ambient ? Array.from({ length: want }, () => make(true)) : []
     }
     // Burst of particles from a point (a click, a poked ornament), flying out then settling into the drift.
@@ -323,6 +326,27 @@ function ParticleLayer({ kind, ambient = true }: { kind: ParticleKind; ambient?:
       } else if (kind === 'mum') {
         ctx.beginPath()
         ctx.ellipse(0, 0, p.r * 1.6, p.r * 0.45, 0, 0, Math.PI * 2)
+        ctx.fill()
+      } else if (kind === 'tag') {
+        // A tiny price tag (black, gold edge and hole), turning slowly as it drifts down.
+        ctx.rotate(Math.sin(t / 1100 + p.phase) * 0.5)
+        const w2 = p.r * 0.9
+        const h2 = p.r * 1.6
+        ctx.beginPath()
+        ctx.moveTo(-w2, -h2 + w2 * 0.7)
+        ctx.lineTo(-w2 * 0.45, -h2)
+        ctx.lineTo(w2 * 0.45, -h2)
+        ctx.lineTo(w2, -h2 + w2 * 0.7)
+        ctx.lineTo(w2, h2)
+        ctx.lineTo(-w2, h2)
+        ctx.closePath()
+        ctx.fill()
+        ctx.strokeStyle = '#c9a14a'
+        ctx.lineWidth = 0.7
+        ctx.stroke()
+        ctx.fillStyle = '#e8d9b0'
+        ctx.beginPath()
+        ctx.arc(0, -h2 + w2 * 0.75, Math.max(0.6, p.r * 0.22), 0, Math.PI * 2)
         ctx.fill()
       } else if (kind === 'feather') {
         // A feather: a long vane with a quill down the middle, see-sawing as it falls.
@@ -1058,6 +1082,18 @@ function Harvest() {
   )
 }
 
+/** Black Friday: one black price tag on a gold string, hanging off the top-right of the box and swaying. */
+function SaleTag() {
+  return (
+    <svg data-poke className="festive-sway pointer-events-none absolute -top-10 right-6 z-10 h-12 w-8 origin-top" viewBox="0 0 32 48" aria-hidden>
+      <path d="M16 0 V12" stroke="#c9a14a" strokeWidth="1.2" />
+      <path d="M7 12 H25 L28 17 V43 Q28 46 25 46 H7 Q4 46 4 43 V17 Z" fill="#1d1d1f" stroke="#c9a14a" strokeWidth="1.2" />
+      <circle cx="16" cy="17.5" r="2" fill="#f7f9f6" />
+      <text x="16" y="37" textAnchor="middle" fontSize="15" fontWeight="800" fill="#e0b553" fontFamily="Manrope, system-ui, sans-serif">%</text>
+    </svg>
+  )
+}
+
 /** 清明: willow branches hanging over the left of the box, swaying in the spring rain. */
 function Willow() {
   const strands = [
@@ -1393,6 +1429,8 @@ function Ornaments({ kind }: { kind: Festive }) {
       )
     case 'thanksgiving':
       return <Harvest />
+    case 'black_friday':
+      return <SaleTag />
     case 'autumn':
       return <Leaves />
     case 'spring':

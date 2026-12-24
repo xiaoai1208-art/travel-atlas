@@ -129,7 +129,7 @@ export function SmartImage({
     return (
       <div className={cn(frameClass, 'logo-tile flex items-center justify-center text-white/85', className)} style={frameStyle} role="img" aria-label={alt}>
         {fallback ?? (
-          <span className="flex flex-col items-center gap-1 text-[11px]">
+          <span className="flex flex-col items-center gap-1 text-xs">
             <ImageOff className="size-5" aria-hidden />
             {t('media.noImage')}
           </span>

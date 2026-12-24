@@ -25,7 +25,7 @@ export function PlaceLinks({
   const { t, lang } = useI18n()
   const wiki = lang === 'zh' ? (p.wikipedia.zh ?? p.wikipedia.en) : (p.wikipedia.en ?? p.wikipedia.zh)
   return (
-    <div className="relative z-10 mt-1.5 flex flex-wrap gap-x-2.5 gap-y-0.5 text-[11px] text-muted">
+    <div className="relative z-10 mt-1.5 flex flex-wrap gap-x-2.5 gap-y-0.5 text-xs text-muted">
       {reviews && (
         <a href={reviewsUrl(reviews)} target="_blank" rel="noreferrer" className="font-bold text-forest-700 underline hover:text-ink">
           {t('nearby.reviews')}
@@ -56,16 +56,16 @@ export function AttractionCard({ p, showDistance = true, action }: { p: Place; s
             </span>
           )}
         </div>
-        {other && <div className="truncate text-[11px] text-muted">{other}</div>}
-        {desc && <p className="mt-0.5 line-clamp-2 text-[11px] text-ink-soft">{desc}</p>}
+        {other && <div className="truncate text-xs text-muted">{other}</div>}
+        {desc && <p className="mt-0.5 line-clamp-2 text-xs text-ink-soft">{desc}</p>}
         <div className="mt-1 flex flex-wrap gap-1">
           {p.categories.slice(0, 2).map((c) => (
-            <span key={c} className="rounded-full bg-sage-100 px-2 py-0.5 text-[10px] font-bold text-forest-700">{t(categoryLabel[c])}</span>
+            <span key={c} className="rounded-full bg-sage-100 px-2 py-0.5 text-xs font-bold text-forest-700">{t(categoryLabel[c])}</span>
           ))}
-          {showDistance && <span className="text-[10px] text-muted">{t('place.fromCentre', { km: p.distanceFromCentreKm.toFixed(1) })}</span>}
+          {showDistance && <span className="text-xs text-muted">{t('place.fromCentre', { km: p.distanceFromCentreKm.toFixed(1) })}</span>}
         </div>
         <PlaceLinks p={p} reviews={[p.name.en ?? name, p.address].filter(Boolean).join(', ')} />
-        {p.image && <CreditLine credit={p.image} className="mt-0.5 !text-[10px]" />}
+        {p.image && <CreditLine credit={p.image} className="mt-0.5 !text-xs" />}
         {action && <div className="mt-2">{action}</div>}
       </div>
     </li>

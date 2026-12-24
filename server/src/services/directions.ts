@@ -138,9 +138,12 @@ function stepsOf(it: MotisItinerary): Step[] {
       } else out.push({ kind: 'walk', meters, min: minutes(l.duration) })
       continue
     }
-    const long = clean(l.routeLongName).replace(/^-$/, '')
-    const short = clean(l.routeShortName) || clean(l.displayName)
-    const line = long || short || l.mode
+    // A bare long number ("4702291") is a timetable's internal trip id, not something on the train.
+    const idLike = (x: string) => /^\d{5,}$/.test(x)
+    const named = (x: string) => (idLike(x) ? '' : x)
+    const long = named(clean(l.routeLongName).replace(/^-$/, ''))
+    const short = named(clean(l.routeShortName)) || named(clean(l.displayName))
+    const line = long || short || named(clean(l.agencyName)) || l.mode
     // Some timetables file metro lines as "rail": the line's own name says otherwise.
     const metro = /metro|subway|u-bahn|underground|メトロ|地下鉄|地铁|捷運|지하철/i.test(`${long} ${clean(l.displayName)}`)
     let mode: RideMode = RIDE[l.mode] ?? 'other'

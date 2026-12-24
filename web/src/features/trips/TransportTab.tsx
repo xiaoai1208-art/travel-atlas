@@ -14,6 +14,8 @@ import { patchActivity } from './queries'
 import { useActivityLocalizer } from './useLocalized'
 import type { Activity, TransportMode, TripDetail } from './types'
 import { countryParam } from './countries'
+import { plannedTravel } from './plannedTravel'
+import type { PlannedTravel } from './plannedTravel'
 
 type RouteMode = 'walk' | 'transit' | 'drive' | 'bicycle'
 type RouteResponse =
@@ -46,21 +48,29 @@ function minutes(s: number, t: ReturnType<typeof useI18n>['t']) {
   return m < 60 ? t('transport.min', { n: m }) : t('transport.hm', { h: Math.floor(m / 60), m: m % 60 })
 }
 
-function RouteResult({ from, to, mode }: { from: [number, number]; to: [number, number]; mode: RouteMode }) {
+function RouteResult({ from, to, mode, planned }: { from: [number, number]; to: [number, number]; mode: RouteMode; planned: PlannedTravel | null }) {
   const { t, lang } = useI18n()
   const q = useRoute(from, to, mode)
   if (q.isPending) return <LoaderCircle className="size-3.5 animate-spin text-muted" aria-label={t('transport.loading')} />
-  if (q.isError) return <span className="text-[11px] text-danger">{q.error.message}</span>
-  if (!q.data.configured) return <span className="text-[11px] text-muted">{t('transport.needsKey')}</span>
+  if (q.isError) return <span className="text-xs text-danger">{q.error.message}</span>
+  if (!q.data.configured) return <span className="text-xs text-muted">{t('transport.needsKey')}</span>
   const r = q.data.route
-  if ('unavailable' in r) return <span className="text-[11px] text-muted">{t(mode === 'transit' ? 'transport.noTransit' : 'transport.noRoute')}</span>
+  // No timetable here, but the plan estimated metro / bus: say the same as the itinerary and the handbook.
+  if ('unavailable' in r && mode === 'transit' && planned?.mode === 'transit')
+    return (
+      <span className="text-sm font-bold text-ink">
+        {t('transport.min', { n: planned.min })}
+        <span className="block text-xs font-normal text-muted">{t('transport.transitEstimated')}</span>
+      </span>
+    )
+  if ('unavailable' in r) return <span className="text-xs text-muted">{t(mode === 'transit' ? 'transport.noTransit' : 'transport.noRoute')}</span>
   return (
     <span className="text-sm font-bold text-ink">
       {minutes(r.timeS, t)}
-      {r.distanceM !== null && <span className="text-[11px] font-normal text-ink-soft"> · {formatNumber(r.distanceM / 1000, lang, 1)} km</span>}
-      {r.via && <span className="block text-[11px] font-normal text-ink-soft">{t('transport.via', { lines: r.via })}</span>}
+      {r.distanceM !== null && <span className="text-xs font-normal text-ink-soft"> · {formatNumber(r.distanceM / 1000, lang, 1)} km</span>}
+      {r.via && <span className="block text-xs font-normal text-ink-soft">{t('transport.via', { lines: r.via })}</span>}
       {r.source === 'transitous' && (
-        <span className="block text-[10px] font-normal text-muted">
+        <span className="block text-xs font-normal text-muted">
           {t('transport.transitous')}{' '}
           <a href="https://transitous.org/sources/" target="_blank" rel="noreferrer" className="underline hover:text-ink-soft">
             {t('transport.transitousSources')}
@@ -78,7 +88,8 @@ function Leg({ trip, from, to }: { trip: TripDetail; from: Activity; to: Activit
   const loc = useActivityLocalizer(trip.days, countryParam(trip))
   const straight = haversineKm(from.latlng!, to.latlng!)
   const suggested: RouteMode = straight <= 1.5 ? 'walk' : 'drive'
-  const [mode, setMode] = useState<RouteMode>((to.transportMode && fromSaved[to.transportMode]) || suggested)
+  const planned = plannedTravel(to.info)
+  const [mode, setMode] = useState<RouteMode>((to.transportMode && fromSaved[to.transportMode]) || (planned ? fromSaved[planned.mode] : undefined) || suggested)
   const choose = (m: (typeof MODES)[number]) => {
     setMode(m.mode)
     // The choice is saved on the arriving activity, so the itinerary shows it too.
@@ -90,7 +101,7 @@ function Leg({ trip, from, to }: { trip: TripDetail; from: Activity; to: Activit
         <span className="min-w-0 truncate font-medium text-ink">{loc.placeName(from) ?? loc.title(from)}</span>
         <span aria-hidden>→</span>
         <span className="min-w-0 truncate font-medium text-ink">{loc.placeName(to) ?? loc.title(to)}</span>
-        <span className="text-[11px] text-muted">{t('transport.straight', { km: formatNumber(straight, lang, 1) })}</span>
+        <span className="text-xs text-muted">{t('transport.straight', { km: formatNumber(straight, lang, 1) })}</span>
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
         {MODES.map((m) => (
@@ -100,7 +111,7 @@ function Leg({ trip, from, to }: { trip: TripDetail; from: Activity; to: Activit
             onClick={() => choose(m)}
             aria-pressed={mode === m.mode}
             className={cn(
-              'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold',
+              'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold',
               mode === m.mode ? 'bg-sage-500 text-white' : 'bg-sage-100 text-forest-700 hover:bg-sage-200',
             )}
           >
@@ -108,14 +119,14 @@ function Leg({ trip, from, to }: { trip: TripDetail; from: Activity; to: Activit
           </button>
         ))}
         <span className="ml-1">
-          <RouteResult from={from.latlng!} to={to.latlng!} mode={mode} />
+          <RouteResult from={from.latlng!} to={to.latlng!} mode={mode} planned={planned} />
         </span>
       </div>
       <a
         href={`https://www.google.com/maps/dir/?api=1&origin=${from.latlng![0]},${from.latlng![1]}&destination=${to.latlng![0]},${to.latlng![1]}&travelmode=${GMAPS_MODE[mode]}`}
         target="_blank"
         rel="noreferrer"
-        className="mt-1.5 inline-flex items-center gap-0.5 text-[11px] text-ink-soft underline hover:text-ink"
+        className="mt-1.5 inline-flex items-center gap-0.5 text-xs text-ink-soft underline hover:text-ink"
       >
         {t('transport.openMaps')} <ExternalLink className="size-3" />
       </a>
@@ -155,11 +166,11 @@ export function TransportTab({ trip }: { trip: TripDetail }) {
                 <Leg key={`${l.from.id}-${l.to.id}`} trip={trip} from={l.from} to={l.to} />
               ))}
             </ol>
-            {missing > 0 && <p className="mt-2 text-[11px] text-muted">{t('transport.missing', { n: missing })}</p>}
+            {missing > 0 && <p className="mt-2 text-xs text-muted">{t('transport.missing', { n: missing })}</p>}
           </Card>
         ),
       )}
-      <p className="text-[11px] text-muted">{t('transport.source')}</p>
+      <p className="text-xs text-muted">{t('transport.source')}</p>
     </div>
   )
 }

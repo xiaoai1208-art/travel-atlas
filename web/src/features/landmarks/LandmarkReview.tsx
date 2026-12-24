@@ -118,7 +118,7 @@ export function LandmarkReview() {
             <StatTile label={t('landmark.status.none')} value={c.none} />
             <StatTile label={t('landmark.status.pending')} value={pending} />
           </div>
-          <p className="mt-2 flex items-center gap-1.5 text-[11px] text-muted">
+          <p className="mt-2 flex items-center gap-1.5 text-xs text-muted">
             {job.running ? (
               <>
                 <LoaderCircle className="size-3 animate-spin" aria-hidden />
@@ -173,7 +173,7 @@ export function LandmarkReview() {
                 <div className="flex items-center gap-1.5 text-sm font-medium text-ink">
                   <Flag code={r.code} className="!h-3 !w-4" />
                   {lang === 'zh' ? r.nameZh : r.nameEn}
-                  <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-bold', statusStyle[r.status])}>
+                  <span className={cn('rounded-full px-2 py-0.5 text-xs font-bold', statusStyle[r.status])}>
                     {r.status === 'curated' && <BadgeCheck className="mr-0.5 inline size-3" aria-hidden />}
                     {t(statusLabel[r.status])}
                   </span>

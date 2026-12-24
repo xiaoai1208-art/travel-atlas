@@ -38,10 +38,10 @@ export function TripCard({ trip, landmark }: { trip: TripSummary; landmark: Land
       )}
       <div className="p-4">
         <div className="flex items-center justify-between gap-2">
-          <span className={phase === 'ongoing' ? 'rounded-full bg-sage-500 px-2.5 py-0.5 text-[11px] font-bold text-white' : 'rounded-full bg-sage-100 px-2.5 py-0.5 text-[11px] font-bold text-forest-700'}>
+          <span className={phase === 'ongoing' ? 'rounded-full bg-sage-500 px-2.5 py-0.5 text-xs font-bold text-white' : 'rounded-full bg-sage-100 px-2.5 py-0.5 text-xs font-bold text-forest-700'}>
             {t(phaseLabel[phase])} · {t(cd.key, { n: cd.n, total: cd.total ?? 0 })}
           </span>
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-sage-100 px-2.5 py-0.5 text-[11px] font-bold text-forest-700">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-sage-100 px-2.5 py-0.5 text-xs font-bold text-forest-700">
             <CalendarDays className="size-3" aria-hidden />
             {t('trip.days', { n: trip.dayCount })}
           </span>

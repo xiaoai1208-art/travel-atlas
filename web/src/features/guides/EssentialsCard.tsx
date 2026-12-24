@@ -16,9 +16,9 @@ function Row({ icon, label, children, hint }: { icon: ReactNode; label: string; 
         {icon}
       </span>
       <div className="min-w-0">
-        <div className="text-[11px] font-bold text-ink-soft">{label}</div>
+        <div className="text-xs font-bold text-ink-soft">{label}</div>
         <div className="mt-0.5 text-[15px] font-bold text-ink">{children}</div>
-        {hint && <div className="mt-0.5 text-[11px] text-ink-soft">{hint}</div>}
+        {hint && <div className="mt-0.5 text-xs text-ink-soft">{hint}</div>}
       </div>
     </div>
   )
@@ -55,8 +55,8 @@ export function EssentialsCard({ country, timeZone, compact = false }: { country
     ? e.emergency.map((x) => (
         <span key={x.number} className="mr-3 inline-block">
           <span className="text-lg text-forest-700">{x.number}</span>
-          {x.uses.length > 0 && <span className="ml-1 text-[11px] font-medium text-ink-soft">{x.uses.map((u) => pick(u, lang)).join(' / ')}</span>}
-          {x.addedFrom && <span className="ml-1 text-[10px] opacity-75">{t('guide.addedFrom', { source: x.addedFrom.name })}</span>}
+          {x.uses.length > 0 && <span className="ml-1 text-xs font-medium text-ink-soft">{x.uses.map((u) => pick(u, lang)).join(' / ')}</span>}
+          {x.addedFrom && <span className="ml-1 text-xs opacity-75">{t('guide.addedFrom', { source: x.addedFrom.name })}</span>}
         </span>
       ))
     : na
@@ -96,7 +96,7 @@ export function EssentialsCard({ country, timeZone, compact = false }: { country
           {clock ? clock.time : <span className="font-medium text-muted">{timeZone === undefined ? t('guide.loading') : t('guide.notRecorded')}</span>}
         </Row>
       </div>
-      <p className="mt-3 text-[11px] text-muted">
+      <p className="mt-3 text-xs text-muted">
         {t('guide.essentialsSource')}{' '}
         {e && (
           <a href={e.source.url} target="_blank" rel="noreferrer" className="underline hover:text-ink-soft">

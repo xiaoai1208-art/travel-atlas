@@ -11,7 +11,8 @@ const base =
   'inline-flex items-center justify-center gap-1.5 rounded-full font-bold whitespace-nowrap transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-55'
 
 const variants: Record<ButtonVariant, string> = {
-  primary: 'bg-sage-500 text-white shadow-button hover:bg-sage-600',
+  // The footer's deep green: white text reads clearly on it (7.6:1; the light sage was 3:1).
+  primary: 'btn-primary bg-forest-700 text-white shadow-button hover:bg-forest-800',
   secondary: 'border border-line bg-surface text-ink hover:border-sage-200 hover:bg-sage-50',
   ghost: 'text-ink hover:bg-sage-100',
   danger: 'border border-line bg-surface text-danger hover:border-danger/40 hover:bg-danger/5',

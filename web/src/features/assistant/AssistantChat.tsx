@@ -14,6 +14,7 @@ import type { Card, ChatMessage, Conversation } from './types'
 import { CheckCard, PlacesCard } from './TripCheckCards'
 import { FestiveBox, FestiveInput } from './FestiveDecor'
 import { PlanningProgress, useProgress, useSeconds } from './PlanningProgress'
+import { snowmanCue } from './SnowPlay'
 
 const STORE_KEY = 'travel-atlas.assistant.conversation'
 
@@ -69,17 +70,17 @@ function CitiesCard({ card, onPick, disabled }: { card: Extract<Card, { type: 'c
               {c.reason && <Sparkles className="size-3.5 text-sage-500" aria-label={t('assistant.recommended')} />}
             </div>
             {c.climate && (
-              <div className="mt-1 flex items-center gap-1 text-[11px] text-ink-soft">
+              <div className="mt-1 flex items-center gap-1 text-xs text-ink-soft">
                 <Thermometer className="size-3" aria-hidden />
                 {t('assistant.climate', { max: Math.round(c.climate.avgMaxC), min: Math.round(c.climate.avgMinC), wet: Math.round(c.climate.wetDayShare * 100), years: c.climate.years.join('/') })}
               </div>
             )}
-            {c.population !== null && <div className="text-[11px] text-muted">{t('assistant.population', { n: formatCompact(c.population, lang) })}</div>}
+            {c.population !== null && <div className="text-xs text-muted">{t('assistant.population', { n: formatCompact(c.population, lang) })}</div>}
             {c.reason && <p className="mt-1 text-xs text-ink">{c.reason}</p>}
           </button>
         ))}
       </div>
-      <p className="text-[11px] text-muted">{t('assistant.citiesSource')}</p>
+      <p className="text-xs text-muted">{t('assistant.citiesSource')}</p>
     </div>
   )
 }
@@ -100,7 +101,7 @@ function PlanCard({ card }: { card: Extract<Card, { type: 'plan' }> }) {
             </span>
             {d.rainy && <CloudRain className="ml-1 inline size-3.5 text-sky-700" aria-label={t('planner.plan.rainyDay')} />}
             {d.transfer && (
-              <div className="text-[11px] font-bold text-forest-700">
+              <div className="text-xs font-bold text-forest-700">
                 {d.transfer.mode === 'flight'
                   ? t(d.transfer.rail ? 'assistant.transferFlightRail' : 'assistant.transferFlight', { from: d.transfer.from, to: d.transfer.to, km: d.transfer.km })
                   : t('assistant.transferDrive', { from: d.transfer.from, to: d.transfer.to, h: Math.round(d.transfer.minutes / 6) / 10 })}
@@ -120,11 +121,11 @@ function PlanCard({ card }: { card: Extract<Card, { type: 'plan' }> }) {
                         ? t('assistant.holidayDay')
                         : t('assistant.emptyDay')}
             </div>
-            {d.meals.length > 0 && <div className="text-[11px] text-muted">{t('assistant.meals', { names: d.meals.join(lang === 'zh' ? '、' : ', ') })}</div>}
-            {d.extras && d.extras.length > 0 && <div className="text-[11px] font-bold text-forest-700">{t('assistant.extras', { names: d.extras.join(lang === 'zh' ? '、' : ', ') })}</div>}
-            {d.aurora && <div className="text-[11px] text-forest-700">{t('assistant.auroraEvening')}</div>}
+            {d.meals.length > 0 && <div className="text-xs text-muted">{t('assistant.meals', { names: d.meals.join(lang === 'zh' ? '、' : ', ') })}</div>}
+            {d.extras && d.extras.length > 0 && <div className="text-xs font-bold text-forest-700">{t('assistant.extras', { names: d.extras.join(lang === 'zh' ? '、' : ', ') })}</div>}
+            {d.aurora && <div className="text-xs text-forest-700">{t('assistant.auroraEvening')}</div>}
             {d.daylight && (
-              <div className="text-[11px] text-muted">
+              <div className="text-xs text-muted">
                 {d.daylight === 'polar_night' ? t('planner.plan.polarNight') : d.daylight === 'midnight_sun' ? t('planner.plan.midnightSun') : t('assistant.daylight', { h: d.daylight.hours })}
               </div>
             )}
@@ -132,10 +133,10 @@ function PlanCard({ card }: { card: Extract<Card, { type: 'plan' }> }) {
         ))}
       </ol>
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Link to={`/planner/${card.planId}`} className="inline-flex h-9 items-center rounded-full bg-sage-500 px-4 text-[13px] font-bold text-white shadow-button hover:bg-sage-600">
+        <Link to={`/planner/${card.planId}`} className="inline-flex h-9 items-center rounded-full bg-sage-500 px-4 text-sm font-bold text-white shadow-button hover:bg-sage-600">
           {t('assistant.openPlan')}
         </Link>
-        <span className="text-[11px] text-muted">{t('assistant.tweakHint')}</span>
+        <span className="text-xs text-muted">{t('assistant.tweakHint')}</span>
       </div>
     </div>
   )
@@ -159,7 +160,7 @@ function Message({ m, onPick, busy }: { m: ChatMessage; onPick: (name: string) =
       >
         <Text text={m.text} />
         {m.detail && (
-          <details className="mt-2 text-[11px] text-muted">
+          <details className="mt-2 text-xs text-muted">
             <summary className="cursor-pointer">{t('assistant.details')}</summary>
             <p className="mt-1 break-words font-mono">{m.detail}</p>
           </details>
@@ -194,7 +195,13 @@ export function AssistantChat({ model, provider }: { model: string; provider: st
   const send = useSendMessage()
   const del = useDeleteConversation()
   const end = useRef<HTMLDivElement>(null)
-  const busy = create.isPending || send.isPending
+  // Still answering a message sent before leaving the page: shown as thinking, the box waits.
+  const serverBusy = !!conv.data?.busy && !send.isPending
+  const busy = create.isPending || send.isPending || serverBusy
+  const stored = conv.data?.messages ?? []
+  const lastStored = stored[stored.length - 1]
+  // The message is saved on the server at once, so the copy kept here is not shown twice.
+  const pendingShown = pending && !(lastStored?.role === 'user' && lastStored.text === pending) ? pending : null
 
   // A remembered conversation that no longer exists (deleted, restored backup) is forgotten.
   useEffect(() => {
@@ -204,8 +211,11 @@ export function AssistantChat({ model, provider }: { model: string; provider: st
     }
   }, [conv.isError])
 
+  // Only the chat list scrolls to its newest message — never the page (opening the planner used to jump to
+  // the bottom of the page).
   useEffect(() => {
-    end.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    const list = end.current?.parentElement
+    if (list) list.scrollTo({ top: list.scrollHeight, behavior: 'smooth' })
   }, [conv.data?.messages.length, pending])
 
   function choose(id: string | null) {
@@ -218,6 +228,7 @@ export function AssistantChat({ model, provider }: { model: string; provider: st
     if (!msg || busy) return
     setPending(msg)
     setText('')
+    snowmanCue('sent')
     try {
       let id = activeId
       if (!id) {
@@ -226,12 +237,14 @@ export function AssistantChat({ model, provider }: { model: string; provider: st
         choose(id)
       }
       await send.mutateAsync({ id, text: msg, lang })
+      snowmanCue('replied')
     } catch {
       setText(msg)
       // The server may still have finished (or be finishing): look at the conversation again.
       void conv.refetch()
     } finally {
       setPending(null)
+      snowmanCue('done')
     }
   }
 
@@ -273,18 +286,15 @@ export function AssistantChat({ model, provider }: { model: string; provider: st
         {messages.map((m) => (
           <Message key={m.id} m={m} busy={busy} onPick={(name) => void submit(t('assistant.pickCity', { name }))} />
         ))}
-        {pending && (
-          <>
-            <Message m={{ id: 'pending', role: 'user', text: pending, createdAt: '' }} busy onPick={() => {}} />
-            <Thinking conversationId={send.variables?.id ?? activeId} />
-          </>
-        )}
+        {pendingShown && <Message m={{ id: 'pending', role: 'user', text: pendingShown, createdAt: '' }} busy onPick={() => {}} />}
+        {(pending || serverBusy) && <Thinking conversationId={send.variables?.id ?? activeId} />}
         {!pending && send.error && (
           <p className="ml-9 rounded-lg bg-amber-50 px-3 py-2 text-xs text-warning" role="alert">
             {send.error instanceof ApiError && send.error.code === 'timeout' ? t('assistant.timeout') : t('assistant.sendFailed', { message: send.error.message })}
           </p>
         )}
-        <div ref={end} />
+        {/* Room for the snow on the box (Christmas): the last line stays readable above the pile. */}
+        <div ref={end} aria-hidden style={{ height: 'var(--snow-depth, 0px)' }} />
       </div>
 
       <FestiveInput>
@@ -319,12 +329,12 @@ export function AssistantChat({ model, provider }: { model: string; provider: st
       </FestiveInput>
       <div className="mt-2 flex flex-wrap gap-1.5">
         {[t('assistant.example1'), t('assistant.example2'), t('assistant.example3')].map((ex) => (
-          <button key={ex} type="button" disabled={busy} onClick={() => setText(ex)} className="rounded-full border border-line px-3 py-1 text-[11px] text-ink-soft hover:border-sage-300 hover:text-ink">
+          <button key={ex} type="button" disabled={busy} onClick={() => setText(ex)} className="max-w-full rounded-2xl border border-line px-3 py-1 text-left text-xs whitespace-normal text-ink-soft hover:border-sage-300 hover:text-ink">
             {ex}
           </button>
         ))}
       </div>
-      <p className="mt-3 text-[11px] leading-relaxed text-muted">{t('assistant.disclaimer')}</p>
+      <p className="mt-3 text-xs leading-relaxed text-muted">{t('assistant.disclaimer')}</p>
 
       <ConfirmDialog
         open={confirmDelete}

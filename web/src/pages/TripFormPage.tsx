@@ -11,6 +11,8 @@ import { PageHeader } from '../components/ui/PageHeader'
 import { ErrorState, LoadingState } from '../components/ui/States'
 import { useCountries, useCountryMedia } from '../features/explore/queries'
 import { useCreateTrip, useTrip, useUpdateTrip } from '../features/trips/queries'
+import { cn } from '../lib/cn'
+import { focusFirstError } from '../lib/focusError'
 import { celebrateFirstTrip } from '../lib/celebrate'
 import type { TripDetail, TripInput } from '../features/trips/types'
 import { useI18n } from '../i18n/I18nProvider'
@@ -58,6 +60,8 @@ function TripForm({ initial }: { initial?: TripDetail }) {
   const create = useCreateTrip()
   const update = useUpdateTrip(initial?.id ?? '')
   const [submitted, setSubmitted] = useState(false)
+  // Shortening a trip with plans on the removed days: asked once, right above the save button.
+  const [askedShorten, setAskedShorten] = useState<string | null>(null)
   const [draft, setDraft] = useState<Draft>(() => ({
     name: initial?.name ?? '',
     countryCode: initial?.countryCode ?? '',
@@ -85,6 +89,13 @@ function TripForm({ initial }: { initial?: TripDetail }) {
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]))
   }, [list, lang])
 
+  // Days that a shorter trip would drop, and how many plans are on them.
+  const newDays = draft.startDate && draft.endDate && draft.endDate >= draft.startDate ? tripLength(draft.startDate, draft.endDate) : null
+  const dropped = initial && newDays !== null && newDays >= 1 ? initial.days.slice(newDays) : []
+  const droppedCount = dropped.reduce((s, d) => s + d.activities.length, 0)
+  const shorten = droppedCount > 0 && newDays !== null ? { from: newDays + 1, to: initial!.days.length, count: droppedCount } : null
+  const shortenKey = shorten ? `${draft.startDate}|${draft.endDate}` : null
+
   const country = list.find((c) => c.code === draft.countryCode)
   const autoDestination = [country ? (lang === 'zh' ? country.name.zh : country.name.en) : '', draft.cityName.trim()].filter(Boolean).join(lang === 'zh' ? '' : ', ')
   const destination = draft.destinationTouched ? draft.destinationName : autoDestination
@@ -95,7 +106,14 @@ function TripForm({ initial }: { initial?: TripDetail }) {
   function onSubmit(e: FormEvent) {
     e.preventDefault()
     setSubmitted(true)
-    if (Object.keys(errors).length) return
+    if (Object.keys(errors).length) {
+      focusFirstError(e.currentTarget as HTMLElement)
+      return
+    }
+    if (shorten && askedShorten !== shortenKey) {
+      setAskedShorten(shortenKey)
+      return
+    }
     // Use the capital's coordinates only when it is clearly the destination; otherwise leave unknown.
     const capital = draft.countryCode ? media.data?.media[draft.countryCode]?.capital : undefined
     const city = draft.cityName.trim()
@@ -213,7 +231,12 @@ function TripForm({ initial }: { initial?: TripDetail }) {
           </SelectField>
         )}
         <TextAreaField label={t('trip.form.notes')} value={draft.notes} onChange={(e) => set('notes', e.target.value)} wrapperClassName="sm:col-span-2" />
-        {initial && <p className="text-xs text-muted sm:col-span-2">{t('trip.form.dateChangeHint')}</p>}
+        {initial && !shorten && <p className="text-xs text-muted sm:col-span-2">{t('trip.form.dateChangeHint')}</p>}
+        {shorten && (
+          <p className={cn('rounded-lg px-3 py-2 text-xs sm:col-span-2', askedShorten === shortenKey ? 'bg-amber-50 font-bold text-warning' : 'bg-sage-50 text-ink-soft')} role={askedShorten === shortenKey ? 'alert' : undefined}>
+            {t('trip.form.shortenWarn', { days: shorten.from === shorten.to ? String(shorten.from) : `${shorten.from}–${shorten.to}`, n: shorten.count, last: shorten.from - 1 })}
+          </p>
+        )}
         {serverError && (
           <p className="text-sm text-danger sm:col-span-2" role="alert">
             {serverError.message}
@@ -221,7 +244,7 @@ function TripForm({ initial }: { initial?: TripDetail }) {
         )}
         <div className="flex gap-2 sm:col-span-2">
           <Button type="submit" loading={busy} icon={<Save className="size-4" />}>
-            {initial ? t('action.save') : t('trip.form.create')}
+            {initial ? (shorten && askedShorten === shortenKey ? t('trip.form.shortenConfirm') : t('action.save')) : t('trip.form.create')}
           </Button>
           <ButtonLink to={initial ? `/trips/${initial.id}` : '/trips'} variant="secondary">
             {t('action.cancel')}

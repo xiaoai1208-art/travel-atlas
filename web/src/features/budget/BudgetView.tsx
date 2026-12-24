@@ -27,8 +27,8 @@ export function BudgetTiles({ s }: { s: BudgetSummary }) {
       <StatTile label={t('budget.plannedTotal')} value={m(s.plannedTotal)} emphasis />
       <StatTile label={t('budget.actualTotal')} value={m(s.actualTotal)} emphasis />
       <StatTile
-        label={t('budget.remaining')}
-        value={s.remaining === null ? t('trip.noBudget') : <span className={s.remaining < 0 ? 'text-danger' : undefined}>{m(s.remaining)}</span>}
+        label={t(s.remaining !== null && s.remaining < 0 ? 'budget.overBy' : 'budget.remaining')}
+        value={s.remaining === null ? t('trip.noBudget') : <span className={s.remaining < 0 ? 'text-danger' : undefined}>{m(Math.abs(s.remaining))}</span>}
         hint={s.budget !== null ? t('budget.ofBudget', { budget: m(s.budget) }) : t('budget.setBudgetHint')}
         emphasis
       />
@@ -134,7 +134,7 @@ function ByPayer({ s }: { s: BudgetSummary }) {
               </li>
             ))}
           </ul>
-          <p className="mt-1 text-[11px] text-ink-soft">{t('budget.settleHint', { share: m(s.settlement.share), n: s.settlement.people.length + s.settlement.unnamed })}</p>
+          <p className="mt-1 text-xs text-ink-soft">{t('budget.settleHint', { share: m(s.settlement.share), n: s.settlement.people.length + s.settlement.unnamed })}</p>
         </div>
       )}
     </div>
@@ -150,18 +150,18 @@ function ExpenseRow({ e, s, onEdit, onDelete }: { e: Expense; s: BudgetSummary; 
       <span className="mt-1 inline-block size-2.5 shrink-0 rounded-sm" style={{ background: expenseCategoryColor[e.category] }} aria-hidden />
       <div className="min-w-0 flex-1">
         <div className="font-bold text-ink">{e.title}</div>
-        <div className="text-[11px] text-ink-soft">
+        <div className="text-xs text-ink-soft">
           {t(expenseCategoryLabel[e.category])}
           {e.spentOn && ` · ${formatDate(e.spentOn, lang)}`}
           {e.payer && ` · ${t('budget.paidBy', { name: e.payer })}`}
           {e.shared && ` · ${t('budget.shared')}`}
         </div>
-        {e.notes && <div className="mt-0.5 text-[11px] text-muted">{e.notes}</div>}
+        {e.notes && <div className="mt-0.5 text-xs text-muted">{e.notes}</div>}
         {e.converted === 'rate' && e.fx && (
-          <div className="mt-0.5 text-[11px] text-muted">{t('budget.fxUsed', { rate: e.fx.rate, from: e.currency, to: e.fx.target, date: e.fx.date })}</div>
+          <div className="mt-0.5 text-xs text-muted">{t('budget.fxUsed', { rate: e.fx.rate, from: e.currency, to: e.fx.target, date: e.fx.date })}</div>
         )}
         {e.converted === 'missing' && (
-          <div className="mt-0.5 flex items-center gap-1 text-[11px] text-warning">
+          <div className="mt-0.5 flex items-center gap-1 text-xs text-warning">
             <TriangleAlert className="size-3" aria-hidden /> {t('budget.notConverted')}
           </div>
         )}
@@ -175,10 +175,10 @@ function ExpenseRow({ e, s, onEdit, onDelete }: { e: Expense; s: BudgetSummary; 
           <span className="font-normal text-ink-soft">{t('budget.actual')} </span>
           {own(e.actual)}
         </div>
-        {e.currency !== s.currency && e.converted === 'rate' && <div className="text-[11px] text-muted">≈ {trip(e.actualInTrip ?? e.plannedInTrip)}</div>}
+        {e.currency !== s.currency && e.converted === 'rate' && <div className="text-xs text-muted">≈ {trip(e.actualInTrip ?? e.plannedInTrip)}</div>}
       </div>
       {e.fromItinerary ? (
-        <span className="self-center rounded-full bg-sage-100 px-2 py-0.5 text-[10px] font-bold text-forest-700" title={t('budget.fromItineraryHint')}>
+        <span className="self-center rounded-full bg-sage-100 px-2 py-0.5 text-xs font-bold text-forest-700" title={t('budget.fromItineraryHint')}>
           {t('budget.fromItinerary')}
         </span>
       ) : (
@@ -301,12 +301,12 @@ function Converter({ tripCurrency, localCurrency }: { tripCurrency: string; loca
               {formatNumber(res.amount, lang, 2)} {res.from}
             </b>{' '}
             = <b>{formatMoney(res.result, res.to, lang)}</b> <span className="text-ink-soft">({res.to})</span>
-            <span className="ml-2 text-[11px] text-muted">{t('budget.conv.rate', { rate: res.rate.rate, from: res.from, to: res.to, date: res.rate.date })}</span>
+            <span className="ml-2 text-xs text-muted">{t('budget.conv.rate', { rate: res.rate.rate, from: res.from, to: res.to, date: res.rate.date })}</span>
           </span>
         )}
         {err && <span className="text-xs text-danger">{err}</span>}
       </div>
-      <p className="mt-2 text-[11px] text-muted">{t('budget.conv.source')}</p>
+      <p className="mt-2 text-xs text-muted">{t('budget.conv.source')}</p>
     </Card>
   )
 }
@@ -319,14 +319,29 @@ export function missingCategories(s: BudgetSummary): ExpenseCategory[] {
 }
 
 /** "Budget not checked yet": which kinds of cost have no amount, so a budget is not mistaken for a costing. */
+/** Spent more than the budget: said outright, with the amount (not as "-RM 1,310 left"). */
+export function BudgetOver({ s, className }: { s: BudgetSummary; className?: string }) {
+  const { t, lang } = useI18n()
+  if (s.remaining === null || s.remaining >= 0 || s.budget === null) return null
+  const pct = s.budget > 0 ? Math.round((-s.remaining / s.budget) * 100) : null
+  return (
+    <div className={cn('flex items-center gap-2 rounded-xl border border-danger/40 px-4 py-3 text-sm font-bold text-danger', className)} role="status">
+      <TriangleAlert className="size-4 shrink-0" aria-hidden />
+      {t('budget.overTitle', { amount: formatMoney(-s.remaining, s.currency, lang), budget: formatMoney(s.budget, s.currency, lang) })}
+      {pct !== null && <span className="font-normal">{t('budget.overPct', { p: pct })}</span>}
+    </div>
+  )
+}
+
 export function BudgetUnchecked({ s, className }: { s: BudgetSummary; className?: string }) {
   const { t, lang } = useI18n()
   const missing = missingCategories(s)
   if (missing.length === 0) return null
+  const over = s.remaining !== null && s.remaining < 0
   return (
     <div className={cn('rounded-xl bg-amber-50 px-4 py-3 text-xs text-warning', className)}>
       <p className="flex items-center gap-2 font-bold">
-        <TriangleAlert className="size-4 shrink-0" aria-hidden /> {t('budget.uncheckedTitle')}
+        <TriangleAlert className="size-4 shrink-0" aria-hidden /> {t(over ? 'budget.uncheckedOverTitle' : 'budget.uncheckedTitle')}
       </p>
       <p className="mt-1 text-ink-soft">{t('budget.uncheckedBody', { list: missing.map((c) => t(expenseCategoryLabel[c])).join(lang === 'zh' ? '、' : ', ') })}</p>
     </div>
@@ -353,6 +368,7 @@ export function BudgetView({ tripId }: { tripId: string }) {
   return (
     <div className="space-y-5">
       <BudgetTiles s={s} />
+      <BudgetOver s={s} />
       <BudgetUnchecked s={s} />
       {(s.unconverted > 0 || s.stale > 0) && (
         <div className="flex flex-wrap items-center gap-3 rounded-xl bg-amber-50 px-4 py-3 text-xs text-warning">
@@ -372,7 +388,7 @@ export function BudgetView({ tripId }: { tripId: string }) {
           <CardTitle
             icon={<PieChart />}
             actions={
-              <div className="flex rounded-full bg-sage-100 p-0.5 text-[11px] font-bold" role="radiogroup" aria-label={t('budget.donutMeasure')}>
+              <div className="flex rounded-full bg-sage-100 p-0.5 text-xs font-bold" role="radiogroup" aria-label={t('budget.donutMeasure')}>
                 {(['actual', 'planned'] as const).map((k) => (
                   <button
                     key={k}
@@ -395,7 +411,7 @@ export function BudgetView({ tripId }: { tripId: string }) {
         <Card className="p-5">
           <CardTitle icon={<Scale />}>{t('budget.compare')}</CardTitle>
           <PlannedVsActual s={s} />
-          <p className="mt-3 text-[11px] text-muted">{t('budget.forecast', { total: formatMoney(s.forecastTotal, s.currency, lang) })}</p>
+          <p className="mt-3 text-xs text-muted">{t('budget.forecast', { total: formatMoney(s.forecastTotal, s.currency, lang) })}</p>
         </Card>
         <Card className="p-5">
           <CardTitle icon={<CalendarDays />}>{t('budget.byDay')}</CardTitle>

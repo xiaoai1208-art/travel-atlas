@@ -16,15 +16,15 @@
   --color-sage-100: #e5efe7;    /* pills, stat tiles, tinted sections */
   --color-sage-200: #cfdfd3;
   --color-sage-300: #9cb6a4;    /* gradient highlight */
-  --color-sage-500: #7a9c84;    /* primary buttons, active tab */
-  --color-sage-600: #6a8b74;    /* primary hover */
+  --color-sage-500: #5a7c64;    /* active tab, selected chips (white text 4.7:1), icons */
+  --color-sage-600: #4d6c57;    /* hover */
   --color-forest-700: #395b46;  /* footer, money figures */
   --color-forest-800: #2e4a39;
 
   /* Text */
   --color-ink: #1d2b23;         /* headings, body */
   --color-ink-soft: #5c6b61;    /* secondary text */
-  --color-muted: #8f9792;       /* tertiary text */
+  --color-muted: #616c66;       /* tertiary text (4.6:1 or better on every light surface) */
   --color-placeholder: #b0b5b2;
 
   /* Lines */
@@ -33,7 +33,7 @@
 
   /* Status */
   --color-danger: #b4463c;
-  --color-warning: #a26b1f;
+  --color-warning: #8a5a17;
 
   --font-sans: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB", system-ui, sans-serif;
   --font-display: "Manrope", "Noto Sans SC", system-ui, sans-serif;
@@ -56,17 +56,18 @@
     --color-page: #111214;
     --color-nav: #151618;
     --color-surface: #1b1c1f;
-    --color-sage-50: #1e1f22;
-    --color-sage-100: #26282b;
-    --color-sage-200: #36393d;
-    --color-sage-300: #6f7378;
-    --color-sage-500: #5f646a;
-    --color-sage-600: #71767c;
-    --color-forest-700: #d8dadd; /* used for accent text: light on dark */
-    --color-forest-800: #eceef0;
+    /* A little of the sage stays in the dark: tinted chips, green selected buttons, pale-green accents. */
+    --color-sage-50: #1c211e;
+    --color-sage-100: #232b26;
+    --color-sage-200: #324037;
+    --color-sage-300: #6f8a77;
+    --color-sage-500: #4f7a5e;
+    --color-sage-600: #5c8a6b;
+    --color-forest-700: #c3dacb; /* used for accent text: light on dark */
+    --color-forest-800: #e0ece4;
     --color-ink: #e8e9eb;
     --color-ink-soft: #a6aaaf;
-    --color-muted: #7f848a;
+    --color-muted: #8d9298;
     --color-placeholder: #5c6066;
     --color-line: #2a2c30;
     --color-line-strong: #3a3d42;
@@ -76,12 +77,23 @@
     --shadow-button: 0 1px 2px rgb(0 0 0 / 0.4), 0 3px 8px rgb(0 0 0 / 0.3);
     --shadow-pop: 0 12px 32px rgb(0 0 0 / 0.55);
   }
+  /* A pill on a photo: in dark mode its text turns light, so the pill turns dark (not light on light). */
+  html.dark .eyebrow-light {
+    background: rgb(17 18 20 / 0.72);
+  }
   /* Where the dark green was a background (footer, photo frames, chips), it becomes near-black. */
   html.dark .bg-forest-700 {
     background-color: #0c0d0e;
   }
   html.dark .bg-forest-800 {
     background-color: #08090a;
+  }
+  /* Primary buttons stay green in the dark (not near-black, which read as disabled). */
+  html.dark .btn-primary {
+    background-color: #3f6b50;
+  }
+  html.dark .btn-primary:hover:not(:disabled) {
+    background-color: #4a7b5d;
   }
   html.dark .bg-amber-50 {
     background-color: rgb(224 176 106 / 0.12);
@@ -111,18 +123,18 @@
     --color-sage-100: #e5efe7;
     --color-sage-200: #cfdfd3;
     --color-sage-300: #9cb6a4;
-    --color-sage-500: #7a9c84;
-    --color-sage-600: #6a8b74;
+    --color-sage-500: #5a7c64;
+    --color-sage-600: #4d6c57;
     --color-forest-700: #395b46;
     --color-forest-800: #2e4a39;
     --color-ink: #1d2b23;
     --color-ink-soft: #5c6b61;
-    --color-muted: #8f9792;
+    --color-muted: #616c66;
     --color-placeholder: #b0b5b2;
     --color-line: #e8eae9;
     --color-line-strong: #dfe2e0;
     --color-danger: #b4463c;
-    --color-warning: #a26b1f;
+    --color-warning: #8a5a17;
     color: var(--color-ink);
   }
   html.dark .handbook-pages .bg-forest-700 {
@@ -811,7 +823,7 @@ a:hover .logo-hat {
   @bottom-right {
     content: counter(page) ' / ' counter(pages);
     font-size: 8pt;
-    color: #8f9792;
+    color: #616c66;
   }
 }
 
@@ -837,8 +849,16 @@ a:hover .logo-hat {
     overflow: visible;
     break-after: page;
   }
-  .handbook-sheet:last-child {
+  .handbook-sheet:last-child,
+  .handbook-flow {
     break-after: auto;
+  }
+  .handbook-flow {
+    padding-bottom: 8mm;
+  }
+  /* A day just over a page, printed a little smaller to stay on one (see fitPages). */
+  .handbook-day[data-fit] {
+    zoom: var(--fit);
   }
   /* Content pages: exactly the printable width of A4 with 12 mm margins. Without this, Chrome can lay the
      pages out as wide as the edge-to-edge cover and cut off their right side. */

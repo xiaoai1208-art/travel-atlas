@@ -14,7 +14,7 @@ export function SaveIndicator({ status }: { status: SaveStatus }) {
   } as const
   const s = map[status]
   return (
-    <span className={`inline-flex items-center gap-1 text-[11px] font-bold ${s.cls}`} role="status" aria-live="polite">
+    <span className={`inline-flex items-center gap-1 text-xs font-bold ${s.cls}`} role="status" aria-live="polite">
       {s.icon}
       {s.text}
     </span>

@@ -4,6 +4,7 @@ import { WandSparkles } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { TextField } from '../../components/ui/Field'
 import { useI18n } from '../../i18n/I18nProvider'
+import { focusFirstError } from '../../lib/focusError'
 import { todayIso, tripLength } from '../../lib/format'
 import { DestinationPicker } from './DestinationPicker'
 import { emptyDraft, validateDraft } from './draft'
@@ -25,6 +26,7 @@ export function PlannerForm() {
   function onSubmit(e: FormEvent) {
     e.preventDefault()
     setSubmitted(true)
+    if (Object.values(errors).some(Boolean)) focusFirstError(e.currentTarget as HTMLElement)
     gen.generate(draft)
   }
 

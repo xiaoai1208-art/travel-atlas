@@ -105,7 +105,7 @@ function DeleteAccount() {
   return (
     <Card className="border-danger/30 p-5">
       <CardTitle icon={<Trash2 />}>{t('account.delete')}</CardTitle>
-      <p className="mt-2 text-[13px] leading-relaxed text-ink-soft">{t('account.deleteBody')}</p>
+      <p className="mt-2 text-sm leading-relaxed text-ink-soft">{t('account.deleteBody')}</p>
       {!open ? (
         <div className="mt-4">
           <Button variant="danger" size="sm" icon={<Trash2 className="size-3.5" />} onClick={() => setOpen(true)}>

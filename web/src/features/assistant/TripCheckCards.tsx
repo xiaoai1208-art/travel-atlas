@@ -112,7 +112,7 @@ export function CheckCard({ card }: { card: Check }) {
                     <CheckCircle2 className="size-3" aria-hidden /> {b.covers.join(sep)}
                   </span>
                 )}
-                {b.why && <div className="text-[11px] text-muted">{b.why}</div>}
+                {b.why && <div className="text-xs text-muted">{b.why}</div>}
               </li>
             ))}
           </ol>
@@ -145,7 +145,7 @@ export function CheckCard({ card }: { card: Check }) {
               </li>
             ))}
           </ul>
-          <p className="mt-0.5 text-[11px] text-muted">{t('check.routeNote')}</p>
+          <p className="mt-0.5 text-xs text-muted">{t('check.routeNote')}</p>
         </Section>
       )}
       {card.time.length > 0 && (
@@ -189,9 +189,24 @@ export function CheckCard({ card }: { card: Check }) {
           </ul>
         </Section>
       )}
-      <p className="mt-3 text-[11px] leading-relaxed text-muted">{t('check.source')}</p>
+      <p className="mt-3 text-xs leading-relaxed text-muted">
+        {t('check.source')}
+        {inXmasSeason(card) && ` ${t('check.peakXmas')}`}
+      </p>
     </div>
   )
+}
+
+/** The trip touches 20 Dec – 6 Jan (Christmas and New Year high season). Without dates, no claim. */
+function inXmasSeason(card: Check): boolean {
+  const ds = card.bases.flatMap((b) => (b.dates ? [b.dates.start, b.dates.end] : [])).sort()
+  if (!ds.length) return false
+  const from = ds[0]!
+  const to = ds[ds.length - 1]!
+  for (let y = Number(from.slice(0, 4)) - 1; y <= Number(to.slice(0, 4)); y++) {
+    if (from <= `${y + 1}-01-06` && to >= `${y}-12-20`) return true
+  }
+  return false
 }
 
 /** Real places per city on the first turn, with why / when, the months' past weather and rough season events. */
@@ -203,7 +218,7 @@ export function PlacesCard({ card }: { card: Places }) {
         <div key={c.name} className="rounded-xl border border-line bg-surface p-3">
           <div className="text-sm font-bold text-ink">{c.name}</div>
           {c.climate.length > 0 && (
-            <div className="mt-0.5 space-y-0.5 text-[11px] text-ink-soft">
+            <div className="mt-0.5 space-y-0.5 text-xs text-ink-soft">
               {c.climate.map((x) => (
                 <div key={x.month} className="flex items-center gap-1">
                   <Thermometer className="size-3" aria-hidden />
@@ -217,26 +232,26 @@ export function PlacesCard({ card }: { card: Places }) {
               <li key={`${p.id}-${i}`} className="text-xs">
                 <span className="font-bold text-ink">{p.name}</span>
                 {p.when && <span className="ml-1 text-forest-700">· {p.when}</span>}
-                {p.indoor && <span className="ml-1 rounded bg-sky-100 px-1 text-[10px] text-sky-800">{t('places.indoor')}</span>}
+                {p.indoor && <span className="ml-1 rounded bg-sky-100 px-1 text-xs text-sky-800">{t('places.indoor')}</span>}
                 {p.wikidataId && (
                   <a href={`https://www.wikidata.org/wiki/${p.wikidataId}`} target="_blank" rel="noreferrer" className="ml-1 inline-flex align-middle text-muted hover:text-ink" aria-label={t('places.source')}>
                     <ExternalLink className="size-3" />
                   </a>
                 )}
                 {p.why && <div className="text-ink-soft">{p.why}</div>}
-                {p.near && p.near.length > 0 && <div className="text-[11px] text-muted">{t('places.near', { names: p.near.join(lang === 'zh' ? '、' : ', ') })}</div>}
+                {p.near && p.near.length > 0 && <div className="text-xs text-muted">{t('places.near', { names: p.near.join(lang === 'zh' ? '、' : ', ') })}</div>}
               </li>
             ))}
           </ol>
           {c.events.length > 0 && (
-            <div className="mt-2 border-t border-line pt-2 text-[11px] text-ink-soft">
+            <div className="mt-2 border-t border-line pt-2 text-xs text-ink-soft">
               <span className="font-bold">{t('places.events')}</span>{' '}
               {c.events.map((e) => `${e.name}${e.when ? (lang === 'zh' ? `（${e.when}）` : ` (${e.when})`) : ''}`).join(lang === 'zh' ? '；' : '; ')}
             </div>
           )}
         </div>
       ))}
-      <p className="text-[11px] leading-relaxed text-muted">{t('places.sourceNote')}</p>
+      <p className="text-xs leading-relaxed text-muted">{t('places.sourceNote')}</p>
     </div>
   )
 }

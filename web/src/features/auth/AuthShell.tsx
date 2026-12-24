@@ -15,7 +15,7 @@ export function AuthShell({ title, subtitle, children, footer }: { title: string
           {subtitle && <div className="mt-2 text-sm leading-relaxed text-ink-soft">{subtitle}</div>}
           <div className="mt-6">{children}</div>
         </Card>
-        {footer && <div className="mt-5 text-center text-[13px] text-ink-soft">{footer}</div>}
+        {footer && <div className="mt-5 text-center text-sm text-ink-soft">{footer}</div>}
       </Container>
     </div>
   )
@@ -30,7 +30,7 @@ export function Notice({ tone = 'info', children }: { tone?: 'info' | 'error' | 
         ? 'border-sage-200 bg-sage-50 text-forest-700'
         : 'border-line bg-sage-50 text-ink-soft'
   return (
-    <div role={tone === 'error' ? 'alert' : 'status'} className={`rounded-xl border px-3.5 py-2.5 text-[13px] leading-relaxed ${cls}`}>
+    <div role={tone === 'error' ? 'alert' : 'status'} className={`rounded-xl border px-3.5 py-2.5 text-sm leading-relaxed ${cls}`}>
       {children}
     </div>
   )

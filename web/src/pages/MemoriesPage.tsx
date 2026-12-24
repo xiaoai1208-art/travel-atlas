@@ -77,6 +77,7 @@ export function MemoriesPage() {
 
           <Card className="p-5">
             <CardTitle icon={<Plus />}>{t('memories.addTitle')}</CardTitle>
+            <p className="-mt-2 mb-3 text-xs text-muted">{t('memories.private')}</p>
             <MemoryForm key={tripId ?? 'x'} tripId={tripId === NONE ? null : tripId} />
           </Card>
 

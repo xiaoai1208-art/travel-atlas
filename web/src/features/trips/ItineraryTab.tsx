@@ -6,8 +6,8 @@ import { Button, IconButton } from '../../components/ui/Button'
 import { Card, CardTitle } from '../../components/ui/Card'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { SelectField, TextAreaField } from '../../components/ui/Field'
-import { ProvenanceBadge } from '../../components/ui/ProvenanceBadge'
 import { useAutosave } from '../../hooks/useAutosave'
+import { DayJump, useDayInView } from '../../components/ui/DayJump'
 import { useI18n } from '../../i18n/I18nProvider'
 import { cn } from '../../lib/cn'
 import { formatDate, formatMoney } from '../../lib/format'
@@ -68,6 +68,9 @@ function ActivityRow({ trip, day, activity, index }: { trip: TripDetail; day: Tr
         <div className="w-12 shrink-0 pt-0.5 text-sm font-bold text-ink">{activity.startTime ?? <span className="text-muted">--:--</span>}</div>
         <div className="min-w-0 flex-1">
           <div className="font-bold text-ink">{loc.title(activity)}</div>
+          {activity.movedFrom !== null && activity.movedFrom !== undefined && (
+            <div className="mt-0.5 inline-flex rounded-full bg-amber-50 px-2 py-0.5 text-xs font-bold text-warning">{t('activity.parked', { n: activity.movedFrom + 1 })}</div>
+          )}
           {meta.length > 0 && <div className="mt-0.5 text-xs text-ink-soft">{meta.join(' · ')}</div>}
           {(activity.placeName || activity.address) && (
             <div className="mt-0.5 flex items-start gap-1 text-xs text-ink-soft">
@@ -76,32 +79,20 @@ function ActivityRow({ trip, day, activity, index }: { trip: TripDetail; day: Tr
             </div>
           )}
           {activity.description && <p className="mt-1 text-xs whitespace-pre-line text-ink-soft">{activity.description}</p>}
-          {activity.info && <p className="mt-1 text-xs whitespace-pre-line text-muted">{loc.notes(activity.info)}</p>}
+          {activity.info && <p className="mt-1 text-xs whitespace-pre-line text-muted">{loc.info(activity)}</p>}
           {activity.notes && <p className="mt-1 text-xs whitespace-pre-line text-ink">{loc.notes(activity.notes)}</p>}
-          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            {activity.sourceProvider === 'planner' ? (
-              <ProvenanceBadge kind="planner" />
-            ) : activity.sourceProvider ? (
-              activity.sourceUrl ? (
-                <a
-                  href={activity.sourceUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 rounded-full bg-sage-100 px-2 py-0.5 text-[10px] font-bold text-forest-700 hover:bg-sage-200"
-                  title={t('activity.sourceTitle')}
-                >
-                  {t('activity.sourceFrom', { source: sourceName(activity.sourceProvider) })} <ExternalLink className="size-3" aria-hidden />
-                </a>
-              ) : (
-                <span className="inline-flex items-center rounded-full bg-sage-100 px-2 py-0.5 text-[10px] font-bold text-forest-700">
-                  {t('activity.sourceFrom', { source: sourceName(activity.sourceProvider) })}
-                </span>
-              )
-            ) : (
-              <ProvenanceBadge kind="user" />
-            )}
-            {activity.durationMin !== null && activity.durationProvenance === 'estimated' && <ProvenanceBadge kind="estimated" />}
-          </div>
+          {/* Where it came from: a quiet link when there is a page; "estimated" etc. are said once above the days. */}
+          {activity.sourceProvider && activity.sourceProvider !== 'planner' && activity.sourceUrl && (
+            <a
+              href={activity.sourceUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-1 inline-flex items-center gap-1 text-xs text-ink-soft underline-offset-2 hover:text-ink hover:underline"
+              title={t('activity.sourceTitle')}
+            >
+              {t('activity.sourceFrom', { source: sourceName(activity.sourceProvider) })} <ExternalLink className="size-3" aria-hidden />
+            </a>
+          )}
         </div>
         <div className="flex w-full shrink-0 flex-wrap items-start justify-end gap-1.5 sm:w-auto">
           <IconButton label={t('activity.up')} disabled={index === 0 || move.isPending} onClick={() => move.mutate({ activityId: activity.id, dayId: day.id, index: index - 1 })}>
@@ -162,7 +153,7 @@ function DayNotes({ tripId, day }: { tripId: string; day: TripDay }) {
   return (
     <div className="mt-2">
       <div className="mb-1 flex items-center justify-between">
-        <label htmlFor={`daynotes-${day.id}`} className="text-[11px] font-bold text-ink-soft">
+        <label htmlFor={`daynotes-${day.id}`} className="text-xs font-bold text-ink-soft">
           {t('trip.dayNotes')}
         </label>
         <SaveIndicator status={status} />
@@ -266,7 +257,7 @@ function DayTiming({ trip, day, daylight }: { trip: TripDetail; day: TripDay; da
           {t('trip.timing.sortByTime')}
         </Button>
       )}
-      {fixable && <p className="mt-1 text-[11px] text-ink-soft">{issues.outOfOrder ? t('trip.timing.chooseFix') : t('trip.timing.retimeHint')}</p>}
+      {fixable && <p className="mt-1 text-xs text-ink-soft">{issues.outOfOrder ? t('trip.timing.chooseFix') : t('trip.timing.retimeHint')}</p>}
     </div>
   )
 }
@@ -280,7 +271,7 @@ function DaySection({ trip, day }: { trip: TripDetail; day: TripDay }) {
   const sun = climate.data?.timezone && centre ? sunTimes(day.date, centre, climate.data.timezone) : null
   const daylight = sun && typeof sun === 'object' ? { rise: toMin(sun.rise)!, set: toMin(sun.set)! } : null
   return (
-    <section className="border-l-2 border-sage-300 pl-4" aria-labelledby={`day-${day.id}`}>
+    <section id={`trip-day-${day.dayIndex}`} className="scroll-mt-32 border-l-2 border-sage-300 pl-4" aria-labelledby={`day-${day.id}`}>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h3 id={`day-${day.id}`} className="text-[15px] font-medium text-ink">
           {dayLabel(day, lang, t)}
@@ -363,13 +354,22 @@ function AddActivity({ trip }: { trip: TripDetail }) {
 }
 
 export function ItineraryTab({ trip }: { trip: TripDetail }) {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   const totalActivities = trip.days.reduce((s, d) => s + d.activities.length, 0)
+  const active = useDayInView(trip.days.length, 'trip-day-')
   return (
     <div className="space-y-5">
+      <DayJump
+        prefix="trip-day-"
+        active={active}
+        label={t('planner.plan.dayNav')}
+        labels={trip.days.map((d) => `${t('trip.dayN', { n: d.dayIndex + 1 })} · ${formatDate(d.date, lang, { month: 'numeric', day: 'numeric' })}`)}
+      />
       <Card className="p-5">
         <CardTitle icon={<Clock />}>{t('trip.tab.itinerary')}</CardTitle>
-        <p className={cn('mb-4 text-xs text-ink-soft')}>{t('trip.itineraryHint', { n: totalActivities })}</p>
+        <p className={cn('mb-4 text-xs text-ink-soft')}>
+          {t('trip.itineraryHint', { n: totalActivities })} {t('trip.provenanceOnce')}
+        </p>
         <div className="space-y-6">
           {trip.days.map((d) => (
             <DaySection key={d.id} trip={trip} day={d} />

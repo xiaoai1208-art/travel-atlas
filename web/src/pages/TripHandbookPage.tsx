@@ -9,7 +9,7 @@ import { Flag } from '../components/ui/Flag'
 import { ErrorState, LoadingState } from '../components/ui/States'
 import { expenseCategoryColor, expenseCategoryLabel } from '../features/budget/labels'
 import { useBudget } from '../features/budget/queries'
-import { BudgetUnchecked } from '../features/budget/BudgetView'
+import { BudgetOver, BudgetUnchecked } from '../features/budget/BudgetView'
 import type { BudgetSummary } from '../features/budget/types'
 import { checklistCategoryLabel } from '../features/checklist/ChecklistView'
 import { useChecklist } from '../features/checklist/queries'
@@ -116,6 +116,33 @@ function cleanNotes(notes: string): { hours: string | null; travel: Travel | nul
 
 const sights = (d: TripDay) => d.activities.filter((a) => !isMeal(a) && !isStay(a))
 
+/** A4 with 12 mm margins: the printable area in CSS pixels (96 per inch). */
+const PRINT_W = Math.round((186 / 25.4) * 96)
+const PRINT_H = Math.round((273 / 25.4) * 96)
+
+/**
+ * A day a little over one page (up to 15 %) is printed slightly smaller so it stays on one page instead of
+ * spilling a few lines onto a second; a day much longer keeps its size and runs over. Measured at the
+ * printed width, without the on-screen padding.
+ */
+function fitPages() {
+  for (const el of document.querySelectorAll<HTMLElement>('.handbook-day')) {
+    el.style.removeProperty('--fit')
+    el.removeAttribute('data-fit')
+    const pad = el.firstElementChild as HTMLElement | null
+    const before = { w: el.style.width, p: pad?.style.padding ?? '' }
+    el.style.width = `${PRINT_W}px`
+    if (pad) pad.style.padding = '0'
+    const h = el.scrollHeight
+    el.style.width = before.w
+    if (pad) pad.style.padding = before.p
+    if (h > PRINT_H && h <= PRINT_H * 1.15) {
+      el.style.setProperty('--fit', String(Math.floor((PRINT_H / h) * 100) / 100))
+      el.setAttribute('data-fit', '')
+    }
+  }
+}
+
 /** Small A4 sheet. `bleed` = no inner padding (cover). */
 function Sheet({ children, className, bleed = false }: { children: ReactNode; className?: string; bleed?: boolean }) {
   return (
@@ -156,6 +183,7 @@ function CoverSheet({ trip, cover, stops }: { trip: TripDetail; cover: Cover; st
             alt=""
             onLoad={(e) => setWide(e.currentTarget.naturalWidth / Math.max(1, e.currentTarget.naturalHeight) > 1.6)}
             onError={() => setAt((i) => i + 1)}
+            data-retry="1"
             className={cn('absolute inset-x-0 top-0 w-full object-cover', wide ? 'h-1/2' : 'h-full')}
           />
         ) : (
@@ -235,10 +263,11 @@ function OverviewSheet({ trip, budget }: { trip: TripDetail; budget?: BudgetSumm
           </div>
         ))}
       </div>
+      {budget && trip.budget !== null && <BudgetOver s={budget} className="mt-3" />}
       {budget && trip.budget !== null && <BudgetUnchecked s={budget} className="mt-3" />}
       {all.length > 0 && (
         <div className="mt-6">
-          <StopMap stops={all} h={380} />
+          <StopMap stops={all} h={Math.max(220, 380 - Math.max(0, trip.days.length - 4) * 45)} />
           <p className="mt-1 text-[10px] text-muted">{t('handbook.mapNoteOverview')}</p>
         </div>
       )}
@@ -273,6 +302,7 @@ function Stop({ a, trip, n, leg, legLoading }: { a: Activity; trip: TripDetail; 
   const stay = isStay(a)
   const place = a.placeName && !a.title.includes(a.placeName) ? a.placeName : null
   const { hours, travel, rest } = cleanNotes([a.info, a.notes].filter(Boolean).join('\n'))
+  const unsure = !!leg && (leg.dir.why === 'no_lookup' || leg.dir.why === 'far') && travel?.mode === 'transit'
   const chips = ([
     hours ? { icon: <Clock className="size-3" />, text: t('handbook.hours', { hours: readableHours(hours, lang) }) } : null,
     a.durationMin ? { icon: <Hourglass className="size-3" />, text: `${t('handbook.duration', { n: a.durationMin })}${a.durationProvenance === 'estimated' ? t('handbook.estimated') : ''}` } : null,
@@ -294,14 +324,21 @@ function Stop({ a, trip, n, leg, legLoading }: { a: Activity; trip: TripDetail; 
       </div>
       <div className="flex min-w-0 gap-3">
         <div className="min-w-0 flex-1">
-          {leg ? (
+          {leg && unsure && travel ? (
+            // The plan said metro / bus, and the timetable lookup found nothing to say otherwise: keep the
+            // plan's way rather than telling people to take a taxi (the two pages must agree).
+            <div className="mb-0.5 text-[10px] font-bold text-sage-500">
+              {t('handbook.travelTransit', { n: travel.min })}
+              <span className="font-normal text-muted">{t('handbook.transitUnchecked')}</span>
+            </div>
+          ) : leg ? (
             <LegBlock leg={leg} toLabel={a.placeName ?? a.title} className="mb-1.5" />
           ) : legLoading && n !== 1 && a.latlng ? (
             <div className="mb-0.5 text-[10px] text-muted">{t(gaveUp ? 'leg.notFound' : 'leg.loading')}</div>
           ) : travel ? (
             <div className="mb-0.5 text-[10px] font-bold text-sage-500">{t(travel.mode === 'walk' ? 'handbook.travelWalk' : travel.mode === 'transit' ? 'handbook.travelTransit' : 'handbook.travelDrive', { n: travel.min })}</div>
           ) : (
-            a.transportMode && n !== 1 && <div className="mb-0.5 text-[10px] font-bold text-sage-500">{t('handbook.by', { mode: t(transportLabel[a.transportMode]) })}</div>
+            a.transportMode && n !== 1 && activityKind(a) !== 'transfer' && <div className="mb-0.5 text-[10px] font-bold text-sage-500">{t('handbook.by', { mode: t(transportLabel[a.transportMode]) })}</div>
           )}
           <div className={cn('text-[15px] leading-snug', meal || stay ? 'font-medium text-ink-soft' : 'font-bold text-ink')}>{a.title}</div>
           {(place || a.address) && <div className="mt-0.5 text-[12px] text-ink-soft">{[place, a.address].filter(Boolean).join(' · ')}</div>}
@@ -571,6 +608,41 @@ function HandbookBody() {
     const timer = setTimeout(() => setGaveUp(true), GIVE_UP_MS)
     return () => clearTimeout(timer)
   }, [])
+  const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine)
+  useEffect(() => {
+    const on = () => setOnline(true)
+    const off = () => setOnline(false)
+    window.addEventListener('online', on)
+    window.addEventListener('offline', off)
+    return () => {
+      window.removeEventListener('online', on)
+      window.removeEventListener('offline', off)
+    }
+  }, [])
+  // Printing with Ctrl+P (not the button) also fits the days.
+  useEffect(() => {
+    window.addEventListener('beforeprint', fitPages)
+    return () => window.removeEventListener('beforeprint', fitPages)
+  }, [])
+  // A photo that cannot load (offline, removed from Commons) is left out rather than printed as a broken icon.
+  useEffect(() => {
+    const hide = (e: Event) => {
+      const el = e.target
+      if (el instanceof HTMLImageElement && !el.dataset.retry && el.closest('.handbook-pages')) el.style.display = 'none'
+    }
+    document.addEventListener('error', hide, true)
+    return () => document.removeEventListener('error', hide, true)
+  }, [])
+  // "Save as PDF" names the file after the page title: the trip's name, not the app's.
+  const fileName = trip ? t('handbook.fileName', { name: trip.name }) : null
+  useEffect(() => {
+    if (!fileName) return
+    const before = document.title
+    document.title = fileName.replace(/[\\/:*?"<>|]/g, ' ')
+    return () => {
+      document.title = before
+    }
+  }, [fileName])
 
   if (q.isError && q.error instanceof ApiError && q.error.status === 404) return <NotFoundPage />
   if (q.isPending) return <LoadingState />
@@ -609,7 +681,7 @@ function HandbookBody() {
   // Print only once every page has its data (each country's essentials, weather) and every map / photo has
   // loaded: printing earlier gave "not recorded" everywhere, a missing country page and blank maps.
   const notReady = printing || (!gaveUp && (coverPending || fetching > 0))
-  const stillLoading = gaveUp && fetching > 0
+  const stillLoading = gaveUp && fetching > 0 && online
   const printWhenReady = async () => {
     setPrinting(true)
     try {
@@ -617,10 +689,12 @@ function HandbookBody() {
     } finally {
       setPrinting(false)
     }
+    fitPages()
     window.print()
   }
 
-  const stops = trip.days.reduce((s, d) => s + sights(d).length, 0)
+  // Places to see: not the journeys, breaks, free time or the app's evening notes.
+  const stops = trip.days.reduce((s, d) => s + d.activities.filter((a) => activityKind(a) === 'visit' && a.sourceProvider !== 'planner').length, 0)
   const credits: Credit[] = [
     ...(cover ? [{ what: cover.caption ?? t('handbook.coverPhoto'), credit: cover.credit, url: cover.sourceUrl }] : []),
     ...trip.days.flatMap((d) => d.activities.filter((a) => a.imageUrl && a.imageAttribution).map((a) => ({ what: a.placeName ?? a.title, credit: a.imageAttribution!, url: a.sourceUrl }))),
@@ -671,6 +745,7 @@ function HandbookBody() {
         </div>
       </div>
       <p className="no-print mx-auto mb-6 max-w-[210mm] text-xs text-ink-soft">{t('handbook.printHint')}</p>
+      {!online && <p className="no-print mx-auto -mt-4 mb-6 max-w-[210mm] text-xs text-warning">{t('handbook.offline')}</p>}
       {stillLoading && <p className="no-print mx-auto -mt-4 mb-6 max-w-[210mm] text-xs text-warning">{t('handbook.stillLoading', { n: fetching })}</p>}
 
       <GaveUp.Provider value={gaveUp}>
@@ -680,8 +755,9 @@ function HandbookBody() {
       <CoverSheet key={cover?.url ?? 'none'} trip={trip} cover={cover} stops={stops} />
       <OverviewSheet trip={trip} budget={budget.data} />
       {/* Trips made by the planner: what to fix or verify before going, right after the overview. */}
+      {/* Usually short: the next page follows on below it instead of leaving most of a page blank. */}
       {checks.data?.planUpdatedAt && (
-        <Sheet>
+        <Sheet className="handbook-flow">
           <Kicker>{t('check.kicker')}</Kicker>
           <h2 className="mt-2 font-display text-3xl font-bold text-ink">{t('check.title')}</h2>
           <p className="mt-3 mb-5 text-xs leading-relaxed text-ink-soft">{t('check.intro')}</p>

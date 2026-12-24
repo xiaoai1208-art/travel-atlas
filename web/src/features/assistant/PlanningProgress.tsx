@@ -49,7 +49,7 @@ export function PlanningProgress({ progress, seconds }: { progress: Progress | n
           <path d="M2 0 L-11 -5.5 L-7 0 L-11 5.5 Z" className="fill-ink-soft" />
         </g>
       </svg>
-      <ol className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px]">
+      <ol className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
         {STEPS.map((s, i) => (
           <li key={s.key} className="flex items-center gap-1.5">
             {i > 0 && <span className="text-line-strong">›</span>}
@@ -60,7 +60,7 @@ export function PlanningProgress({ progress, seconds }: { progress: Progress | n
           </li>
         ))}
       </ol>
-      <p className="mt-1 text-[11px] text-muted">
+      <p className="mt-1 text-xs text-muted">
         {city ? `${city} · ` : ''}
         <span className="tabular-nums">{mm}</span>
         {seconds >= 45 && <span> · {t('assistant.thinkingLong')}</span>}

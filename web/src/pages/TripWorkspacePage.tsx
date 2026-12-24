@@ -1,6 +1,6 @@
 import { RouteStrip } from '../features/trips/RouteStrip'
 import { Link, useParams, useSearchParams } from 'react-router'
-import { ArrowLeft, BookOpen, CalendarRange, Compass, ExternalLink, Images, ListChecks, Pencil, Users } from 'lucide-react'
+import { ArrowLeft, BookOpen, CalendarRange, ChevronRight, Compass, ExternalLink, Images, ListChecks, MapPin, Pencil, Users } from 'lucide-react'
 import { useState } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import { Container } from '../components/layout/Container'
@@ -9,13 +9,12 @@ import { ReadOnly } from '../components/ui/ReadOnly'
 import { SharePanel, roleLabel } from '../features/trips/SharePanel'
 import { useTripMembers } from '../features/trips/members'
 import { Card, CardTitle } from '../components/ui/Card'
-import { StatTile } from '../components/ui/StatTile'
 import { EmptyState, ErrorState, LoadingState } from '../components/ui/States'
 import { Tabs } from '../components/ui/Tabs'
 import { CountryIntro } from '../features/explore/CountryIntro'
 import { WeatherCard } from '../features/explore/WeatherCard'
 import { useCountry } from '../features/explore/queries'
-import { BudgetTabCard } from '../features/budget/BudgetView'
+import { BudgetTabCard, missingCategories } from '../features/budget/BudgetView'
 import { ChecklistTabCard } from '../features/checklist/ChecklistView'
 import { MemoriesTabCard } from '../features/memories/MemoriesTabCard'
 import { ItineraryTab, NotesTab } from '../features/trips/ItineraryTab'
@@ -23,7 +22,7 @@ import { TripPlaces, usePrefetchTripArea } from '../features/trips/TripPlaces'
 import { TransportTab } from '../features/trips/TransportTab'
 import { ExportTab } from '../features/trips/ExportTab'
 import { TripMapTab } from '../features/trips/TripMapTab'
-import { phaseLabel, tripPhase } from '../features/trips/phase'
+import { phaseLabel, tripCountdown, tripPhase } from '../features/trips/phase'
 import { useTrip } from '../features/trips/queries'
 import { useBudget } from '../features/budget/queries'
 import { ClimateCard } from '../features/guides/ClimateCard'
@@ -34,7 +33,9 @@ import { useClimate, useTimeZone, useEssentials } from '../features/guides/queri
 import { guideTips, tripMonths } from '../features/guides/tips'
 import { guideUrl, monthsLabel } from './GuidePage'
 import { localizeNotes } from '../features/trips/localize'
-import { useLocalizedTripText } from '../features/trips/useLocalized'
+import { useActivityLocalizer, useLocalizedTripText } from '../features/trips/useLocalized'
+import { activityKind } from '../features/trips/activityKind'
+import { useChecklist } from '../features/checklist/queries'
 import type { TripDetail } from '../features/trips/types'
 import { useI18n } from '../i18n/I18nProvider'
 import type { MessageKey } from '../i18n/zh'
@@ -94,7 +95,7 @@ function GroupNav({ tab, onChange }: { tab: Tab; onChange: (t: Tab) => void }) {
               <g.icon className={cn('size-5 shrink-0', active ? 'text-white' : 'text-sage-500')} aria-hidden />
               <span className="min-w-0">
                 <span className="block text-sm font-bold">{t(g.label)}</span>
-                <span className={cn('block truncate text-[11px]', active ? 'text-white/85' : 'text-ink-soft')}>{t(g.hint)}</span>
+                <span className={cn('block truncate text-xs', active ? 'text-white/85' : 'text-ink-soft')}>{t(g.hint)}</span>
               </span>
             </button>
           )
@@ -121,46 +122,118 @@ function TripHeading({ trip }: { trip: TripDetail }) {
   )
 }
 
-function Overview({ trip }: { trip: TripDetail }) {
+/** Today in the trip's own calendar (the traveller's device date). */
+const todayIso = () => {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/**
+ * The trip at a glance, with the feel of going: a photo of the place, how long until (or which day it
+ * is), the next stop, and what is still open — then the few numbers that matter.
+ */
+function Overview({ trip, onTab }: { trip: TripDetail; onTab: (t: Tab) => void }) {
   const { t, lang } = useI18n()
   const text = useLocalizedTripText(trip.name, trip.destinationName, countryParam(trip))
+  const loc = useActivityLocalizer(trip.days, countryParam(trip))
   const budget = useBudget(trip.id)
+  const checklist = useChecklist(trip.id)
   const activities = trip.days.reduce((s, d) => s + d.activities.length, 0)
-  const planned = trip.days.reduce(
-    (s, d) => s + d.activities.reduce((x, a) => x + (a.cost !== null && (a.costCurrency ?? trip.currency) === trip.currency ? a.cost : 0), 0),
-    0,
-  )
+  const phase = tripPhase(trip)
+  const cd = tripCountdown(trip)
+  const today = todayIso()
+  // A photo from the trip's own places (with its credit, as the licence asks).
+  const photo = trip.days.flatMap((d) => d.activities).find((a) => a.imageUrl && a.imageAttribution && activityKind(a) === 'visit')
+  // Next stop: later today while travelling; before the trip, the first place of day 1.
+  const dayNow = phase === 'ongoing' ? trip.days.find((d) => d.date === today) : phase === 'planning' ? trip.days[0] : undefined
+  const nowMin = new Date().getHours() * 60 + new Date().getMinutes()
+  const next = dayNow?.activities.find((a) => {
+    if (activityKind(a) !== 'visit') return false
+    if (phase !== 'ongoing' || !a.startTime) return phase !== 'ongoing'
+    const [h, m] = a.startTime.split(':').map(Number)
+    return h! * 60 + m! >= nowMin
+  })
+  // What is still open, each one tap away.
+  const todo: Array<{ text: string; tab: Tab }> = []
+  const openItems = (checklist.data ?? []).filter((c) => !c.done).length
+  if (openItems) todo.push({ text: t('trip.todo.checklist', { n: openItems }), tab: 'checklist' })
+  if (budget.data) {
+    const missing = missingCategories(budget.data)
+    if (budget.data.remaining !== null && budget.data.remaining < 0) todo.push({ text: t('trip.overHint', { amount: formatMoney(-budget.data.remaining, trip.currency, lang) }), tab: 'budget' })
+    else if (missing.length) todo.push({ text: t('trip.todo.budget', { n: missing.length }), tab: 'budget' })
+  }
+  const parked = trip.days.flatMap((d) => d.activities).filter((a) => a.movedFrom !== null && a.movedFrom !== undefined).length
+  if (parked) todo.push({ text: t('trip.todo.parked', { n: parked }), tab: 'itinerary' })
+  if (activities === 0) todo.push({ text: t('trip.todo.empty'), tab: 'itinerary' })
+  if (phase === 'completed') todo.push({ text: t('trip.todo.memories'), tab: 'memories' })
+  const spent = budget.data ? formatMoney(budget.data.actualTotal, trip.currency, lang) : '…'
+
   return (
-    <Card className="p-5">
-      <CardTitle icon={<Compass />}>{t('trip.overviewTitle')}</CardTitle>
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
-        <StatTile label={t('trip.destination')} value={text.destination} />
-        <StatTile label={t('trip.dates')} value={formatDateRange(trip.startDate, trip.endDate, lang)} />
-        <StatTile label={t('trip.length')} value={t('trip.days', { n: trip.days.length })} />
-        <StatTile label={t('trip.travellers')} value={trip.travellers} />
-        <StatTile label={t('trip.activityCount')} value={activities} />
-        <StatTile label={t('trip.budget')} value={trip.budget !== null ? formatMoney(trip.budget, trip.currency, lang) : t('trip.noBudget')} />
-        <StatTile
-          label={t('trip.spent')}
-          value={budget.data ? formatMoney(budget.data.actualTotal, trip.currency, lang) : '…'}
-          hint={
-            budget.data?.remaining != null
-              ? t('trip.remainingHint', { amount: formatMoney(budget.data.remaining, trip.currency, lang) })
-              : planned > 0
-                ? t('trip.plannedActivityCostShort', { amount: formatMoney(planned, trip.currency, lang) })
-                : undefined
-          }
-        />
-        <StatTile label={t('trip.perPerson')} value={trip.budget !== null ? formatMoney(trip.budget / trip.travellers, trip.currency, lang) : '—'} />
-      </div>
-      <RouteStrip trip={trip} />
-      {trip.notes && (
-        <div className="mt-4">
-          <div className="mb-1 text-[11px] font-bold text-ink-soft">{t('trip.tab.notes')}</div>
-          <p className="line-clamp-4 text-sm whitespace-pre-line text-ink">{localizeNotes(trip.notes, lang)}</p>
+    <div className="space-y-5">
+      <Card className="overflow-hidden">
+        <div className="relative min-h-52 bg-forest-700 sm:min-h-64">
+          {photo?.imageUrl && <img src={photo.imageUrl.replace(/\/\d+px-/, '/1280px-')} onError={(e) => (e.currentTarget.src = photo.imageUrl!)} alt="" className="absolute inset-0 size-full object-cover" />}
+          <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/25 to-transparent" aria-hidden />
+          <div className="relative flex min-h-52 flex-col justify-end p-5 text-white sm:min-h-64">
+            <div className="font-display text-3xl font-bold drop-shadow-sm sm:text-4xl">{t(cd.key, { n: cd.n, total: cd.total ?? 0 })}</div>
+            <div className="mt-1 text-sm text-white/90">
+              {text.destination} · {formatDateRange(trip.startDate, trip.endDate, lang)}
+            </div>
+            {next && (
+              <div className="mt-3 inline-flex max-w-full items-center gap-1.5 self-start rounded-full bg-black/45 px-3 py-1 text-sm font-bold text-white ring-1 ring-white/30 backdrop-blur-sm">
+                <MapPin className="size-4 shrink-0" aria-hidden />
+                <span className="truncate">
+                  {t(phase === 'ongoing' ? 'trip.nextStop' : 'trip.firstStop')}
+                  {next.startTime ? ` ${next.startTime} · ` : ' '}
+                  {loc.placeName(next) ?? loc.title(next)}
+                </span>
+              </div>
+            )}
+            {photo && <div className="mt-2 truncate text-xs text-white/75">{photo.imageAttribution}</div>}
+          </div>
         </div>
+        <div className="grid grid-cols-2 divide-line border-t border-line sm:grid-cols-4 sm:divide-x">
+          {[
+            { label: t('trip.length'), value: t('trip.days', { n: trip.days.length }) },
+            { label: t('trip.travellers'), value: t('trip.people', { n: trip.travellers }) },
+            { label: t('trip.activityCount'), value: String(activities) },
+            { label: t('trip.spent'), value: trip.budget !== null ? `${spent} / ${formatMoney(trip.budget, trip.currency, lang)}` : spent },
+          ].map((x) => (
+            <div key={x.label} className="px-4 py-3">
+              <div className="text-xs text-ink-soft">{x.label}</div>
+              <div className="mt-0.5 text-sm font-bold text-ink">{x.value}</div>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      {todo.length > 0 && (
+        <Card className="p-5">
+          <CardTitle icon={<ListChecks />}>{t('trip.todo.title')}</CardTitle>
+          <ul className="divide-y divide-line">
+            {todo.map((x) => (
+              <li key={x.text}>
+                <button type="button" onClick={() => onTab(x.tab)} className="flex w-full items-center justify-between gap-3 py-2.5 text-left text-sm text-ink hover:text-forest-700">
+                  {x.text}
+                  <ChevronRight className="size-4 shrink-0 text-ink-soft" aria-hidden />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Card>
       )}
-    </Card>
+
+      <Card className="p-5">
+        <CardTitle icon={<Compass />}>{t('trip.overviewTitle')}</CardTitle>
+        <RouteStrip trip={trip} />
+        {trip.notes && (
+          <div className="mt-4">
+            <div className="mb-1 text-xs font-bold text-ink-soft">{t('trip.tab.notes')}</div>
+            <p className="line-clamp-4 text-sm whitespace-pre-line text-ink">{trip.notesAlt && trip.notesAlt.lang === lang ? trip.notesAlt.notes : localizeNotes(trip.notes, lang)}</p>
+          </div>
+        )}
+      </Card>
+    </div>
   )
 }
 
@@ -245,7 +318,7 @@ export function TripWorkspacePage() {
 
   return (
     <Container className="pt-8">
-      <Link to="/trips" className="mb-4 inline-flex items-center gap-1 text-[13px] font-bold text-ink-soft hover:text-ink">
+      <Link to="/trips" className="mb-4 inline-flex items-center gap-1 text-sm font-bold text-ink-soft hover:text-ink">
         <ArrowLeft className="size-4" /> {t('nav.trips')}
       </Link>
       {q.isPending ? (
@@ -260,9 +333,9 @@ export function TripWorkspacePage() {
             </div>
             <div className="flex flex-col items-start gap-2 sm:items-end">
               <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-                <span className="rounded-full bg-sage-100 px-2.5 py-0.5 text-[11px] font-bold text-forest-700">{t(phaseLabel[tripPhase(q.data)])}</span>
+                <span className="rounded-full bg-sage-100 px-2.5 py-0.5 text-xs font-bold text-forest-700">{t(phaseLabel[tripPhase(q.data)])}</span>
                 {role && role !== 'owner' && (
-                  <span className="rounded-full border border-line px-2.5 py-0.5 text-[11px] font-bold text-ink-soft">{t(roleLabel[role])}</span>
+                  <span className="rounded-full border border-line px-2.5 py-0.5 text-xs font-bold text-ink-soft">{t(roleLabel[role])}</span>
                 )}
                 <Button variant="secondary" size="sm" icon={<Users className="size-3.5" />} onClick={() => setSharing(true)}>
                   {members.data && members.data.members.length > 1 ? t('share.buttonCount', { n: members.data.members.length }) : t('share.button')}
@@ -274,7 +347,7 @@ export function TripWorkspacePage() {
                 )}
               </div>
               <div className="text-right">
-                <div className="text-[11px] text-ink-soft">{t('trip.budget')}</div>
+                <div className="text-xs text-ink-soft">{t('trip.budget')}</div>
                 <div className="text-lg font-bold text-forest-700">{q.data.budget !== null ? formatMoney(q.data.budget, q.data.currency, lang) : t('trip.noBudget')}</div>
               </div>
             </div>
@@ -283,7 +356,7 @@ export function TripWorkspacePage() {
           <GroupNav tab={tab} onChange={(k) => setParams({ tab: k }, { replace: true })} />
 
           {sharing && <SharePanel tripId={q.data.id} tripName={q.data.name} onClose={() => setSharing(false)} />}
-          {tab === 'overview' && <Overview trip={q.data} />}
+          {tab === 'overview' && <Overview trip={q.data} onTab={(k) => setParams({ tab: k }, { replace: true })} />}
           {tab === 'itinerary' && (
             <ReadOnly when={viewer}>
               <ItineraryTab trip={q.data} />

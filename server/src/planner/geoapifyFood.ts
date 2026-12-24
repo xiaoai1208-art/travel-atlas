@@ -30,6 +30,7 @@ export function poiToCandidate(p: Poi, centre: [number, number]): Candidate {
     source: 'geoapify',
     openingHours: p.openingHours,
     cuisine: p.cuisine,
+    ...(p.diet?.length ? { diet: p.diet } : {}),
     brand: p.brand,
     phone: p.phone,
   }

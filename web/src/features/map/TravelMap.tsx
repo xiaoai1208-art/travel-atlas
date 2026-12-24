@@ -116,11 +116,11 @@ export function TravelMap({
               <Popup>
                 <div className="min-w-40 text-ink">
                   {s.image && <img src={s.image} alt="" className="mb-1.5 h-20 w-full rounded-md object-cover" />}
-                  <div className="text-[11px] font-bold text-sage-500">{t('trip.dayN', { n: s.day })}</div>
+                  <div className="text-xs font-bold text-sage-500">{t('trip.dayN', { n: s.day })}</div>
                   <div className="text-sm font-bold">{s.title}</div>
-                  {s.subtitle && <div className="text-[11px] text-ink-soft">{s.subtitle}</div>}
+                  {s.subtitle && <div className="text-xs text-ink-soft">{s.subtitle}</div>}
                   {s.href && (
-                    <Link to={s.href} className="mt-1 inline-block text-[11px] font-bold text-forest-700 underline">
+                    <Link to={s.href} className="mt-1 inline-block text-xs font-bold text-forest-700 underline">
                       {t('map.open')}
                     </Link>
                   )}
@@ -133,9 +133,9 @@ export function TravelMap({
         <FocusOn stop={focus} markers={markers} />
       </MapContainer>
       {tileError && (
-        <div className="pointer-events-none absolute inset-x-3 top-3 z-[500] rounded-lg bg-surface/95 px-3 py-2 text-[11px] text-ink-soft shadow-card">{t('map.tilesUnavailable')}</div>
+        <div className="pointer-events-none absolute inset-x-3 top-3 z-[500] rounded-lg bg-surface/95 px-3 py-2 text-xs text-ink-soft shadow-card">{t('map.tilesUnavailable')}</div>
       )}
-      <p className="pointer-events-none absolute bottom-1 left-2 z-[500] rounded bg-surface/85 px-1.5 text-[10px] text-ink-soft">{t('map.orderOnly')}</p>
+      <p className="pointer-events-none absolute bottom-1 left-2 z-[500] rounded bg-surface/85 px-1.5 text-xs text-ink-soft">{t('map.orderOnly')}</p>
     </div>
   )
 }

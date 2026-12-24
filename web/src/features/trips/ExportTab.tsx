@@ -7,11 +7,15 @@ import { Card, CardTitle } from '../../components/ui/Card'
 import { useMe } from '../auth/queries'
 import { useI18n } from '../../i18n/I18nProvider'
 import { downloadText, tripToIcs } from './ics'
+import { useLocalizedTrip } from './useLocalized'
+import { readableHours } from '../places/poiLabels'
 import type { TripDetail } from './types'
 
 /** The trip's 导出 tab: printable handbook, calendar file, full backup. */
 export function ExportTab({ trip }: { trip: TripDetail }) {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
+  // The calendar in the reader's language, like the handbook (titles, notes, opening hours made readable).
+  const shown = useLocalizedTrip(trip) ?? trip
   // Backups hold everyone's data: only the administrator manages them.
   const isAdmin = useMe().data?.user?.isAdmin ?? false
   const timed = trip.days.reduce((s, d) => s + d.activities.filter((a) => a.startTime).length, 0)
@@ -43,7 +47,15 @@ export function ExportTab({ trip }: { trip: TripDetail }) {
         <p className="mb-4 text-sm text-ink-soft">{t('export.icsBody', { n: timed })}</p>
         <Button
           icon={<CalendarPlus className="size-4" />}
-          onClick={() => downloadText(`${safeName}.ics`, tripToIcs(trip, { assumedHour: t('export.assumedHour'), source: t('export.sourceLabel') }, zoneOfDay), 'text/calendar;charset=utf-8')}
+          // Waits for the time zones, so the times are written as exact moments (UTC) and not as floating times.
+          disabled={zones.some((z) => z.isPending)}
+          onClick={() =>
+            downloadText(
+              `${safeName}.ics`,
+              tripToIcs(shown, { assumedHour: t('export.assumedHour'), source: t('export.sourceLabel'), hours: (raw) => readableHours(raw, lang) }, zoneOfDay),
+              'text/calendar;charset=utf-8',
+            )
+          }
         >
           {t('export.icsDownload')}
         </Button>

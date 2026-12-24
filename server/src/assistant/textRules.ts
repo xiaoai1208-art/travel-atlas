@@ -213,3 +213,81 @@ export function weightedDays(total: number, covers: number[][], wishes: Experien
   }
   return out
 }
+
+const ZH_NUM: Record<string, number> = { 一: 1, 两: 2, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 }
+const num = (x: string) => (/^\d+$/.test(x) ? Number(x) : (ZH_NUM[x] ?? NaN))
+
+/**
+ * Who travels, when the message says it plainly: "2大1小" / "两大一小" / "2 adults 1 child" / "我们是 3 个人"
+ * / "带一个孩子". The latest message wins over what was said before.
+ */
+export function peopleInText(text: string): { total: number; children: number | null } | null {
+  const N = String.raw`(\d+|[一两二三四五六七八九十])`
+  const ac = text.match(new RegExp(`${N}\\s*(?:个|位)?\\s*大(?:人)?\\s*${N}\\s*(?:个|位)?\\s*小(?:孩|朋友|孩子)?`))
+  if (ac) {
+    const a = num(ac[1]!)
+    const c = num(ac[2]!)
+    if (a >= 1 && c >= 0 && a + c <= 100) return { total: a + c, children: c }
+  }
+  // "两个大人带 1 个孩子" / "2个大人和3个小孩"
+  const ak = text.match(new RegExp(`${N}\\s*(?:个|位)?\\s*大人\\s*(?:带|和|加|跟|\\+|，|,)?\\s*${N}\\s*(?:个|位)?\\s*(?:小孩|孩子|儿童|小朋友)`))
+  if (ak) {
+    const a = num(ak[1]!)
+    const c = num(ak[2]!)
+    if (a >= 1 && a + c <= 100) return { total: a + c, children: c }
+  }
+  // Adults and children said apart: "两个大人，还有一个 5 岁的孩子" / "夫妻俩带孩子" / "我和老婆带两个小孩".
+  {
+    const AGE = String.raw`(?:\d+\s*岁(?:半)?(?:的)?\s*)?`
+    const adults = text.match(new RegExp(`${N}\\s*(?:个|位)?\\s*(?:大人|成人|成年人)`))
+    const couple = /夫妻|两口子|我和(?:老婆|老公|太太|先生|妻子|丈夫|女朋友|男朋友|对象)|情侣/.test(text)
+    const kidsN = text.match(new RegExp(`${N}\\s*(?:个|位|名)?\\s*${AGE}(?:小孩|孩子|儿童|小朋友|宝宝|娃)`))
+    const oneKid = /带(?:着)?(?:一个)?\s*(?:\d+\s*岁(?:半)?(?:的)?\s*)?(?:小孩|孩子|儿子|女儿|宝宝|娃)/.test(text)
+    const a = adults ? num(adults[1]!) : couple ? 2 : NaN
+    const c = kidsN ? num(kidsN[1]!) : oneKid ? 1 : NaN
+    if (a >= 1 && c >= 1 && a + c <= 100) return { total: a + c, children: c }
+  }
+  const en = text.match(/(\d+)\s*adults?(?:\s*(?:and|&|,|\+)?\s*(\d+)\s*(?:kids?|child(?:ren)?))?/i)
+  if (en) {
+    const a = Number(en[1])
+    const c = en[2] ? Number(en[2]) : 0
+    if (a >= 1 && a + c <= 100) return { total: a + c, children: en[2] ? c : null }
+  }
+  const all = text.match(new RegExp(`(?:我们|一共|总共|共)?\\s*(?:是)?\\s*${N}\\s*(?:个|位)\\s*人(?!民)`)) ?? text.match(/\b(\d+)\s*(?:people|persons|travell?ers|of us)\b/i)
+  if (all) {
+    const n = num(all[1]!)
+    const kids = text.match(new RegExp(`(?:带|含|包括|其中)\\s*${N}\\s*(?:个|位)?\\s*(?:小孩|孩子|儿童|小朋友)`))
+    if (n >= 1 && n <= 100) return { total: n, children: kids ? num(kids[1]!) : null }
+  }
+  return null
+}
+
+/** "吃素" / "素食" / "vegetarian" / "全素" / "vegan" / "清真" / "halal". */
+export function dietInText(text: string): 'vegetarian' | 'vegan' | 'halal' | null {
+  if (/全素|纯素|\bvegan\b/i.test(text)) return 'vegan'
+  if (/吃素|素食|不吃肉|\bvegetarian\b/i.test(text)) return 'vegetarian'
+  if (/清真|\bhalal\b/i.test(text)) return 'halal'
+  return null
+}
+
+/** "不想走太多路" / "少走路" / "走不动" / "腿脚不方便" / "not too much walking". */
+export function lessWalkingInText(text: string): boolean {
+  return /不想走太多|不要走太多|少走路|少走点路|走不动|不能走太多|腿脚不(?:好|方便)|行动不便|推婴儿车|not (?:too )?much walking|less walking|can'?t walk (?:far|much)|limited mobility/i.test(text)
+}
+
+/**
+ * Words in the message that read as the place of the trip, without the model: "槟城3天" / "去槟城玩" /
+ * "Penang 3 days" / "a trip to Penang". Only candidates: each is looked up on the map before it is used.
+ */
+export function placeWordsInText(text: string): string[] {
+  const out: string[] = []
+  const add = (w: string | undefined) => {
+    const x = (w ?? '').trim()
+    if (x.length >= 2 && !/^(我们|我想|想去|一起|这次|今年|明年|下个月|周末|几|玩|旅行|旅游|自由行|行程|January|February|March|April|May|June|July|August|September|October|November|December)$/.test(x) && !out.includes(x)) out.push(x)
+  }
+  for (const m of text.matchAll(/([\u4e00-\u9fff]{2,6}?)\s*(?:\d+|[一二两三四五六七八九十]+)\s*(?:天|日|晚|夜)/g)) add(m[1]!.replace(/^(?:去|到|在|想去|我想去|我们去|玩)/, '').replace(/(?:玩|待|住|呆)$/, ''))
+  for (const m of text.matchAll(/(?:去|到|飞|游)([\u4e00-\u9fff]{2,6}?)(?=[，,。、\s\d]|玩|旅|走|看|吃|待|住|$)/g)) add(m[1])
+  for (const m of text.matchAll(/\b([A-Z][a-zA-Z]+(?:\s[A-Z][a-zA-Z]+)?)\s+(?:for\s+)?\d+\s*(?:days?|nights?)\b/g)) add(m[1])
+  for (const m of text.matchAll(/\b(?:to|in|visit|visiting)\s+([A-Z][a-zA-Z]+(?:\s[A-Z][a-zA-Z]+)?)/g)) add(m[1])
+  return out.slice(0, 4)
+}

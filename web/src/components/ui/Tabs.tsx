@@ -45,7 +45,7 @@ export function Tabs<K extends string>({
             onClick={() => onChange(item.key)}
             onKeyDown={(e) => onKeyDown(e, i)}
             className={cn(
-              'h-9 shrink-0 rounded-full px-4 text-[13px] font-bold transition-colors',
+              'h-9 shrink-0 rounded-full px-4 text-sm font-bold transition-colors',
               active ? 'bg-sage-500 text-white shadow-button' : 'text-ink-soft hover:bg-sage-100 hover:text-ink',
             )}
           >

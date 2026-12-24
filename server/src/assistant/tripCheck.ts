@@ -84,6 +84,7 @@ export async function checkTrip(
               `Trip: ${dates.length} days, ${dates[0]} to ${dates[dates.length - 1]}; ${b.travellers ?? '?'} travellers; flying from ${b.origin || 'unknown'}`,
               b.budget ? `Budget: ${b.budget} ${b.currency ?? ''} ${b.budgetBasis === 'per_person' ? 'per person' : 'in all'}` : '',
               b.notes ? `Other wishes: ${b.notes}` : '',
+              b.diet ? `Diet: ${b.diet} — every dish in "food" must be ${b.diet} (no meat, fish, seafood${b.diet === 'vegan' ? ', egg or dairy' : ''}${b.diet === 'halal' ? ' — no pork or alcohol' : ''}).` : '',
               opts.fixed.length ? `Fixed: ${opts.fixed.map((f) => `${f.city.nameEn ?? f.city.name}${f.days ? ` ${f.days} days` : ''}`).join(', ')}` : '',
               opts.route ? 'The traveller gave this ROUTE: use exactly these bases in this order, add none, and put each wish on every base of the route where it can be done (a wish may go to several bases).' : '',
               opts.travelDays?.out || opts.travelDays?.home ? `Day 1${opts.travelDays.out ? ' (flight out)' : ''} and the last day${opts.travelDays.home ? ' (flight home)' : ''} are travel only.` : '',
@@ -145,7 +146,7 @@ export async function checkTrip(
       card.unmet = (out.unmet ?? []).filter((u) => valid(u.need) && typeof u.why === 'string').map((u) => ({ need: wishes[u.need!]!.need, why: u.why!.slice(0, 200) }))
       card.food = (out.food ?? [])
         .filter((f) => typeof f.city === 'string' && Array.isArray(f.dishes))
-        .map((f) => ({ city: cityLabel(f.city!, cities), dishes: f.dishes!.filter((d): d is string => typeof d === 'string').map((d) => d.slice(0, 40)).slice(0, 4) }))
+        .map((f) => ({ city: cityLabel(f.city!, cities), dishes: f.dishes!.filter((d): d is string => typeof d === 'string').filter((d) => !b.diet || fitsDiet(d, b.diet)).map((d) => d.slice(0, 40)).slice(0, 4) }))
         .filter((f) => f.dishes.length)
         .slice(0, 8)
       // Countries or regions left out on purpose (too few days, wrong season), with the reason.
@@ -428,4 +429,23 @@ export function consistentWhy(why: string, covers: number[], wishes: NonNullable
   const list = covers.map((i) => wishes[i]?.need).filter(Boolean)
   if (!list.length) return lang === 'zh' ? '中转、过夜。' : 'A stop on the way.'
   return lang === 'zh' ? `这里安排：${list.join('、')}。` : `Done here: ${list.join(', ')}.`
+}
+
+/** Words that mean meat or fish in a dish name (Chinese, English, romanised Japanese / Korean / Malay). */
+const MEAT = /肉|鸡|烤鸭|鸭肉|牛|猪|豬|羊|鱼|魚|虾|蝦|蟹|贝|貝|蚝|蠔|鱿|魷|章鱼|乌贼|鳗|鰻|寿司|壽司|刺身|生鱼|拉面|拉麵|串炸|串烧|烤串|叉烧|海鲜|海鮮|鲍|鮑|蛤|培根|火腿|香肠|丸子|饺|叻沙|沙爹|肉骨茶|beef|pork|chicken|duck|lamb|mutton|fish|prawn|shrimp|crab|squid|octopus|oyster|clam|seafood|sushi|sashimi|ramen|takoyaki|yakitori|kushikatsu|tonkatsu|karaage|unagi|katsu|bulgogi|galbi|samgyeopsal|satay|laksa|bak kut teh|char siu|ham|bacon|sausage|burger|kebab|gyro|meatball|dumpling/i
+const PORK = /猪|豬|叉烧|培根|火腿|肉骨茶|pork|bacon|ham|char siu|bak kut teh|tonkatsu|samgyeopsal/i
+const ANIMAL = /蛋|奶|芝士|奶酪|黄油|egg|milk|cheese|butter|cream|yogurt/i
+
+/** Whether a dish fits the traveller's diet, judged by its name (a dish with meat or fish in it does not). */
+export function fitsDiet(dish: string, diet: 'vegetarian' | 'vegan' | 'halal'): boolean {
+  if (diet === 'halal') return !PORK.test(dish)
+  if (/素|vegetarian|vegan|tofu|豆腐/i.test(dish) && !/肉|鱼|鸡|meat|fish|chicken/i.test(dish)) return diet === 'vegan' ? !ANIMAL.test(dish) : true
+  if (MEAT.test(dish)) return false
+  return diet === 'vegan' ? !ANIMAL.test(dish) : true
+}
+
+/** Dishes with meat or fish named in a sentence (place names like 鸭川 or 牛込 are not dishes). */
+const MEAT_DISH = /寿司|壽司|刺身|生鱼片|拉面|拉麵|章鱼烧|串炸|串烧|烤串|烧鸟|烤肉|烤鸭|鳗鱼饭|海鲜|海鮮|叉烧|肉骨茶|沙爹|叻沙|牛肉|猪肉|鸡肉|炸鸡|猪排|鱼丸|肉包|sushi|sashimi|ramen|takoyaki|yakitori|kushikatsu|tonkatsu|karaage|unagi|seafood|bulgogi|satay|laksa|bak kut teh|char siu|steak|burger/i
+export function namesMeatDish(sentence: string): boolean {
+  return MEAT_DISH.test(sentence)
 }

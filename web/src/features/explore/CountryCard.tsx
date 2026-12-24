@@ -26,7 +26,7 @@ export function CountryCard({ country, media, landmark }: { country: Country; me
           fallback={<Flag code={country.code} className="!h-10 !w-14" />}
         />
         <div className="px-4 pt-3 pb-4">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-sage-100 px-2.5 py-0.5 text-[11px] font-bold text-forest-700">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-sage-100 px-2.5 py-0.5 text-xs font-bold text-forest-700">
             <Flag code={country.code} className="!h-3 !w-4" />
             {t(continentLabel[country.continent])}
           </span>

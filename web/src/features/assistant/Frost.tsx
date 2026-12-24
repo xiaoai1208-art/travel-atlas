@@ -28,7 +28,7 @@ export function Frost({
 }) {
   const id = useId().replace(/:/g, '')
   const { dark } = useTheme()
-  // Frost colour: white on dark, a cold pale blue on light pages.
+  // Frost colour: white on dark (kept light: white on black reads much heavier), a cold pale blue on light pages.
   const [r, g, b] = dark ? [1, 1, 1] : [0.72, 0.84, 0.95]
   const corners = crystals === 'none' ? [] : crystals === 'all' ? ['tl', 'tr', 'bl', 'br'] : crystals === 'top' ? ['tl', 'tr'] : ['bl', 'br']
   return (
@@ -56,16 +56,16 @@ export function Frost({
           </mask>
         </defs>
         <g mask={`url(#fk${id})`}>
-          <rect width="100%" height="100%" filter={`url(#fh${id})`} opacity={(dark ? 0.55 : 0.7) * haze} />
-          <rect width="100%" height="100%" filter={`url(#fg${id})`} opacity={dark ? 0.9 : 1} />
+          <rect width="100%" height="100%" filter={`url(#fh${id})`} opacity={(dark ? 0.32 : 0.7) * haze} />
+          <rect width="100%" height="100%" filter={`url(#fg${id})`} opacity={dark ? 0.6 : 1} />
         </g>
       </svg>
       {corners.map((c) => (
-        <Crystal key={c} size={crystalSize} corner={c as 'tl' | 'tr' | 'bl' | 'br'} color={dark ? 'rgba(255,255,255,0.75)' : 'rgba(140,175,210,0.85)'} />
+        <Crystal key={c} size={crystalSize} corner={c as 'tl' | 'tr' | 'bl' | 'br'} color={dark ? 'rgba(255,255,255,0.55)' : 'rgba(140,175,210,0.85)'} />
       ))}
       <span className="festive-glint absolute right-[18%] bottom-[22%] size-1 rounded-full bg-white" />
       {/* the cold rim light along the edge */}
-      <span className="absolute inset-0" style={{ borderRadius: radius, boxShadow: dark ? 'inset 0 0 6px rgba(220,235,255,0.35)' : 'inset 0 0 6px rgba(150,190,230,0.5)' }} />
+      <span className="absolute inset-0" style={{ borderRadius: radius, boxShadow: dark ? 'inset 0 0 6px rgba(220,235,255,0.2)' : 'inset 0 0 6px rgba(150,190,230,0.5)' }} />
     </span>
   )
 }

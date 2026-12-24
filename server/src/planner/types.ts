@@ -50,6 +50,8 @@ export type Candidate = {
   /** OpenStreetMap opening_hours as recorded (may be out of date). */
   openingHours?: string | null
   cuisine?: string[]
+  /** Diets the place is marked as serving in OpenStreetMap (diet:vegetarian=yes / only …). */
+  diet?: string[]
   brand?: string | null
   phone?: string | null
 }
@@ -60,6 +62,8 @@ export type DayWeather = {
   minC: number
   precipitationProbability: number | null
 }
+
+export type Diet = 'vegetarian' | 'vegan' | 'halal'
 
 export type PlanInput = {
   destination: {
@@ -100,6 +104,10 @@ export type PlanInput = {
   arriveAt?: string | null
   leaveAt?: string | null
   edgeDays?: 'half' | 'full'
+  /** What the travellers eat: places to eat are only those marked as serving it. */
+  diet?: Diet | null
+  /** "不想走太多路": nothing far out of town, gentle days. */
+  lessWalking?: boolean
   /** The first / last day of the trip is only the flight out / home ("12/20 是航班日"): no sightseeing. */
   flightDayFirst?: boolean
   flightDayLast?: boolean
