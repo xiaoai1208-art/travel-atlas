@@ -140,7 +140,9 @@ export function CheckCard({ card }: { card: Check }) {
                   ? t(r.rail === true ? 'check.routeLongRail' : r.rail === false ? 'check.routeLongNoRail' : 'check.routeLong', { km: r.km, h: Math.round(r.minutes / 6) / 10 })
                   : r.mode === 'flight'
                     ? t(r.rail ? 'check.routeFlightRail' : 'check.routeFlight', { km: r.km })
-                    : t('check.routeDrive', { km: r.km, h: Math.round(r.minutes / 6) / 10 })}
+                    : r.mode === 'train'
+                      ? t('check.routeTrain')
+                      : t('check.routeDrive', { km: r.km, h: Math.round(r.minutes / 6) / 10 })}
                 {r.holiday && <span className="text-warning"> · {t('check.routeHoliday')}</span>}
               </li>
             ))}

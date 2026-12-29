@@ -54,6 +54,12 @@ export type Candidate = {
   diet?: string[]
   brand?: string | null
   phone?: string | null
+  /** Its country (ISO), when Wikidata says. */
+  countryCode?: string
+  /** Height above sea level (m), for peaks. */
+  elevationM?: number
+  /** The name the traveller said that found it ("长城"), when it came from that search. */
+  wish?: string
 }
 
 export type DayWeather = {
@@ -91,6 +97,12 @@ export type PlanInput = {
   popularity?: 'famous' | 'balanced' | 'offbeat'
   /** Places the assistant picked from the real candidate list to make sure they are included. */
   boostIds?: string[]
+  /** Must-dos and sights the traveller named in their own words ("看红毛猩猩", "黑风洞"): a real place that does each is put in the plan. */
+  wishes?: string[]
+  /** The places chosen for those must-dos: kept even when they are a long way out (the Terracotta Army). */
+  pinIds?: string[]
+  /** The traveller asked to go between cities by train (or a town on the way has no cars, Zermatt). */
+  transport?: 'train'
   /** Multi-city trips: consecutive date ranges, one destination each. */
   segments?: Array<{ destination: PlanInput['destination']; startDate: string; endDate: string; transit?: boolean }>
   /** Set by the service for one city's sub-plan: the transfer that opens its first day. */
@@ -108,6 +120,12 @@ export type PlanInput = {
   diet?: Diet | null
   /** "不想走太多路": nothing far out of town, gentle days. */
   lessWalking?: boolean
+  /** Needs carried to the trip (shown first in the handbook): allergies (English words), mobility, children. */
+  allergies?: string[]
+  /** Foods they do not eat (not allergies): 'beef' | 'pork'. */
+  noFoods?: string[]
+  mobility?: 'wheelchair' | 'limited' | null
+  children?: number
   /** The first / last day of the trip is only the flight out / home ("12/20 是航班日"): no sightseeing. */
   flightDayFirst?: boolean
   flightDayLast?: boolean
@@ -115,6 +133,8 @@ export type PlanInput = {
   origin?: string | null
   /** Places the traveller does not want (Wikidata IDs or names, e.g. "Yasukuni Shrine"). */
   avoidPlaces?: string[]
+  /** Kinds of place they said no to ("不要寺庙"): none of them is planned. */
+  avoidKinds?: Array<'temple' | 'church' | 'mosque' | 'museum' | 'shopping'>
   /** Set by the service for one city's sub-plan: whether its first day starts / last day ends the whole trip. */
   tripStart?: boolean
   tripEnd?: boolean
@@ -168,7 +188,7 @@ export type Transfer = {
   minutes: number
   km: number
   /** 'flight' when the cities are too far apart to drive (or no road exists): no time is guessed. */
-  mode: 'drive' | 'flight'
+  mode: 'drive' | 'flight' | 'train'
   /** 'routed' = Geoapify road route; 'estimated' = from straight-line distance. */
   source: 'routed' | 'estimated'
   /** Too far to drive in a day (over ~400 km by road): flight, night train or long-distance bus. `minutes` = the drive. */

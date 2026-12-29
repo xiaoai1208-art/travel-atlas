@@ -10,6 +10,7 @@ import { SelectField, TextAreaField, TextField } from '../components/ui/Field'
 import { PageHeader } from '../components/ui/PageHeader'
 import { ErrorState, LoadingState } from '../components/ui/States'
 import { useCountries, useCountryMedia } from '../features/explore/queries'
+import { usePlaceSearch } from '../features/places/queries'
 import { useCreateTrip, useTrip, useUpdateTrip } from '../features/trips/queries'
 import { cn } from '../lib/cn'
 import { focusFirstError } from '../lib/focusError'
@@ -99,6 +100,20 @@ function TripForm({ initial }: { initial?: TripDetail }) {
   const country = list.find((c) => c.code === draft.countryCode)
   const autoDestination = [country ? (lang === 'zh' ? country.name.zh : country.name.en) : '', draft.cityName.trim()].filter(Boolean).join(lang === 'zh' ? '' : ', ')
   const destination = draft.destinationTouched ? draft.destinationName : autoDestination
+  // A destination typed in another country than the one chosen (France, "Tokyo"): said, with a one-tap fix.
+  const [checkName, setCheckName] = useState('')
+  const [ackElsewhere, setAckElsewhere] = useState('')
+  const [waitCheck, setWaitCheck] = useState(false)
+  const found = usePlaceSearch(checkName, lang)
+  const chosen = [draft.countryCode, ...draft.otherCountries].filter(Boolean)
+  const elsewhere = (() => {
+    const top = found.data?.[0]
+    if (!checkName || !top?.countryCode || !chosen.length) return null
+    const cc = top.countryCode.toUpperCase()
+    if (chosen.includes(cc)) return null
+    const c = list.find((x) => x.code === cc)
+    return { code: cc, name: c ? (lang === 'zh' ? c.name.zh : c.name.en) : cc, place: top.name }
+  })()
   const errors = validate(draft)
   const show = (k: keyof Draft) => (submitted && errors[k] ? t(errors[k]!) : undefined)
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...d, [k]: v }))
@@ -112,6 +127,19 @@ function TripForm({ initial }: { initial?: TripDetail }) {
     }
     if (shorten && askedShorten !== shortenKey) {
       setAskedShorten(shortenKey)
+      return
+    }
+    // A city in another country than the one chosen (France, 东京): saved only after a second click.
+    const cityNow = draft.cityName.trim()
+    const cityChanged = cityNow !== (initial?.cityName ?? '').trim() || draft.countryCode !== (initial?.countryCode ?? '')
+    if (cityChanged && cityNow.length >= 2 && (checkName !== cityNow || found.isFetching)) {
+      setCheckName(cityNow)
+      setWaitCheck(true)
+      return
+    }
+    setWaitCheck(false)
+    if (elsewhere && ackElsewhere !== `${elsewhere.code}|${checkName}`) {
+      setAckElsewhere(`${elsewhere.code}|${checkName}`)
       return
     }
     // Use the capital's coordinates only when it is clearly the destination; otherwise leave unknown.
@@ -158,7 +186,24 @@ function TripForm({ initial }: { initial?: TripDetail }) {
             </option>
           ))}
         </SelectField>
-        <TextField label={t('trip.form.city')} value={draft.cityName} onChange={(e) => set('cityName', e.target.value)} placeholder={t('trip.form.cityPlaceholder')} />
+        <TextField
+          label={t('trip.form.city')}
+          value={draft.cityName}
+          onChange={(e) => set('cityName', e.target.value)}
+          onBlur={(e) => {
+            const v = e.target.value.trim()
+            if (v.length >= 2) setCheckName(v)
+          }}
+          placeholder={t('trip.form.cityPlaceholder')}
+        />
+        {elsewhere && checkName === draft.cityName.trim() && (
+          <p role="alert" className="-mt-2 flex flex-wrap items-center gap-2 text-xs font-bold text-warning sm:col-span-2">
+            {t('trip.form.otherCountry', { place: elsewhere.place, country: elsewhere.name })}
+            <button type="button" className="font-bold text-forest-700 underline" onClick={() => set('otherCountries', [...draft.otherCountries, elsewhere.code])}>
+              {t('trip.form.addThatCountry', { country: elsewhere.name })}
+            </button>
+          </p>
+        )}
         <div className="sm:col-span-2">
           <SelectField
             label={t('trip.form.otherCountries')}
@@ -205,8 +250,21 @@ function TripForm({ initial }: { initial?: TripDetail }) {
           hint={t('trip.form.destinationHint')}
           value={destination}
           onChange={(e) => setDraft((d) => ({ ...d, destinationName: e.target.value, destinationTouched: true }))}
+          onBlur={(e) => {
+            // Only the place part ("法国东京" → whole text is fine: the lookup takes the best match).
+            const v = e.target.value.trim()
+            if (draft.destinationTouched && v.length >= 2 && v !== autoDestination) setCheckName(v)
+          }}
           wrapperClassName="sm:col-span-2"
         />
+        {elsewhere && checkName !== draft.cityName.trim() && (
+          <p role="status" className="-mt-2 flex flex-wrap items-center gap-2 text-xs text-warning sm:col-span-2">
+            {t('trip.form.otherCountry', { place: elsewhere.place, country: elsewhere.name })}
+            <button type="button" className="font-bold text-forest-700 underline" onClick={() => set('otherCountries', [...draft.otherCountries, elsewhere.code])}>
+              {t('trip.form.addThatCountry', { country: elsewhere.name })}
+            </button>
+          </p>
+        )}
         <TextField type="date" label={t('trip.form.start')} value={draft.startDate} onChange={(e) => set('startDate', e.target.value)} error={show('startDate')} />
         <TextField type="date" label={t('trip.form.end')} value={draft.endDate} min={draft.startDate || undefined} onChange={(e) => set('endDate', e.target.value)} error={show('endDate')} />
         <TextField type="number" min={1} max={100} label={t('trip.form.travellers')} value={draft.travellers} onChange={(e) => set('travellers', e.target.value)} error={show('travellers')} />
@@ -243,6 +301,8 @@ function TripForm({ initial }: { initial?: TripDetail }) {
           </p>
         )}
         <div className="flex gap-2 sm:col-span-2">
+          {waitCheck && <span className="text-xs text-ink-soft" role="status">{found.isFetching ? t('trip.form.checkingCity') : t('trip.form.checkedCity')}</span>}
+          {elsewhere && ackElsewhere === `${elsewhere.code}|${checkName}` && <span className="text-xs font-bold text-warning" role="alert">{t('trip.form.saveAnyway')}</span>}
           <Button type="submit" loading={busy} icon={<Save className="size-4" />}>
             {initial ? (shorten && askedShorten === shortenKey ? t('trip.form.shortenConfirm') : t('action.save')) : t('trip.form.create')}
           </Button>

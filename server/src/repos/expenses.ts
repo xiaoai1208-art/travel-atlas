@@ -232,7 +232,8 @@ export function budgetSummary(db: DB, tripId: string): BudgetSummary {
   const sum = (f: (e: ConvertedExpense) => number | null) => r2(usable.reduce((s, e) => s + (f(e) ?? 0), 0))
   const plannedTotal = sum((e) => e.plannedInTrip)
   const actualTotal = sum((e) => e.actualInTrip)
-  const forecastTotal = sum((e) => e.actualInTrip ?? e.plannedInTrip)
+  // A deposit is not the whole bill: an item paid only in part still counts at its planned amount.
+  const forecastTotal = sum((e) => (e.actualInTrip !== null && e.plannedInTrip !== null ? Math.max(e.actualInTrip, e.plannedInTrip) : (e.actualInTrip ?? e.plannedInTrip)))
   const byCategory = EXPENSE_CATEGORIES.map((category) => {
     const cs = usable.filter((e) => e.category === category)
     return { category, planned: r2(cs.reduce((s, e) => s + (e.plannedInTrip ?? 0), 0)), actual: r2(cs.reduce((s, e) => s + (e.actualInTrip ?? 0), 0)) }

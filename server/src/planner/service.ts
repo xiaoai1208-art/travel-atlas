@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
+import { wishPicks } from './wishes.js'
 import type { DB } from '../db/index.js'
 import { AppError, ProviderError } from '../lib/errors.js'
 import type { ProviderFetcher } from '../providers/fetcher.js'
 import { createActivity, createTrip, deleteTrip, MAX_TRIP_DAYS, setTripNotesAlt, updateDayNotes, getTripDetail } from '../repos/trips.js'
 import type { ActivityInput } from '../repos/trips.js'
-import { arrangeDay, datesBetween, dayStartOf, engines, hoursOk, legTravel, limitsOf, MAX_LEG_MIN, ruleEngine, scoreCandidate } from './ruleEngine.js'
+import { arrangeDay, datesBetween, dayStartOf, engines, hoursOk, legTravel, limitsOf, FAR_PIN_MIN, farPinsFirst, MAX_LEG_MIN, PACE_RULES, ruleEngine, scoreCandidate } from './ruleEngine.js'
 import type { Candidate, DayWarning, MealItem, Plan, PlanDay, PlanInput, PlanItem, StaySuggestion, Transfer, TravelLookup, VisitItem, Weather } from './types.js'
 import { haversineKm } from './geo.js'
 import { forecastFor } from './weather.js'
@@ -254,14 +255,15 @@ async function withRealTravel(
       const seg = plan.days[i].segment
       const start = seg !== undefined && input.segments?.[seg] ? input.segments[seg].destination.latlng : centre
       const day = plan.days[i]!
-      order[i] = arrangeDay(orderDay(stops, start, cost), dayStartOf(day, input.pace), plan.bufferMin, limitsOf(day, input), day.date).map((c) => c.id)
+      // A must-do far out stays first in its day (real routes would otherwise put the Great Wall last, too late).
+      order[i] = farPinsFirst(input, arrangeDay(orderDay(stops, start, cost), dayStartOf(day, input.pace), plan.bufferMin, limitsOf(day, input), day.date), start).map((c) => c.id)
       // A stop more than an hour and a quarter (real route) from the one before is not a day out from this city.
       const travelOf: TravelLookup = (a, b) => table.get(`${a}>${b}`) ?? null
       const kept: string[] = []
       for (const id of order[i]) {
         const prev = kept.length ? byId.get(kept[kept.length - 1]!) : undefined
         const c = byId.get(id)
-        if (prev && c && legTravel(prev, c, travelOf, limitsOf(day, input).transit).min > MAX_LEG_MIN) {
+        if (prev && c && legTravel(prev, c, travelOf, limitsOf(day, input).transit).min > (input.pinIds?.includes(c.id) || input.pinIds?.includes(prev.id) ? FAR_PIN_MIN : MAX_LEG_MIN)) {
           tooFar.add(i)
           continue
         }
@@ -296,8 +298,20 @@ const LONG_GROUND_KM = 400
  * The journey between two consecutive cities: a Geoapify road route when one exists, else a
  * distance-based estimate; very far apart (or no road, e.g. an island) counts as a flight.
  */
-export async function transferBetween(fetcher: ProviderFetcher, from: PlanInput['destination'], to: PlanInput['destination']): Promise<Transfer> {
+/** Towns without cars: reached by train (or cog railway), never by driving in. */
+/** Time kept for a train journey (changes and getting to the station included): a reservation, not a timetable. */
+export const trainReserveMin = (km: number) => Math.round((60 + (km * 1.3 / 60) * 60) / 15) * 15
+
+const CAR_FREE = /zermatt|采尔马特|wengen|文根|m[üu]rren|米伦|saas[- ]fee|萨斯费|braunwald|riederalp|bettmeralp|belalp|rigi|venezia|venice|威尼斯/i
+
+export async function transferBetween(fetcher: ProviderFetcher, from: PlanInput['destination'], to: PlanInput['destination'], prefer?: 'train'): Promise<Transfer> {
   const t = await transferByRoad(fetcher, from, to)
+  // By train when asked (or into a car-free town): no drive time, a half day kept for it, timetable not checked.
+  const carFree = [from, to].some((d) => CAR_FREE.test(`${d.name} ${d.nameEn ?? ''}`))
+  if ((prefer === 'train' || carFree) && t.mode !== 'flight' && !t.long) {
+    const rail = await bothHaveRail(fetcher, from.latlng, to.latlng)
+    if (rail !== false) return { ...t, mode: 'train', source: 'estimated', minutes: trainReserveMin(haversineKm(from.latlng, to.latlng)), ...(rail ? { rail } : {}) }
+  }
   // Long journeys: is a train possible at all? Only when both towns have a railway station.
   if (t.mode === 'flight' || t.long) {
     const rail = await bothHaveRail(fetcher, from.latlng, to.latlng)
@@ -371,10 +385,11 @@ export async function createPlan(db: DB, fetcher: ProviderFetcher, input: PlanIn
       // reporting never stops the plan
     }
   }
+  let pins: string[][] | undefined
   for (const [i, seg] of segs.entries()) {
     stage('places', i)
     const sub = subInput(input, seg, i, segs.length)
-    if (i > 0) sub.transferIn = await transferBetween(fetcher, segs[i - 1]!.destination, seg.destination)
+    if (i > 0) sub.transferIn = await transferBetween(fetcher, segs[i - 1]!.destination, seg.destination, input.transport)
     const candidates = (await lookups[i]!).filter((c) => !pool.has(c.id))
     // Plan around where the sights are, not the middle of the city's boundary.
     const mid = sightsCentre(candidates, sub.destination.latlng, sub.destination.radiusKm)
@@ -392,6 +407,16 @@ export async function createPlan(db: DB, fetcher: ProviderFetcher, input: PlanIn
         sub.boostIds = candidates.filter((c) => picked.has(c.id)).map((c) => c.id)
       } catch {
         // The plan still works without the assistant's picks.
+      }
+    }
+    // A place that does each named must-do (orangutans → the wildlife centre) is always in the plan.
+    if (input.wishes?.length) {
+      pins ??= wishPicks(input.wishes, (await Promise.allSettled(lookups)).map((r) => (r.status === 'fulfilled' ? r.value.filter((c) => c.source !== 'geoapify' && !pool.has(c.id)) : [])))
+      if (pins[i]!.length) {
+        sub.boostIds = [...new Set([...pins[i]!, ...(sub.boostIds ?? [])])]
+        sub.pinIds = pins[i]!
+        // The whole trip's input too: later steps (real routes, edits) must not trim them either.
+        input.pinIds = [...new Set([...(input.pinIds ?? []), ...pins[i]!])]
       }
     }
     stage('weather', i)
@@ -619,9 +644,14 @@ export function fitIntoDay(db: DB, id: string, lists: string[][], dayIndex: numb
     const p = engine.reschedule(input, candidates, plan, lists.map((l, i) => (i === dayIndex ? order : l)))
     const visits = (p.days[dayIndex]?.items ?? []).filter((x): x is VisitItem => x.kind === 'visit')
     if (!must.every((m) => visits.some((v) => v.candidateId === m))) return false
+    // A relaxed day (or one with children) stays relaxed: not more places than the pace allows, done by early evening.
+    const rule = PACE_RULES[input.pace]
+    const gentle = input.pace === 'relaxed' || !!input.children
+    if (gentle && visits.length > rule.perDay + 1) return false
+    const lastEnd = gentle ? Math.max(rule.latestEnd, 18 * 60) + 30 : 21 * 60
     return visits.every((v) => {
       const c = byId.get(v.candidateId)
-      if (!c || !must.includes(c.id)) return toMin(v.end) <= 21 * 60
+      if (!c || !must.includes(c.id)) return toMin(v.end) <= lastEnd
       return hoursOk(c, date, toMin(v.start), toMin(v.end), holiday) && toMin(v.end) <= 19 * 60
     })
   }
@@ -646,6 +676,25 @@ export function fitIntoDay(db: DB, id: string, lists: string[][], dayIndex: numb
     } else left.push(nid)
   }
   return { order, placed, left }
+}
+
+const ALLERGY_WORDS: Record<string, string> = { peanut: '花生', 'tree nut': '坚果', shellfish: '甲壳类海鲜', fish: '鱼', egg: '鸡蛋', milk: '奶制品', gluten: '麸质', soy: '大豆', sesame: '芝麻' }
+
+/**
+ * The traveller's needs, first in the trip notes (and so on the handbook's first pages): diet, allergies,
+ * mobility, children. Null when there are none.
+ */
+function needsLine(input: PlanInput, lang: 'zh' | 'en'): string | null {
+  const zh = lang === 'zh'
+  const parts: string[] = []
+  if (input.diet) parts.push(zh ? `饮食：${{ vegetarian: '素食', vegan: '全素', halal: '清真' }[input.diet]}` : `Diet: ${input.diet}`)
+  if (input.noFoods?.length) parts.push(zh ? `不吃：${input.noFoods.map((f) => ({ beef: '牛肉', pork: '猪肉' })[f] ?? f).join('、')}` : `Does not eat: ${input.noFoods.join(', ')}`)
+  if (input.allergies?.length) parts.push(zh ? `过敏：${input.allergies.map((a) => ALLERGY_WORDS[a] ?? a).join('、')}（点餐时每次说明）` : `Allergies: ${input.allergies.join(', ')} (say it every time you order)`)
+  if (input.mobility) parts.push(zh ? `行动：${input.mobility === 'wheelchair' ? '轮椅' : '行动不便'}（景点无障碍情况未核实）` : `Mobility: ${input.mobility === 'wheelchair' ? 'wheelchair' : 'limited'} (accessibility not checked)`)
+  if (input.children) parts.push(zh ? `同行儿童：${input.children} 名` : `Children: ${input.children}`)
+  if (input.lessWalking && !input.mobility) parts.push(zh ? '少走路' : 'Little walking')
+  if (!parts.length) return null
+  return `${zh ? '出行需求' : 'Needs'} — ${parts.join(zh ? '；' : '; ')}`
 }
 
 export async function editPlan(db: DB, fetcher: ProviderFetcher, id: string, visitsByDay: string[][]): Promise<PlanView> {
@@ -681,6 +730,7 @@ const TEXT = {
     mealHours: '营业时间与价格未核实，出发前请确认。',
     mealOsm: (h: string) => `营业时间（OpenStreetMap 记录，可能已变动）：${h}。价格未核实，出发前请确认。`,
     noMeal: '附近没有可靠的餐厅数据，请自行选择用餐地点。',
+    noMealDiet: (d: string) => `附近在 OpenStreetMap 里没有标明「${{ vegetarian: '素食', vegan: '全素', halal: '清真' }[d] ?? d}」的餐厅，所以没有推荐。到当地可以用 HappyCow（素食）或 Zabihah（清真）找，点餐时再说明一次。`,
     restNote: '规划器安排的休息时间。',
     km: (km: number) => `距离上一站直线约 ${km} km（不是交通时间）。`,
     travel: (mode: 'walk' | 'drive' | 'transit', min: number, routed: boolean) =>
@@ -690,6 +740,7 @@ const TEXT = {
     transferTitle: (to: string) => `前往${to}`,
     transferDrive: (from: string, h: string, km: number, routed: boolean) =>
       `从${from}开车约 ${h}，约 ${km} km（${routed ? 'Geoapify 路线' : '按直线距离粗估'}，不含休息、加油和路况）。`,
+    transferTrain: (from: string, h: string) => `从${from}坐火车过去。火车时刻没有查，先留出约 ${h}（含去车站和换乘）；请按当地铁路的时刻表调整。`,
     transferFlight: (from: string, km: number, rail?: boolean) =>
       `与${from}相距约 ${km} km，通常要搭飞机${rail ? '（两地都有火车站，也可以查火车 / 夜车）' : ''}。这一天按交通日安排：退房、去机场、值机安检、飞行、入境、到新住处，傍晚才排一两个住处附近的地方。请按你的机票调整时间。`,
     transferLong: (from: string, km: number, h: string, winter: boolean, rail?: boolean) =>
@@ -714,7 +765,7 @@ const TEXT = {
     duration: (min: number) => (min >= 60 ? `${Math.floor(min / 60)} 小时${min % 60 ? ` ${min % 60} 分钟` : ''}` : `${min} 分钟`),
     sun: (rise: string, set: string) => `日出 ${rise} · 日落 ${set}（按天文公式计算），户外景点已尽量排在白天。`,
     climate: (min: number, max: number, wet: number, years: number[]) =>
-      `这几天往年的天气（${years[0]}–${years[years.length - 1]} 年实测，Open-Meteo，不是预报）：最低约 ${Math.round(min)}°C，最高约 ${Math.round(max)}°C，约 ${wet}% 的日子有雨雪。请按这个准备衣物。`,
+      `这几天往年的天气（${years[0]}–${years[years.length - 1]} 年实测，Open-Meteo，不是预报）：最低约 ${Math.round(min)}°C，最高约 ${Math.round(max)}°C，约 ${wet}% 的日子有${min > 2 ? '雨' : '雨雪'}。请按这个准备衣物。`,
     holiday: (_name: string) => '当地公共假期：很多商店、餐厅和景点关门或缩短营业，出发前请逐一确认。',
     polarNight: '极夜：这一天太阳不会升起（按天文公式计算），户外活动请注意照明与安全。',
     extraInfo: '你想做的事：在当地预订（运营商、时间和价格都还没查，旺季请尽早订，选可免费取消的）。',
@@ -738,6 +789,7 @@ const TEXT = {
     mealHours: 'Opening hours and prices not verified. Check before you go.',
     mealOsm: (h: string) => `Opening hours (OpenStreetMap record, may have changed): ${h}. Prices not verified — check before you go.`,
     noMeal: 'No reliable restaurant data nearby — choose a place yourself.',
+    noMealDiet: (d: string) => `No place nearby is marked ${d} in OpenStreetMap, so none is suggested. Locally, HappyCow (vegetarian) or Zabihah (halal) can help — and say it again when ordering.`,
     restNote: 'Break scheduled by the planner.',
     km: (km: number) => `About ${km} km in a straight line from the previous stop (not a travel time).`,
     travel: (mode: 'walk' | 'drive' | 'transit', min: number, routed: boolean) =>
@@ -747,6 +799,7 @@ const TEXT = {
     transferTitle: (to: string) => `To ${to}`,
     transferDrive: (from: string, h: string, km: number, routed: boolean) =>
       `About ${h} by car from ${from}, about ${km} km (${routed ? 'Geoapify route' : 'rough estimate from distance'}; no stops, fuel or traffic).`,
+    transferTrain: (from: string, h: string) => `By train from ${from}. The timetable was not checked: about ${h} is kept for it (getting to the station and changes included) — adjust to the railway's timetable.`,
     transferFlight: (from: string, km: number, rail?: boolean) =>
       `About ${km} km from ${from} — usually a flight${rail ? ' (both towns have a railway station, so a train / night train is worth checking too)' : ''}. This is a travel day: check out, get to the airport, check in, fly, immigration, get to the new hotel; only one or two places near the hotel in the evening. Adjust the times to your tickets.`,
     transferLong: (from: string, km: number, h: string, winter: boolean, rail?: boolean) =>
@@ -771,7 +824,7 @@ const TEXT = {
     duration: (min: number) => (min >= 60 ? `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}` : `${min} min`),
     sun: (rise: string, set: string) => `Sunrise ${rise} · sunset ${set} (astronomical calculation); outdoor sights are kept in daylight where possible.`,
     climate: (min: number, max: number, wet: number, years: number[]) =>
-      `What these days were like in ${years[0]}–${years[years.length - 1]} (observations via Open-Meteo, not a forecast): lows around ${Math.round(min)}°C, highs around ${Math.round(max)}°C, rain or snow on about ${wet}% of days. Pack for that.`,
+      `What these days were like in ${years[0]}–${years[years.length - 1]} (observations via Open-Meteo, not a forecast): lows around ${Math.round(min)}°C, highs around ${Math.round(max)}°C, ${min > 2 ? 'rain' : 'rain or snow'} on about ${wet}% of days. Pack for that.`,
     holiday: (name: string) => `Public holiday (${name}): many shops, restaurants and sights are closed or keep short hours — check each one before you go.`,
     polarNight: 'Polar night: the sun does not rise on this day (astronomical calculation). Plan outdoor time with care.',
     extraInfo: 'One of your must-dos: book it locally (operator, time and price not checked yet; book early in high season, with free cancellation).',
@@ -812,7 +865,7 @@ function stayActivity(st: StaySuggestion, lang: 'zh' | 'en'): ActivityInput {
   }
 }
 
-function activityFor(item: PlanItem, byId: Map<string, Candidate>, lang: 'zh' | 'en'): ActivityInput {
+function activityFor(item: PlanItem, byId: Map<string, Candidate>, lang: 'zh' | 'en', diet?: PlanInput['diet']): ActivityInput {
   const tx = TEXT[lang]
   const nameOf = (c: Candidate) => (lang === 'zh' ? (c.name.zh ?? c.name.en) : (c.name.en ?? c.name.zh)) ?? c.id
   // Only in the trip's language: a Chinese trip never gets an English sentence (and vice versa).
@@ -860,7 +913,7 @@ function activityFor(item: PlanItem, byId: Map<string, Candidate>, lang: 'zh' | 
       durationMin: minutesBetween(m.start, m.end),
       durationProvenance: 'estimated',
       costProvenance: 'unavailable',
-      notes: c ? (c.openingHours ? tx.mealOsm(c.openingHours) : tx.mealHours) : tx.noMeal,
+      notes: c ? (c.openingHours ? tx.mealOsm(c.openingHours) : tx.mealHours) : diet ? tx.noMealDiet(diet) : tx.noMeal,
       ...(c ? {} : { sourceProvider: 'planner' }),
     }
   }
@@ -893,12 +946,14 @@ function activityFor(item: PlanItem, byId: Map<string, Candidate>, lang: 'zh' | 
       title: tx.transferTitle(item.toName),
       durationMin: minutesBetween(item.start, item.end),
       durationProvenance: 'estimated',
-      transportMode: item.long ? 'other' : item.mode === 'flight' ? 'flight' : 'drive',
+      transportMode: item.long ? 'other' : item.mode === 'flight' ? 'flight' : item.mode === 'train' ? 'transit' : 'drive',
       notes: item.long
         ? tx.transferLong(item.fromName, item.km, tx.duration(item.minutes), !!item.winter, item.rail)
         : item.mode === 'flight'
           ? tx.transferFlight(item.fromName, item.km, item.rail)
-          : tx.transferDrive(item.fromName, tx.duration(item.minutes), item.km, routed) + (item.winter ? ` ${tx.winterDrive}` : ''),
+          : item.mode === 'train'
+            ? tx.transferTrain(item.fromName, tx.duration(item.minutes))
+            : tx.transferDrive(item.fromName, tx.duration(item.minutes), item.km, routed) + (item.winter ? ` ${tx.winterDrive}` : ''),
       sourceProvider: routed ? 'geoapify' : 'planner',
     }
   }
@@ -943,16 +998,16 @@ export function applyPlan(db: DB, id: string, opts: { lang: 'zh' | 'en'; name?: 
     travellers: input.travellers,
     budget: input.budget,
     currency: input.currency,
-    notes: tx.notes(new Date().toISOString().slice(0, 10), input.via === 'assistant'),
+    notes: [needsLine(input, opts.lang), tx.notes(new Date().toISOString().slice(0, 10), input.via === 'assistant')].filter(Boolean).join('\n\n'),
   }, opts.userId)
-  setTripNotesAlt(db, trip.id, { lang: other, notes: ox.notes(new Date().toISOString().slice(0, 10), input.via === 'assistant') })
+  setTripNotesAlt(db, trip.id, { lang: other, notes: [needsLine(input, other), ox.notes(new Date().toISOString().slice(0, 10), input.via === 'assistant')].filter(Boolean).join('\n\n') })
   try {
     plan.days.forEach((d, i) => {
       const day = trip.days[i]
       // The planner's lines (hours, travel time, caveats) are app facts, apart from the traveller's notes.
       for (const item of d.items) {
-        const a = activityFor(item, byId, opts.lang)
-        const o = activityFor(item, byId, other)
+        const a = activityFor(item, byId, opts.lang, input.diet)
+        const o = activityFor(item, byId, other, input.diet)
         createActivity(db, trip.id, day.id, { ...a, info: a.notes ?? '', notes: '', alt: { lang: other, title: o.title, info: o.notes ?? '', placeName: o.placeName ?? null, description: o.description ?? '' } })
       }
       for (const st of (plan.stays ?? []).filter((x) => x.dayIndex === i)) {

@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { useSearchParams } from 'react-router'
 import { SelectField } from '../../components/ui/Field'
 import { useI18n } from '../../i18n/I18nProvider'
-import { todayIso } from '../../lib/format'
+import { formatDate, todayIso } from '../../lib/format'
 import { useTrips } from './queries'
 import { useLocalizedTripText } from './useLocalized'
 import type { TripSummary } from './types'
@@ -31,9 +31,12 @@ export function useSelectedTrip() {
 }
 
 /** A trip in a <select>, its name in the reader's language. */
-export function TripOption({ trip }: { trip: Pick<TripSummary, 'id' | 'name' | 'destinationName' | 'countryCode'> & Partial<Pick<TripSummary, 'countryCodes'>> }) {
+export function TripOption({ trip }: { trip: Pick<TripSummary, 'id' | 'name' | 'destinationName' | 'countryCode'> & Partial<Pick<TripSummary, 'countryCodes' | 'startDate' | 'endDate'>> }) {
+  const { lang } = useI18n()
   const text = useLocalizedTripText(trip.name, trip.destinationName, countryParam(trip))
-  return <option value={trip.id}>{text.name}</option>
+  // Dates too: two trips can have the same name.
+  const when = trip.startDate ? ` (${formatDate(trip.startDate, lang, { month: 'short', day: 'numeric' })}${trip.endDate && trip.endDate !== trip.startDate ? `–${formatDate(trip.endDate, lang, { month: 'short', day: 'numeric' })}` : ''})` : ''
+  return <option value={trip.id}>{text.name}{when}</option>
 }
 
 export function TripPicker({ trips, value, onChange }: { trips: TripSummary[]; value: string; onChange: (id: string) => void }) {

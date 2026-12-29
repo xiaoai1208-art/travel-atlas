@@ -83,22 +83,59 @@ export type PopularCity = {
 
 /** Most populous cities of a country according to Wikidata. */
 export async function getPopularCities(fetcher: ProviderFetcher, iso: string, limit = 12): Promise<{ cities: PopularCity[]; fetchedAt: string }> {
-  const query = `
-SELECT ?city ?pop ?coord ?banner ?img ?zh ?zhAny ?en WHERE {
-  ?country wdt:P297 "${iso.replace(/[^A-Z]/g, '')}" .
+  // First the population figures alone (one row per figure: with images and labels in the same query a
+  // city's rows multiplied and pushed Johor Bahru past the limit), then the details of the biggest.
+  const iso2 = iso.replace(/[^A-Z]/g, '')
+  const figures = await sparql(
+    fetcher,
+    `SELECT DISTINCT ?city ?pop ?popDate ?part ?det WHERE {
+  ?country wdt:P297 "${iso2}" .
   FILTER NOT EXISTS { ?country wdt:P576 [] }
-  VALUES ?type { wd:Q515 wd:Q1549591 wd:Q1637706 wd:Q200250 wd:Q5119 wd:Q22865 }
-  ?city wdt:P31 ?type; wdt:P17 ?country; wdt:P1082 ?pop; wdt:P625 ?coord .
+  ?city wdt:P17 ?country .
+  # Any P31 statement, not only the best-ranked (Johor Bahru's preferred type is "city in Malaysia").
+  FILTER EXISTS { ?city p:P31/ps:P31 ?type . VALUES ?type { wd:Q515 wd:Q1549591 wd:Q1637706 wd:Q200250 wd:Q5119 wd:Q22865 } }
   FILTER NOT EXISTS { ?city wdt:P576 [] }
+  ?city p:P1082 ?ps . ?ps ps:P1082 ?pop ; wikibase:rank ?rank . FILTER(?rank != wikibase:DeprecatedRank)
+  OPTIONAL { ?ps pq:P585 ?popDate }
+  OPTIONAL { ?ps pq:P518 ?part }
+  OPTIONAL { ?ps pq:P459 ?det }
+}
+ORDER BY DESC(?pop)
+LIMIT 3000`,
+  )
+  const fetchedAt = figures.fetchedAt
+  // One population per city: its latest dated figure for the city itself — not one that "applies to part",
+  // and not an estimate by another method when plain counts exist (Kuala Lumpur's 9 million is the metro
+  // area's) — then the cities by that figure.
+  const plain = new Set(figures.rows.filter((r) => !r.part && !r.det).map((r) => r.city!.value))
+  const latest = new Map<string, (typeof figures.rows)[number]>()
+  for (const r of figures.rows) {
+    if (r.part) continue
+    if (r.det && plain.has(r.city!.value)) continue
+    const id = r.city!.value
+    const cur = latest.get(id)
+    const d = r.popDate?.value ?? ''
+    const cd = cur?.popDate?.value ?? ''
+    if (!cur || d > cd || (d === cd && Number(r.pop!.value) < Number(cur.pop!.value))) latest.set(id, r)
+  }
+  const top = [...latest.values()].sort((a, b) => Number(b.pop!.value) - Number(a.pop!.value)).slice(0, 40)
+  const details = top.length
+    ? await sparql(
+        fetcher,
+        `SELECT ?city ?coord ?banner ?img ?zh ?zhAny ?en WHERE {
+  VALUES ?city { ${top.map((r) => `wd:${qid(r.city!.value)}`).join(' ')} }
+  ?city wdt:P625 ?coord .
   OPTIONAL { ?city wdt:P948 ?banner }
   OPTIONAL { ?city wdt:P18 ?img }
   OPTIONAL { ?city rdfs:label ?zh FILTER(LANG(?zh) = "zh-hans") }
   OPTIONAL { ?city rdfs:label ?zhAny FILTER(LANG(?zhAny) = "zh-cn") }
   OPTIONAL { ?city rdfs:label ?en FILTER(LANG(?en) = "en") }
-}
-ORDER BY DESC(?pop)
-LIMIT 120`
-  const { rows, fetchedAt } = await sparql(fetcher, query)
+}`,
+      )
+    : { rows: [] as typeof figures.rows }
+  const info = new Map<string, (typeof details.rows)[number]>()
+  for (const d of details.rows) if (!info.has(d.city!.value)) info.set(d.city!.value, d)
+  const rows = top.filter((r) => info.has(r.city!.value)).map((r) => ({ ...info.get(r.city!.value)!, ...r }))
 
   const byCity = new Map<string, PopularCity & { file: string | null }>()
   const seenNames = new Set<string>()

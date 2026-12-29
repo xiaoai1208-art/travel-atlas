@@ -46,9 +46,11 @@ type Chip = { icon: ReactNode; text: string }
 
 const pad2 = (n: number) => String(n).padStart(2, '0')
 /** After this long the handbook stops waiting: anything still loading prints as "not found". */
-const GIVE_UP_MS = 25_000
+const GIVE_UP_MS = 45_000
 const GaveUp = createContext(false)
 const Compact = createContext(false)
+/** Addresses that two different places share (a map lookup's nearest street, not their own): not printed. */
+const SharedAddress = createContext<Set<string>>(new Set())
 type LocalNames = Record<string, { name: string | null; address: string | null }>
 const Local = createContext<LocalNames>({})
 
@@ -88,6 +90,15 @@ const isStay = (a: Activity) => activityKind(a) === 'stay'
  */
 const BOILERPLATE = [/^开放时间：未核实/, /^Opening hours: not verified/, /^营业时间与价格未核实/, /^Opening hours and prices not verified/, /^距离上一站直线约/, /^About [\d.]+ km in a straight line/, /^营业时间：信息不可用/, /^Opening hours: information unavailable/]
 type Travel = { mode: 'walk' | 'drive' | 'transit'; min: number }
+const clockMin = (s: string | null | undefined) => (s && /^\d\d:\d\d/.test(s) ? Number(s.slice(0, 2)) * 60 + Number(s.slice(3, 5)) : null)
+/** Minutes the timetable leaves between the stop before and this one (for checking the route against it). */
+function gapBefore(list: Activity[], i: number): number | undefined {
+  const p = list[i - 1]
+  const s = clockMin(list[i]?.startTime)
+  const ps = clockMin(p?.startTime)
+  if (s === null || ps === null || !p?.durationMin) return undefined
+  return s - (ps + p.durationMin)
+}
 function cleanNotes(notes: string): { hours: string | null; travel: Travel | null; rest: string } {
   let hours: string | null = null
   let travel: Travel | null = null
@@ -158,11 +169,12 @@ function Kicker({ children }: { children: ReactNode }) {
 
 /** Route map image served by our own server (the key stays there). Hidden if the map is unavailable. */
 function StopMap({ stops, h = 360, className }: { stops: Array<{ latlng: [number, number]; label: string }>; h?: number; className?: string }) {
+  const { t } = useI18n()
   const [failed, setFailed] = useState(false)
   if (stops.length === 0 || failed) return null
   const pts = stops.slice(0, 30)
   const src = `/api/geo/staticmap?w=800&h=${h}&pts=${pts.map((s) => `${s.latlng[0].toFixed(5)},${s.latlng[1].toFixed(5)}`).join(';')}&labels=${encodeURIComponent(pts.map((s) => s.label).join(';'))}`
-  return <img src={src} alt="" onError={() => setFailed(true)} className={cn('w-full rounded-xl border border-line object-cover', className)} style={{ aspectRatio: `800 / ${h}` }} />
+  return <img src={src} alt={t('handbook.mapAlt', { n: pts.length })} onError={() => setFailed(true)} className={cn('w-full rounded-xl border border-line object-cover', className)} style={{ aspectRatio: `800 / ${h}` }} />
 }
 
 function CoverSheet({ trip, cover, stops }: { trip: TripDetail; cover: Cover; stops: number }) {
@@ -180,7 +192,7 @@ function CoverSheet({ trip, cover, stops }: { trip: TripDetail; cover: Cover; st
         {src ? (
           <img
             src={src}
-            alt=""
+            alt={cover?.caption ?? trip.name}
             onLoad={(e) => setWide(e.currentTarget.naturalWidth / Math.max(1, e.currentTarget.naturalHeight) > 1.6)}
             onError={() => setAt((i) => i + 1)}
             data-retry="1"
@@ -244,6 +256,9 @@ function imagesLoaded(root: Element | null, timeoutMs: number): Promise<void> {
 
 function OverviewSheet({ trip, budget }: { trip: TripDetail; budget?: BudgetSummary }) {
   const { t, lang } = useI18n()
+  // "出行需求 — 饮食：素食；过敏：花生…" (or "Needs — …"), written by the planner into the trip notes.
+  const needsText = (trip.notes ?? '').split('\n').find((l) => /^(出行需求|Needs) — /.test(l.trim()))
+  const needs = needsText ? needsText.replace(/^(出行需求|Needs) — /, '').split(/[；;]\s*/).filter(Boolean) : null
   const all = trip.days.flatMap((d) => d.activities.filter((a) => a.latlng && !isMeal(a)).map((a) => ({ latlng: a.latlng!, label: String(d.dayIndex + 1) })))
   return (
     <Sheet>
@@ -255,14 +270,25 @@ function OverviewSheet({ trip, budget }: { trip: TripDetail; budget?: BudgetSumm
           { icon: <Users className="size-4" />, label: t('trip.travellers'), value: t('trip.people', { n: trip.travellers }) },
           { icon: <Wallet className="size-4" />, label: t('trip.budget'), value: trip.budget !== null ? formatMoney(trip.budget, trip.currency, lang) : t('trip.noBudget') },
         ].map((s) => (
-          <div key={s.label} className="rounded-xl bg-sage-50 px-4 py-3">
+          <div key={s.label} className="min-w-0 rounded-xl bg-sage-50 px-3 py-3">
             <div className="flex items-center gap-1.5 text-[11px] font-bold text-ink-soft">
               {s.icon} {s.label}
             </div>
-            <div className="mt-1 text-[15px] font-bold text-forest-700">{s.value}</div>
+            <div className="mt-1 text-[15px] font-bold break-words text-forest-700">{s.value}</div>
           </div>
         ))}
       </div>
+      {/* The traveller's needs (diet, allergies, mobility, children) on the first page, not only in the notes. */}
+      {needs && (
+        <div className="mt-3 rounded-xl border-2 border-warning/50 bg-amber-50 px-4 py-3 text-sm">
+          <div className="text-[11px] font-bold text-warning">{t('handbook.needs')}</div>
+          <ul className="mt-1 space-y-0.5 font-bold text-ink">
+            {needs.map((n) => (
+              <li key={n}>{n}</li>
+            ))}
+          </ul>
+        </div>
+      )}
       {budget && trip.budget !== null && <BudgetOver s={budget} className="mt-3" />}
       {budget && trip.budget !== null && <BudgetUnchecked s={budget} className="mt-3" />}
       {all.length > 0 && (
@@ -285,7 +311,7 @@ function OverviewSheet({ trip, budget }: { trip: TripDetail; budget?: BudgetSumm
                 <div className="text-[11px] font-bold text-ink-soft">{formatDate(d.date, lang, { month: 'short', day: 'numeric', weekday: 'short' })}</div>
                 <div className="truncate text-sm text-ink">{hi.length ? hi.map((a) => a.placeName ?? a.title).join(' · ') : t('handbook.freeDay')}</div>
               </div>
-              {thumb && <img src={thumb} alt="" className="size-12 shrink-0 rounded-lg object-cover" />}
+              {thumb && <img src={thumb} alt={hi[0] ? (hi[0].placeName ?? hi[0].title) : ''} className="size-12 shrink-0 rounded-lg object-cover" />}
             </li>
           )
         })}
@@ -294,10 +320,12 @@ function OverviewSheet({ trip, budget }: { trip: TripDetail; budget?: BudgetSumm
   )
 }
 
-function Stop({ a, trip, n, leg, legLoading }: { a: Activity; trip: TripDetail; n: number | null; leg?: DayLeg; legLoading?: boolean }) {
+function Stop({ a, trip, n, leg, legLoading, gapMin }: { a: Activity; trip: TripDetail; n: number | null; leg?: DayLeg; legLoading?: boolean; gapMin?: number }) {
   const { t, lang } = useI18n()
   const gaveUp = useContext(GaveUp)
   const local = useContext(Local)[a.id]
+  const shared = useContext(SharedAddress)
+  const address = a.address && !shared.has(a.address.trim()) ? a.address : null
   const meal = isMeal(a)
   const stay = isStay(a)
   const place = a.placeName && !a.title.includes(a.placeName) ? a.placeName : null
@@ -332,7 +360,7 @@ function Stop({ a, trip, n, leg, legLoading }: { a: Activity; trip: TripDetail; 
               <span className="font-normal text-muted">{t('handbook.transitUnchecked')}</span>
             </div>
           ) : leg ? (
-            <LegBlock leg={leg} toLabel={a.placeName ?? a.title} className="mb-1.5" />
+            <LegBlock leg={leg} toLabel={a.placeName ?? a.title} gapMin={gapMin} className="mb-1.5" />
           ) : legLoading && n !== 1 && a.latlng ? (
             <div className="mb-0.5 text-[10px] text-muted">{t(gaveUp ? 'leg.notFound' : 'leg.loading')}</div>
           ) : travel ? (
@@ -341,7 +369,7 @@ function Stop({ a, trip, n, leg, legLoading }: { a: Activity; trip: TripDetail; 
             a.transportMode && n !== 1 && activityKind(a) !== 'transfer' && <div className="mb-0.5 text-[10px] font-bold text-sage-500">{t('handbook.by', { mode: t(transportLabel[a.transportMode]) })}</div>
           )}
           <div className={cn('text-[15px] leading-snug', meal || stay ? 'font-medium text-ink-soft' : 'font-bold text-ink')}>{a.title}</div>
-          {(place || a.address) && <div className="mt-0.5 text-[12px] text-ink-soft">{[place, a.address].filter(Boolean).join(' · ')}</div>}
+          {(place || address) && <div className="mt-0.5 text-[12px] text-ink-soft">{[place, address].filter(Boolean).join(' · ')}</div>}
           {local && (local.name || local.address) && (
             <div className="mt-1 flex items-start gap-1.5 rounded-lg border border-line bg-white px-2 py-1 text-[12.5px] leading-snug text-ink">
               <CarTaxiFront className="mt-0.5 size-3.5 shrink-0 text-sage-500" aria-label={t('handbook.forDriver')} />
@@ -364,7 +392,7 @@ function Stop({ a, trip, n, leg, legLoading }: { a: Activity; trip: TripDetail; 
           )}
           {rest && <p className="mt-1 line-clamp-3 text-[10.5px] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-line text-muted">{rest}</p>}
         </div>
-        {a.imageUrl && <img src={a.imageUrl} alt="" className="size-20 shrink-0 rounded-xl object-cover" />}
+        {a.imageUrl && <img src={a.imageUrl} alt={a.placeName ?? a.title} className="size-20 shrink-0 rounded-xl object-cover" />}
       </div>
     </li>
   )
@@ -457,7 +485,7 @@ function DaySheet({ day, trip, fallbackAt, forecastOn }: { day: TripDay; trip: T
       ) : (
         <ol className="mt-6">
           {day.activities.map((a, i) => (
-            <Stop key={a.id} a={a} trip={trip} n={numbered[i]} leg={legTo.get(a.id)} legLoading={dirs.isLoading} />
+            <Stop key={a.id} a={a} trip={trip} n={numbered[i]} leg={legTo.get(a.id)} legLoading={dirs.isLoading} gapMin={gapBefore(day.activities, i)} />
           ))}
         </ol>
       )}
@@ -603,6 +631,7 @@ function HandbookBody() {
   const [printing, setPrinting] = useState(false)
   // Never wait for ever: after GIVE_UP_MS printing is allowed and what is missing prints as "not found".
   const [gaveUp, setGaveUp] = useState(false)
+  const [printOk, setPrintOk] = useState(false)
   const compact = params.get('compact') === '1'
   useEffect(() => {
     const timer = setTimeout(() => setGaveUp(true), GIVE_UP_MS)
@@ -699,7 +728,20 @@ function HandbookBody() {
     ...(cover ? [{ what: cover.caption ?? t('handbook.coverPhoto'), credit: cover.credit, url: cover.sourceUrl }] : []),
     ...trip.days.flatMap((d) => d.activities.filter((a) => a.imageUrl && a.imageAttribution).map((a) => ({ what: a.placeName ?? a.title, credit: a.imageAttribution!, url: a.sourceUrl }))),
   ]
+  const sharedAddresses = (() => {
+    const by = new Map<string, Set<string>>()
+    for (const a of trip.days.flatMap((d) => d.activities)) {
+      if (!a.address) continue
+      const k = a.address.trim()
+      by.set(k, (by.get(k) ?? new Set()).add((a.placeName ?? a.title).trim()))
+    }
+    return new Set([...by].filter(([, names]) => names.size > 1).map(([k]) => k))
+  })()
   const hasBudget = budget.data && (budget.data.plannedTotal > 0 || budget.data.actualTotal > 0)
+  // What is still wrong with the plan, said before printing (a handbook is what people carry on the trip).
+  const fails = (checks.data?.checks ?? []).filter((c) => c.level === 'fail')
+  const noStays = trip.days.length > 1 && !trip.days.some((d) => d.activities.some(isStay))
+  const issues = fails.length > 0 || noStays
   const hasChecklist = (checklist.data?.length ?? 0) > 0
 
   return (
@@ -739,16 +781,35 @@ function HandbookBody() {
             />
             {t('handbook.compact')}
           </label>
-          <Button icon={<Printer className="size-4" />} onClick={() => void printWhenReady()} disabled={notReady}>
+          <Button icon={<Printer className="size-4" />} onClick={() => void printWhenReady()} disabled={notReady || (issues && !printOk)}>
             {notReady ? t('handbook.preparing') : stillLoading ? t('handbook.printAnyway') : t('handbook.print')}
           </Button>
         </div>
       </div>
       <p className="no-print mx-auto mb-6 max-w-[210mm] text-xs text-ink-soft">{t('handbook.printHint')}</p>
+      {issues && (
+        <div role="alert" className="no-print mx-auto -mt-3 mb-6 max-w-[210mm] rounded-xl border border-warning/40 bg-amber-50 px-4 py-3 text-sm text-ink">
+          <div className="font-bold text-warning">{t('handbook.issuesTitle')}</div>
+          <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs">
+            {fails.length > 0 && <li>{t('handbook.issuesFails', { n: fails.length })}</li>}
+            {noStays && <li>{t('handbook.issuesNoStays')}</li>}
+          </ul>
+          <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
+            <Link to={`/trips/${trip.id}?tab=${fails.length ? 'overview' : 'stay'}`} className="font-bold text-forest-700 underline">
+              {t('handbook.issuesFix')}
+            </Link>
+            <label className="inline-flex items-center gap-1.5 font-bold text-ink-soft">
+              <input type="checkbox" checked={printOk} onChange={(e) => setPrintOk(e.target.checked)} />
+              {t('handbook.issuesPrintAnyway')}
+            </label>
+          </div>
+        </div>
+      )}
       {!online && <p className="no-print mx-auto -mt-4 mb-6 max-w-[210mm] text-xs text-warning">{t('handbook.offline')}</p>}
       {stillLoading && <p className="no-print mx-auto -mt-4 mb-6 max-w-[210mm] text-xs text-warning">{t('handbook.stillLoading', { n: fetching })}</p>}
 
       <GaveUp.Provider value={gaveUp}>
+      <SharedAddress.Provider value={sharedAddresses}>
       <Local.Provider value={localNames.data?.places ?? {}}>
       <Compact.Provider value={compact}>
       <div className={cn('handbook-pages', compact && 'handbook-compact')}>
@@ -817,6 +878,7 @@ function HandbookBody() {
       </div>
       </Compact.Provider>
       </Local.Provider>
+      </SharedAddress.Provider>
       </GaveUp.Provider>
     </Container>
   )

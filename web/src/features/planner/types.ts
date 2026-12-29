@@ -82,7 +82,7 @@ export type VisitItem = {
 export type MealItem = { kind: 'meal'; meal: 'lunch' | 'dinner'; start: string; end: string; suggestionId: string | null; suggestionKm: number | null }
 /** `free` = an afternoon left open on purpose. */
 export type RestItem = { kind: 'rest'; start: string; end: string; free?: boolean }
-export type Transfer = { fromName: string; toName: string; minutes: number; km: number; mode: 'drive' | 'flight'; source: 'routed' | 'estimated'; long?: boolean; winter?: boolean; rail?: boolean }
+export type Transfer = { fromName: string; toName: string; minutes: number; km: number; mode: 'drive' | 'flight' | 'train'; source: 'routed' | 'estimated'; long?: boolean; winter?: boolean; rail?: boolean }
 /** `edge`: landing at the start / going home at the end of the trip; `timeKnown`: the traveller gave the time. */
 export type TransferItem = Transfer & { kind: 'transfer'; start: string; end: string; edge?: 'arrive' | 'leave'; timeKnown?: boolean; flightDay?: boolean }
 export type PlanItem = VisitItem | MealItem | RestItem | TransferItem

@@ -295,7 +295,8 @@ test('Portland, Maine: the state goes into the search', async () => {
 
 const penangState = {
   place_id: 1, osm_type: 'relation', osm_id: 4445131, lat: '5.39', lon: '100.26', category: 'boundary', type: 'administrative', addresstype: 'state',
-  name: 'Penang', display_name: 'Penang, Malaysia', address: { country_code: 'my' }, extratags: { wikidata: 'Q188096' }, namedetails: { 'name:en': 'Penang' }, importance: 0.6,
+  // Nominatim answers in the asked language (accept-language zh): the state's name is 槟城.
+  name: '槟城', display_name: '槟城, 马来西亚', address: { country_code: 'my' }, extratags: { wikidata: 'Q188096' }, namedetails: { 'name:en': 'Penang', 'name:zh': '槟城' }, importance: 0.6,
 }
 function penangCtx(llm: unknown) {
   return ctxWith((id, req) => {
@@ -342,4 +343,70 @@ test('“槟城” is kept even when the model lists no place at all', async () 
   const conv = createConversation(ctx, 'zh')
   await sendMessage(ctx, conv.id, '槟城3天，预算1500马币，喜欢历史和小吃', 'zh')
   assert.deepEqual(getConversation(ctx, conv.id).state.brief.cities.map((x) => x.name), ['George Town'])
+})
+
+// ---------- 第四轮 QA：中文地名 ----------
+
+test('“巴厘岛” is Bali (Wikidata’s Chinese name), not a village OpenStreetMap finds; junk names find nothing', async () => {
+  const ctx = ctxWith((id, req) => {
+    const url = req.url ?? ''
+    if (id === 'nominatim') return [{ place_id: 9, osm_type: 'node', osm_id: 1, lat: '52.1', lon: '45.2', category: 'place', type: 'village', addresstype: 'village', name: '巴利', display_name: '巴利, 俄罗斯', address: { country_code: 'ru' }, extratags: {}, namedetails: {}, importance: 0.2 }]
+    if (id === 'wikidata' && url.includes('wbsearchentities')) return url.includes(encodeURIComponent('巴厘岛')) ? { search: [{ id: 'Q3940', label: '巴厘岛', match: { type: 'label', text: '巴厘岛' } }] } : { search: [] }
+    if (id === 'wikidata' && url.includes('P625'))
+      return { results: { bindings: [{ i: { value: 'http://www.wikidata.org/entity/Q3940' }, coord: { value: 'Point(115.1 -8.4)' }, cc: { value: 'ID' }, type: { value: 'http://www.wikidata.org/entity/Q23442' }, links: { value: '180' }, en: { value: 'Bali' }, zh: { value: '巴厘岛' }, area: { value: '5780' }, place: { value: 'true' } }] } }
+    if (id === 'wikidata') return { results: { bindings: [] } }
+    if (id === 'wikipedia') return { query: {} }
+    throw new Error('offline')
+  })
+  const bali = await resolveCity(ctx, '巴厘岛', null, 'zh', [])
+  assert.equal(bali?.countryCode, 'ID')
+  assert.equal(bali?.nameEn, 'Bali')
+  assert.equal(await resolveCity(ctx, 'Asia/Tokyo timezone', 'JP', 'zh', []), null)
+  assert.equal(await resolveCity(ctx, '玻璃桥', 'CN', 'zh', []), null, 'a name the map does not have exactly is not swapped for another place')
+})
+
+test('a place the traveller rejects is not where the trip goes', async () => {
+  const { placeWordsInText } = await import('../src/assistant/textRules.ts')
+  assert.deepEqual(placeWordsInText('长沙3天，不要去橘子洲，想看玻璃桥'), ['长沙'])
+})
+
+// ---------- QA 第 2 轮回归：大城市排在同名小地方前面 ----------
+
+test('big cities come before same-named small places (巴黎 is in France, 上海 is not 上海县, 新加坡 is not the expo)', async () => {
+  const { searchCities } = await import('../src/services/geocode.ts')
+  const wd = (q: string, cc: string, links: number, zh: string, en: string, place = true) => ({ i: { value: `http://www.wikidata.org/entity/${q}` }, coord: { value: 'Point(2.35 48.85)' }, cc: { value: cc }, links: { value: String(links) }, zh: { value: zh }, en: { value: en }, place: { value: place ? 'true' : 'false' } })
+  const cases: Record<string, { osm: unknown[]; search: unknown[]; rows: unknown[]; want: string }> = {
+    巴黎: {
+      osm: [{ osm_type: 'relation', osm_id: 7444, lat: '48.85', lon: '2.35', category: 'boundary', type: 'administrative', addresstype: 'city', name: '巴黎', display_name: '巴黎, 法兰西岛大区, 法国', address: { country_code: 'fr' }, extratags: { wikidata: 'Q90' }, importance: 0.88 }],
+      search: [{ id: 'Q90', label: '巴黎', match: { type: 'label', text: '巴黎' } }, { id: 'Q3181341', label: '帕里斯', match: { type: 'label', text: '巴黎' } }],
+      rows: [wd('Q90', 'FR', 300, '巴黎', 'Paris'), wd('Q3181341', 'US', 60, '巴黎', 'Paris')],
+      want: 'FR',
+    },
+    上海: {
+      osm: [{ osm_type: 'relation', osm_id: 913067, lat: '31.2', lon: '121.4', category: 'boundary', type: 'administrative', addresstype: 'state', name: '上海市', display_name: '上海市, 中国', address: { country_code: 'cn' }, extratags: { wikidata: 'Q8686' }, importance: 0.8 }],
+      search: [{ id: 'Q8686', label: '上海市', match: { type: 'label', text: '上海市' } }, { id: 'Q11359590', label: '上海县', match: { type: 'label', text: '上海县' } }],
+      rows: [wd('Q8686', 'CN', 280, '上海市', 'Shanghai'), wd('Q11359590', 'CN', 7, '上海县', 'Shanghai County')],
+      want: 'Q8686',
+    },
+    新加坡: {
+      osm: [{ osm_type: 'relation', osm_id: 536780, lat: '1.35', lon: '103.8', category: 'boundary', type: 'administrative', addresstype: 'country', name: '新加坡', display_name: '新加坡', address: { country_code: 'sg' }, extratags: { wikidata: 'Q334' }, importance: 0.85 }],
+      search: [{ id: 'Q7522965', label: '新加坡', match: { type: 'label', text: '新加坡' } }],
+      rows: [wd('Q7522965', 'SG', 7, '新加坡博览中心', 'Singapore Expo', false)],
+      want: 'Q334',
+    },
+  }
+  for (const [q, c] of Object.entries(cases)) {
+    const ctx = ctxWith((id, req) => {
+      const url = req.url ?? ''
+      if (id === 'nominatim') return c.osm
+      if (id === 'wikidata' && url.includes('wbsearchentities')) return { search: c.search }
+      if (id === 'wikidata' && url.includes('P625')) return { results: { bindings: c.rows } }
+      if (id === 'wikidata' && url.includes('sitelinks')) return { results: { bindings: [{ i: { value: 'http://www.wikidata.org/entity/Q334' }, links: { value: '300' } }] } }
+      if (id === 'wikidata') return { results: { bindings: [] } }
+      if (id === 'wikipedia') return { query: {} }
+      throw new Error('offline')
+    })
+    const top = (await searchCities(ctx.fetcher, q, 'zh'))[0]
+    assert.ok(top && (top.countryCode === c.want || top.wikidataId === c.want), `${q}: ${JSON.stringify(top)}`)
+  }
 })

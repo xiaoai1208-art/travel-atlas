@@ -31,6 +31,16 @@ export const TYPE_RULES: Record<string, TypeRule> = {
   Q163687: { label: 'basilica', categories: ['history', 'architecture'], indoor: true, visitMin: 60 },
   Q160742: { label: 'abbey', categories: ['history', 'architecture'], indoor: true, visitMin: 60 },
   Q32815: { label: 'mosque', categories: ['history', 'architecture'], indoor: true, visitMin: 45 },
+  // The more exact kinds Wikidata often uses instead (the Mezquita of Córdoba is a "congregational mosque"
+  // and a "Catholic cathedral" only): without them the best-known buildings were dropped as unknown.
+  Q1454820: { label: 'congregational mosque', categories: ['history', 'architecture'], indoor: true, visitMin: 60 },
+  Q56242215: { label: 'Catholic cathedral', categories: ['history', 'architecture'], indoor: true, visitMin: 60 },
+  Q56242250: { label: 'Anglican cathedral', categories: ['history', 'architecture'], indoor: true, visitMin: 60 },
+  Q1088552: { label: 'Catholic church building', categories: ['history', 'architecture'], indoor: true, visitMin: 45, weight: 0.85 },
+  Q120560: { label: 'minor basilica', categories: ['history', 'architecture'], indoor: true, visitMin: 60 },
+  Q2031836: { label: 'Eastern Orthodox church', categories: ['history', 'architecture'], indoor: true, visitMin: 45, weight: 0.85 },
+  Q44613: { label: 'monastery', categories: ['history', 'architecture'], visitMin: 60 },
+  Q34627: { label: 'synagogue', categories: ['history', 'architecture'], indoor: true, visitMin: 45, weight: 0.85 },
   Q845945: { label: 'Shinto shrine', categories: ['history'], visitMin: 60 },
   Q5393308: { label: 'Buddhist temple', categories: ['history', 'architecture'], indoor: true, visitMin: 60 },
   Q842402: { label: 'Hindu temple', categories: ['history', 'architecture'], indoor: true, visitMin: 45 },
@@ -49,6 +59,18 @@ export const TYPE_RULES: Record<string, TypeRule> = {
   Q2319498: { label: 'architectural landmark', categories: ['architecture'], visitMin: 45, weight: 1.1 },
   Q12518: { label: 'tower', categories: ['architecture'], visitMin: 45 },
   Q1440300: { label: 'observation tower', categories: ['architecture'], visitMin: 60 },
+  // Petronas Towers, Taipei 101, Burj Khalifa: the city's best-known sights are often skyscrapers.
+  Q11303: { label: 'skyscraper', categories: ['architecture'], visitMin: 60 },
+  Q1349836: { label: 'twin towers', categories: ['architecture'], visitMin: 60 },
+  // Reached when a trip asks for them ("滑雪", "葡萄酒"): a ski area is most of a day, a winery a visit.
+  Q130003: { label: 'ski resort', categories: ['nature', 'adventure'], visitMin: 300, weight: 0.9 },
+  Q156362: { label: 'winery', categories: ['food'], visitMin: 120, weight: 0.8 },
+  Q22746: { label: 'wine region', categories: ['food', 'nature'], visitMin: 180, weight: 0.7 },
+  // Only reached when a trip asks for islands ("跳岛", "海岛"): a half day out by boat.
+  Q23442: { label: 'island', categories: ['nature'], visitMin: 240, weight: 0.8 },
+  // Only reached through the city's best-known places (Petronas Towers): office towers are not searched for.
+  Q18142: { label: 'high-rise building', categories: ['architecture'], visitMin: 45, weight: 0.7 },
+  Q1021645: { label: 'office building', categories: ['architecture'], visitMin: 45, weight: 0.6 },
   Q177305: { label: 'observation deck', categories: ['architecture'], visitMin: 60 },
   Q12280: { label: 'bridge', categories: ['architecture'], visitMin: 30, weight: 0.7 },
   Q174782: { label: 'square', categories: ['architecture'], visitMin: 30, weight: 0.7 },
@@ -108,9 +130,9 @@ export const TYPE_RULES: Record<string, TypeRule> = {
 
 /** Search groups: one Wikidata search each, so every preference gets its own share of results. */
 export const SEARCH_GROUPS: Record<string, { types: string[]; limit: number }> = {
-  sights: { types: ['Q570116', 'Q2319498', 'Q12518', 'Q1440300', 'Q177305', 'Q12280', 'Q174782', 'Q15243209', 'Q16560', 'Q23413', 'Q4989906'], limit: 50 },
+  sights: { types: ['Q570116', 'Q2319498', 'Q12518', 'Q1440300', 'Q11303', 'Q1349836', 'Q177305', 'Q12280', 'Q174782', 'Q15243209', 'Q16560', 'Q23413', 'Q4989906'], limit: 50 },
   history: {
-    types: ['Q839954', 'Q44539', 'Q16970', 'Q2977', 'Q163687', 'Q160742', 'Q32815', 'Q845945', 'Q5393308', 'Q842402', 'Q2680845', 'Q1151612', 'Q697295', 'Q199451', 'Q180987', 'Q162875', 'Q57821', 'Q1785071', 'Q1081138', 'Q109607', 'Q179700'],
+    types: ['Q839954', 'Q44539', 'Q16970', 'Q2977', 'Q163687', 'Q160742', 'Q32815', 'Q1454820', 'Q56242215', 'Q120560', 'Q44613', 'Q845945', 'Q5393308', 'Q842402', 'Q2680845', 'Q1151612', 'Q697295', 'Q199451', 'Q180987', 'Q162875', 'Q57821', 'Q1785071', 'Q1081138', 'Q109607', 'Q179700'],
     limit: 50,
   },
   museums: { types: ['Q33506', 'Q207694', 'Q1007870', 'Q16735822', 'Q17431399', 'Q1970365', 'Q588140', 'Q842478', 'Q24354'], limit: 40 },
@@ -163,7 +185,7 @@ const FULL_DAY = new Set(['Q2416723', 'Q194195', 'Q740326'])
 export const isFullDay = (c: Typed) => has(c, FULL_DAY)
 
 /** Mountains, national parks, nature reserves, hiking trails: a long outing in daylight, never on a travel day. */
-const OUTING = new Set(['Q8502', 'Q46169', 'Q179049', 'Q2143825'])
+const OUTING = new Set(['Q8502', 'Q46169', 'Q179049', 'Q2143825', 'Q23442'])
 export const isOuting = (c: Typed) => has(c, OUTING) && !isFullDay(c)
 
 /** A resort umbrella item ("Tokyo Disney Resort") next to the parks it contains. */
@@ -210,7 +232,7 @@ const servesFoodOnly = (c: Typed) => c.typeIds.every((t) => SERVES_FOOD.has(t))
 /** Broad families for variety (six museums of different kinds are still six museums). */
 const FAMILY: Array<[string, Set<string>]> = [
   ['museum', new Set(['Q33506', 'Q207694', 'Q1007870', 'Q16735822', 'Q17431399', 'Q1970365', 'Q588140', 'Q842478'])],
-  ['worship', new Set(['Q44539', 'Q16970', 'Q2977', 'Q163687', 'Q160742', 'Q32815', 'Q845945', 'Q5393308', 'Q842402', 'Q2680845', 'Q1151612', 'Q697295', 'Q199451', 'Q180987'])],
+  ['worship', new Set(['Q44539', 'Q16970', 'Q2977', 'Q163687', 'Q160742', 'Q32815', 'Q1454820', 'Q56242215', 'Q56242250', 'Q1088552', 'Q120560', 'Q2031836', 'Q44613', 'Q34627', 'Q845945', 'Q5393308', 'Q842402', 'Q2680845', 'Q1151612', 'Q697295', 'Q199451', 'Q180987'])],
   ['green', new Set(['Q22698', 'Q1107656', 'Q15835', 'Q167346'])],
   ['palace', new Set(['Q16560', 'Q23413', 'Q57821', 'Q1785071'])],
   ['shopping', new Set(['Q11315', 'Q216107', 'Q21000333', 'Q62685721', 'Q96288394', 'Q330284', 'Q132510', 'Q2080521', 'Q123705', 'Q202509'])],
@@ -228,6 +250,17 @@ const nameText = (c: Named) => `${c.name.en ?? ''} ${c.name.zh ?? ''}`
 const NOT_A_SIGHT = new Set(['Q27686', 'Q55488', 'Q1339195', 'Q928830', 'Q494829', 'Q1248784', 'Q18543139', 'Q644371', 'Q4663385', 'Q1195942'])
 const NOT_A_SIGHT_NAME = /\b(hotel|hostel|railway station|central station|train station|bus station|metro station|airport|terminal)\b|酒店|饭店|旅馆|火车站|中央车站|汽车站|地铁站|机场/i
 export const notASight = (c: Named) => has(c, NOT_A_SIGHT) || NOT_A_SIGHT_NAME.test(nameText(c))
+
+/** Kinds of place a traveller can rule out ("不要寺庙", "no temples"): matched by name and by type. */
+export const AVOID_KINDS = {
+  temple: { name: /\btemples?\b|\bshrines?\b|\bwat\b|\bpura\b|\bkuil\b|\btokong\b|寺|庙|神社|-ji\b|jinja|taisha|宫观/i, types: ['Q44539', 'Q842402', 'Q5393308', 'Q845945', 'Q2061186', 'Q1128397'] },
+  church: { name: /\b(church|cathedral|chapel|basilica)\b|教堂/i, types: ['Q16970', 'Q2977', 'Q108325', 'Q163687', 'Q56242215', 'Q56242250', 'Q1088552', 'Q120560', 'Q2031836'] },
+  mosque: { name: /\bmosque\b|\bmasjid\b|清真寺/i, types: ['Q32815', 'Q1454820'] },
+  museum: { name: /museum|gallery|博物馆|美术馆|museo|musée/i, types: ['Q33506', 'Q207694'] },
+  shopping: { name: /\bmall\b|shopping|market|商场|购物|市场|outlet/i, types: ['Q11315', 'Q330284'] },
+} as const
+export type AvoidKind = keyof typeof AVOID_KINDS
+export const isKind = (c: Named, k: AvoidKind) => AVOID_KINDS[k].types.some((t) => c.typeIds.includes(t)) || AVOID_KINDS[k].name.test(nameText(c))
 
 /** Churches and chapels (not temples or shrines): a trip sees a few, not six. */
 const CHURCH_NAME = /\b(church|cathedral|chapel|basilica|kirke|kirkko|kyrka|kirche|dom|église|chiesa|iglesia|igreja)\b|教堂|礼拜堂/i
@@ -253,6 +286,9 @@ export const isSummerPlace = (c: Typed) => has(c, SUMMER)
 /** Wild nature that needs daylight and a way in: mountains, national parks, reserves, trails, waterfalls, glaciers. */
 const WILD = new Set(['Q8502', 'Q46169', 'Q179049', 'Q2143825', 'Q34038', 'Q35666', 'Q5421955'])
 export const isWild = (c: Typed) => has(c, WILD)
+/** Mountain peaks and volcanoes: looked at, not visited — only the famous ones (Matterhorn, Fuji) are stops. */
+const PEAK = new Set(['Q8502', 'Q8072', 'Q212057', 'Q169358', 'Q1595289', 'Q207326'])
+export const isPeak = (c: Typed) => has(c, PEAK)
 
 /**
  * Places with no opening hours to check: districts, squares, streets, bridges, parks, viewpoints,
@@ -353,3 +389,11 @@ export function servesLocalFood(c: { name: { zh: string | null; en: string | nul
   const foreign = FOREIGN_NAME.find(([re]) => re.test(name))
   return !foreign || own.includes(foreign[1])
 }
+
+/**
+ * Places not open to visitors and dangerous to walk (the unrestored "wild" Great Wall at Jiankou, where
+ * people have died): never planned, even when asked for by name — a restored, open section is chosen instead.
+ */
+const UNSAFE = /箭扣|野长城|未开放|未修缮|jiankou|wild (great )?wall|unrestored|not open to (the )?public|closed to (the )?public/i
+export const isUnsafe = (c: { name: { zh: string | null; en: string | null }; description?: { zh: string | null; en: string | null } }) =>
+  UNSAFE.test([c.name.zh, c.name.en, c.description?.zh, c.description?.en].filter(Boolean).join(' '))

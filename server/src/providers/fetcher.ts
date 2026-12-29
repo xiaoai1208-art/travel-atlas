@@ -39,6 +39,16 @@ function utcDay(d = new Date()) {
 }
 
 /**
+ * The day a provider's daily quota counts in. Most reset at 00:00 UTC; Google's free Gemini quota resets at
+ * midnight Pacific time, so its count is kept per Pacific day (marked "PT" so it never mixes with a UTC day).
+ */
+export function quotaDay(id: ProviderId, d = new Date()) {
+  const tz = providers[id].resetTimeZone
+  if (!tz) return utcDay(d)
+  return `${new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)} PT`
+}
+
+/**
  * The single path through which the server talks to third-party data providers.
  * Handles: missing keys, caching, rate limiting, daily quota protection,
  * retries with backoff, stale-cache fallback and usage accounting.
@@ -67,7 +77,7 @@ export class ProviderFetcher {
   }
 
   usageToday(id: ProviderId): { calls: number; errors: number } {
-    const row = this.db.prepare('SELECT calls, errors FROM api_usage WHERE provider = ? AND day = ?').get(id, utcDay()) as
+    const row = this.db.prepare('SELECT calls, errors FROM api_usage WHERE provider = ? AND day = ?').get(id, quotaDay(id)) as
       | { calls: number; errors: number }
       | undefined
     return { calls: row?.calls ?? 0, errors: row?.errors ?? 0 }
@@ -109,7 +119,7 @@ export class ProviderFetcher {
         `INSERT INTO api_usage (provider, day, calls, errors) VALUES (?, ?, 1, ?)
          ON CONFLICT (provider, day) DO UPDATE SET calls = calls + 1, errors = errors + excluded.errors`,
       )
-      .run(id, utcDay(), failed ? 1 : 0)
+      .run(id, quotaDay(id), failed ? 1 : 0)
   }
 
   private cacheKey(id: ProviderId, req: ProviderRequest) {
@@ -157,7 +167,7 @@ export class ProviderFetcher {
 
     // Daily quota protection
     if (this.usageToday(id).calls >= cfg.dailyLimit) {
-      return serveStale(new ProviderError(id, 'quota_exceeded', `Daily limit reached for ${cfg.name} (${cfg.dailyLimit} calls). It resets at 00:00 UTC.`))
+      return serveStale(new ProviderError(id, 'quota_exceeded', `Daily limit reached for ${cfg.name} (${cfg.dailyLimit} calls). It resets at 00:00 ${cfg.resetTimeZone ? 'Pacific time' : 'UTC'}.`))
     }
 
     let lastError: ProviderError | undefined

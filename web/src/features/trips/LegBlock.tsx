@@ -42,7 +42,7 @@ function useDistance() {
  * distance and time, and for public transport every step (walk to the station, line and direction,
  * where to get off, changes). `toLabel`: the destination as the page names it (in the page's language).
  */
-export function LegBlock({ leg, toLabel, className }: { leg: DayLeg; toLabel?: string; className?: string }) {
+export function LegBlock({ leg, toLabel, className, gapMin }: { leg: DayLeg; toLabel?: string; className?: string; gapMin?: number }) {
   const { t, lang } = useI18n()
   const dist = useDistance()
   const d = leg.dir
@@ -74,6 +74,9 @@ export function LegBlock({ leg, toLabel, className }: { leg: DayLeg; toLabel?: s
       </>
     )
   }
+  // The way shown takes longer than the timetable leaves: said, so the times after it are read as later.
+  const takes = d.pick === 'walk' ? d.walk?.min : d.pick === 'transit' ? tr?.min : d.drive?.min
+  const late = gapMin !== undefined && takes !== undefined && takes > Math.max(0, gapMin) + 5 ? takes - Math.max(0, gapMin) : 0
   // The other way, for comparison.
   const other =
     d.pick === 'transit' && d.walk
@@ -95,6 +98,7 @@ export function LegBlock({ leg, toLabel, className }: { leg: DayLeg; toLabel?: s
         {other ? ` · ${other}` : ''}
         {d.transitStatus === 'error' && ` · ${t('leg.transitError')}`}
       </div>
+      {late > 0 && <div className="mt-0.5 text-[10.5px] font-bold text-warning">{t('leg.tight', { gap: Math.max(0, gapMin!), n: late })}</div>}
       {d.pick === 'transit' && tr && (
         <ol className="mt-1.5 space-y-1">
           {tr.steps.map((s, i) => {

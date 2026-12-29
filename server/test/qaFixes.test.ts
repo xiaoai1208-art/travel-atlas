@@ -225,3 +225,170 @@ test('the trip’s place is read from the message even when the model leaves it 
   assert.deepEqual(placeWordsInText('Penang 3 days, love history'), ['Penang'])
   assert.deepEqual(placeWordsInText('a trip to Penang in January'), ['Penang'])
 })
+
+test('money, flights, pace and family size are read as written (round 4)', async () => {
+  const { moneyInText, flightsInText, paceInText, relativeDayInText } = await import('../src/assistant/textRules.ts')
+  assert.deepEqual(moneyInText('新加坡2天，RM3000'), { amount: 3000, currency: 'MYR' }, 'RM is ringgit, even for Singapore')
+  assert.deepEqual(moneyInText('Langkawi 3 hari, 4 orang, bajet RM2000, halal'), { amount: 2000, currency: 'MYR' })
+  assert.deepEqual(moneyInText('S$1,500'), { amount: 1500, currency: 'SGD' })
+  assert.deepEqual(flightsInText('10:00 到、20:00 飞、含机票、从吉隆坡出发'), { arriveAt: '10:00', leaveAt: '20:00', origin: '吉隆坡', withFlights: true })
+  assert.deepEqual(flightsInText('早上10点落地，晚上8点的飞机'), { arriveAt: '10:00', leaveAt: '20:00' })
+  assert.equal(paceInText('看大象，慢节奏'), 'relaxed')
+  assert.equal(relativeDayInText('明天出发', '2026-12-28'), '2026-12-29')
+  assert.deepEqual(peopleInText('Langkawi 3 hari, 4 orang'), { total: 4, children: null })
+  assert.deepEqual(peopleInText('一家四口去沙巴'), { total: 4, children: null })
+  assert.equal(peopleInText('我带70岁的父亲去曼谷')?.total, 2, 'the traveller counts too')
+})
+
+test('allergies and wheelchairs are read, and allergen dishes kept out (round 4)', async () => {
+  const { allergiesInText, mobilityInText } = await import('../src/assistant/textRules.ts')
+  const { freeOfAllergens } = await import('../src/assistant/tripCheck.ts')
+  assert.deepEqual(allergiesInText('父亲对花生严重过敏'), ['peanut'])
+  assert.deepEqual(allergiesInText('I have a shellfish allergy'), ['shellfish'])
+  assert.equal(mobilityInText('他坐轮椅'), 'wheelchair')
+  assert.equal(mobilityInText('妈妈腿脚不好'), 'limited')
+  assert.equal(freeOfAllergens('泰式炒河粉', ['peanut']), false)
+  assert.equal(freeOfAllergens('可以试试沙爹。', ['peanut']), false)
+  assert.equal(freeOfAllergens('海南鸡饭', ['peanut']), true)
+})
+
+test('official advisories: level 4 is found by the feed’s country name', async () => {
+  const { seriousAdvisories } = await import('../src/services/advisory.ts')
+  const fetcher = {
+    fetchJson: async () => ({
+      data: [
+        { Title: 'Afghanistan - Level 4: Do Not Travel', Link: 'https://travel.state.gov/af' },
+        { Title: 'Burma - Level 4: Do Not Travel', Link: 'https://travel.state.gov/mm' },
+        { Title: 'Thailand - Level 1: Exercise Normal Precautions', Link: 'https://travel.state.gov/th' },
+      ],
+    }),
+  } as unknown as Parameters<typeof seriousAdvisories>[0]
+  const got = await seriousAdvisories(fetcher, ['AF', 'MM', 'TH'])
+  assert.deepEqual(got.map((a) => [a.country, a.level]), [['AF', 4], ['MM', 4]])
+})
+
+test('named must-dos are put in the plan, in the city that has them (round 4)', async () => {
+  const { placesForWish, wishPicks, wishesMissed } = await import('../src/planner/wishes.ts')
+  const { ruleEngine } = await import('../src/planner/ruleEngine.ts')
+  const { namedCandidates } = await import('../src/assistant/service.ts')
+  const kk: [number, number] = [5.98, 116.07]
+  const kl: [number, number] = [3.15, 101.7]
+  const zooKL = place('ZooNegara', [kl[0] + 0.02, kl[1]], ['Q43501'], { sitelinks: 30, name: { zh: '国家动物园', en: 'Zoo Negara' } })
+  const lokKawi = place('LokKawi', [kk[0] - 0.1, kk[1]], ['Q43501'], { sitelinks: 8, name: { zh: null, en: 'Lok Kawi Wildlife Park' } })
+  const tar = place('TAR', [kk[0] + 0.03, kk[1] - 0.05], ['Q46169'], { sitelinks: 12, name: { zh: '东姑阿都拉曼海洋公园', en: 'Tunku Abdul Rahman Park' } })
+  const famous = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'].map((id, i) => place(id, [kk[0] + i * 0.004, kk[1] + 0.002 * i], ['Q33506'], { sitelinks: 60 - i, openingHours: 'Mo-Su 09:00-18:00' }))
+  // Orangutans: the wildlife park of Kota Kinabalu is a better fit than the zoo of the first city.
+  assert.deepEqual(wishPicks(['看红毛猩猩', '跳岛'], [[zooKL], [lokKawi, tar, ...famous]]), [[], ['LokKawi', 'TAR']])
+  assert.equal(placesForWish('慢慢逛', famous), null)
+  // Pinned places are scheduled even when better-known museums would fill the days.
+  const inp = input({ destination: { ...input().destination, latlng: kk, countryCode: 'MY' }, startDate: '2027-03-02', endDate: '2027-03-04', boostIds: ['LokKawi', 'TAR'], wishes: ['看红毛猩猩', '跳岛'] })
+  const plan = ruleEngine.plan(inp, [lokKawi, tar, ...famous], { byDate: {}, forecastUntil: null })
+  const visited = plan.days.flatMap((d) => d.items.filter((i): i is VisitItem => i.kind === 'visit').map((i) => i.candidateId))
+  assert.ok(visited.includes('LokKawi') && visited.includes('TAR'), visited.join(','))
+  assert.deepEqual(wishesMissed(['看红毛猩猩', '跳岛', '看熊猫'], plan.days, [lokKawi, tar, ...famous]), ['看熊猫'])
+  // "换成黑风洞": the named place is found among the city's places.
+  const batu = place('Batu', kl, ['Q35509'], { name: { zh: '黑风洞', en: 'Batu Caves' } })
+  assert.equal(namedCandidates([zooKL, batu], '黑风洞')[0]?.id, 'Batu')
+  assert.equal(namedCandidates([zooKL, batu], 'batu caves')[0]?.id, 'Batu')
+  assert.equal(namedCandidates([zooKL, batu], '洞')[0], undefined)
+})
+
+test('a Chinese alias keeps the kind of place (国家博物馆 is not 国家档案馆)', () => {
+  assert.equal(commonAlias('国家博物馆', ['国家档案馆']), null)
+  assert.equal(commonAlias('鹿苑寺', ['金阁寺']), '金阁寺')
+})
+
+test('QA round 2: no-words, named sights, which-place answers, months are not origins', async () => {
+  const tr = await import('../src/assistant/textRules.ts')
+  const { pickPlaceOption } = await import('../src/assistant/service.ts')
+  assert.deepEqual(tr.avoidKindsInText('巴厘岛蜜月 5 天，海滩和 spa，不要寺庙'), ['temple'])
+  assert.deepEqual(tr.avoidKindsInText('想看寺庙和博物馆'), [])
+  assert.deepEqual(tr.avoidKindsInText('no temples please, skip museums'), ['temple', 'museum'])
+  assert.deepEqual(tr.avoidPlacesInText('长沙和张家界 5 天，不要去橘子洲，想看玻璃桥'), ['橘子洲'])
+  assert.deepEqual(tr.sightsInText('北京 3 天，想去长城和故宫'), ['长城', '故宫'])
+  assert.deepEqual(tr.sightsInText('西安看兵马俑'), ['兵马俑'])
+  assert.deepEqual(tr.sightsInText('西安 2 天，想看兵马俑'), ['兵马俑'])
+  assert.deepEqual(tr.sightsInText('想去吃美食，想看海'), [])
+  assert.equal(tr.flightsInText('Paris for 4 days from Feb 5').origin, undefined)
+  assert.equal(tr.flightsInText('flying from Kuala Lumpur').origin, 'Kuala Lumpur')
+  const opts = [
+    { label: 'Georgia (the country)', name: 'Georgia', nameEn: 'Georgia', countryCode: 'GE', placeType: 'country' },
+    { label: 'Georgia, United States', name: 'Georgia', nameEn: 'Georgia', countryCode: 'US', placeType: 'state' },
+  ]
+  assert.equal(pickPlaceOption('the country', opts)?.countryCode, 'GE')
+  assert.equal(pickPlaceOption('美国的州', opts)?.countryCode, 'US')
+  assert.equal(pickPlaceOption('第二个', opts)?.countryCode, 'US')
+  assert.equal(pickPlaceOption('5 天，想喝酒', opts), null)
+})
+
+test('a named sight is a must-do: pinned and checked (长城, 故宫)', async () => {
+  const { wishPicks, wishesMissed } = await import('../src/planner/wishes.ts')
+  const bj: [number, number] = [39.9, 116.4]
+  const gugong = place('Gugong', bj, ['Q33506'], { sitelinks: 120, name: { zh: '故宫博物院', en: 'Palace Museum' } })
+  const badaling = place('Badaling', [40.35, 116.0], ['Q57821'], { sitelinks: 40, name: { zh: '八达岭长城', en: 'Badaling' } })
+  const ming = place('Ming', [40.29, 116.24], ['Q39614'], { sitelinks: 30, name: { zh: '明定陵', en: 'Dingling' } })
+  assert.deepEqual(wishPicks(['长城', '故宫'], [[ming, badaling, gugong]]), [['Badaling', 'Gugong']])
+  const day = (ids: string[]) => ({ date: '2027-03-02', items: ids.map((id) => ({ kind: 'visit', candidateId: id })) }) as unknown as import('../src/planner/types.ts').PlanDay
+  assert.deepEqual(wishesMissed([], [day(['Ming'])], [ming, badaling, gugong], ['长城', '故宫']), ['长城', '故宫'])
+  assert.deepEqual(wishesMissed([], [day(['Ming', 'Badaling', 'Gugong'])], [ming, badaling, gugong], ['长城', '故宫']), [])
+})
+
+test('a place for one day is read from the message (第2天换成黑风洞)', async () => {
+  const { dayPlaceEditsInText } = await import('../src/assistant/textRules.ts')
+  assert.deepEqual(dayPlaceEditsInText('第2天换成黑风洞'), [{ day: 2, place: '黑风洞' }])
+  assert.deepEqual(dayPlaceEditsInText('第三天加上双子塔吧'), [{ day: 3, place: '双子塔' }])
+  assert.deepEqual(dayPlaceEditsInText('第 2 天加 2 个寺庙'), [])
+  assert.deepEqual(dayPlaceEditsInText('day 2 add Batu Caves'), [{ day: 2, place: 'Batu Caves' }])
+})
+
+test('a must-do a long way out is still planned (the Terracotta Army, 35 km from Xi’an)', async () => {
+  const { ruleEngine } = await import('../src/planner/ruleEngine.ts')
+  const xa: [number, number] = [34.26, 108.94]
+  const tc = place('TC', [34.38, 109.27], ['Q839954'], { sitelinks: 93, name: { zh: '秦始皇兵马俑', en: 'Terracotta Army' }, openingHours: 'Mo-Su 08:30-17:00' })
+  const town = ['A', 'B', 'C', 'D', 'E'].map((id, i) => place(id, [xa[0] + i * 0.004, xa[1]], ['Q33506'], { sitelinks: 50 - i, openingHours: 'Mo-Su 09:00-18:00' }))
+  const inp = input({ destination: { ...input().destination, latlng: xa, countryCode: 'CN' }, startDate: '2027-04-01', endDate: '2027-04-03', boostIds: ['TC'], pinIds: ['TC'], wishes: ['兵马俑'] })
+  const plan = ruleEngine.plan(inp, [tc, ...town], { byDate: {}, forecastUntil: null })
+  const visited = plan.days.flatMap((d) => d.items.filter((i): i is VisitItem => i.kind === 'visit').map((i) => i.candidateId))
+  assert.ok(visited.includes('TC'), visited.join(','))
+})
+
+test('QA round 3: no-stairs is not a sight, JB and 青迈 are known names, records are not closures', async () => {
+  const tr = await import('../src/assistant/textRules.ts')
+  const { ZH_ALIASES } = await import('../src/services/geocode.ts')
+  assert.deepEqual(tr.sightsInText('京都 3 天，不要爬楼梯'), [])
+  assert.equal(tr.lessWalkingInText('不要爬楼梯'), true)
+  assert.equal(ZH_ALIASES['JB']?.[0]?.en, 'Johor Bahru')
+  assert.equal(ZH_ALIASES['青迈']?.[0]?.en, 'Chiang Mai')
+  assert.equal(ZH_ALIASES['乔治敦']?.[0]?.cc, 'MY')
+  const { dedupeNearby } = await import('../src/planner/wikidataSource.ts')
+  const palace = place('LP', [48.8606, 2.3376], ['Q16560'], { sitelinks: 90, name: { zh: '卢浮宫', en: 'Louvre Palace' } })
+  const museum = place('LM', [48.8611, 2.3364], ['Q33506'], { sitelinks: 200, name: { zh: '卢浮宫博物馆', en: 'Louvre Museum' } })
+  assert.deepEqual(dedupeNearby([palace, museum]).map((c) => c.id), ['LM'])
+})
+
+test('QA round 4: landing times are not flight days; no beef; no wild wall; 华清宫 not a wish', async () => {
+  const tr = await import('../src/assistant/textRules.ts')
+  const { isUnsafe } = await import('../src/planner/categories.ts')
+  const { freeOfAllergens } = await import('../src/assistant/tripCheck.ts')
+  const { ruleEngine } = await import('../src/planner/ruleEngine.ts')
+  assert.deepEqual(tr.noFoodsInText('乔治敦 3 天，不吃牛肉'), ['beef'])
+  assert.equal(freeOfAllergens('推荐牛肉粿条', ['beef']), false)
+  assert.equal(freeOfAllergens('逛牛车水', ['beef']), true)
+  assert.equal(isUnsafe({ name: { zh: '箭扣长城', en: 'Jiankou' } }), true)
+  assert.equal(isUnsafe({ name: { zh: '慕田峪长城', en: 'Mutianyu' } }), false)
+  assert.deepEqual(tr.sightsInText('西安 3 天，看兵马俑，不要去华清宫'), ['兵马俑'])
+  const sg: [number, number] = [1.29, 103.85]
+  const town = ['A', 'B', 'C', 'D', 'E', 'F'].map((id, i) => place(id, [sg[0] + i * 0.004, sg[1]], ['Q33506'], { sitelinks: 50 - i, openingHours: 'Mo-Su 09:00-21:00' }))
+  // "1月8日上午10点到，1月9日晚上8点飞机走" with the model also calling both days flight days.
+  const inp = input({ destination: { ...input().destination, latlng: sg, countryCode: 'SG' }, startDate: '2027-01-08', endDate: '2027-01-09', arriveAt: '10:00', leaveAt: '20:00', flightDayFirst: true, flightDayLast: true })
+  const plan = ruleEngine.plan(inp, town, { byDate: {}, forecastUntil: null })
+  const per = plan.days.map((d) => d.items.filter((i) => i.kind === 'visit').length)
+  assert.ok(per[0]! >= 1 && per[1]! >= 1, per.join(','))
+})
+
+test('Malay dates are dates; exact kinds of churches and mosques are known', async () => {
+  const { mentionsDate } = await import('../src/assistant/service.ts')
+  const { classify } = await import('../src/planner/categories.ts')
+  assert.equal(mentionsDate('Langkawi 3 hari, 5 Mac 2027, 2 orang'), true)
+  assert.equal(classify(['Q1454820', 'Q56242215']).known, true)
+})

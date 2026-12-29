@@ -22,7 +22,7 @@ test('budget totals: planned, actual, remaining, per person / day, categories, d
   assert.equal(s.plannedTotal, 3500)
   assert.equal(s.actualTotal, 1490) // 1400 + 3000 × 0.03
   assert.equal(s.remaining, 3510)
-  assert.equal(s.forecastTotal, 3490) // 1400 + 2000 (not paid yet) + 90
+  assert.equal(s.forecastTotal, 3590) // 1500 (paid 1400 of a 1500 plan: counted at the plan, like a deposit) + 2000 (not paid yet) + 90
   assert.equal(s.perPerson, 745)
   assert.equal(s.perDay, 298)
   assert.equal(s.sharedTotal, 90)

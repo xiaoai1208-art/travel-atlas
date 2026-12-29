@@ -23,7 +23,9 @@ export function ClimateChart({ months, selected, onToggle, height = 170, detail 
   const H = height
   const top = 18
   const bottom = 18
-  const col = W / 12
+  // A gutter on the left for the degree labels, so they never sit on January's bar (the table below keeps it too).
+  const G = 30
+  const col = (W - G) / 12
   const y = (c: number) => top + ((hi - c) / (hi - lo)) * (H - top - bottom)
   const ticks: number[] = []
   for (let c = Math.ceil(lo / 10) * 10; c <= hi; c += 10) ticks.push(c)
@@ -36,14 +38,14 @@ export function ClimateChart({ months, selected, onToggle, height = 170, detail 
         <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full" role="img" aria-label={t('guide.climateAria')}>
           {ticks.map((c) => (
             <g key={c}>
-              <line x1={0} x2={W} y1={y(c)} y2={y(c)} stroke="var(--color-line)" strokeWidth={1} strokeDasharray={c === 0 ? '4 3' : undefined} />
+              <line x1={G} x2={W} y1={y(c)} y2={y(c)} stroke="var(--color-line)" strokeWidth={1} strokeDasharray={c === 0 ? '4 3' : undefined} />
               <text x={2} y={y(c) - 3} fontSize={10} fill="var(--color-muted)">
                 {c}°
               </text>
             </g>
           ))}
           {months.map((m) => {
-            const x = (m.month - 1) * col
+            const x = G + (m.month - 1) * col
             const on = selected.includes(m.month)
             const isHover = hover === m.month
             return (
@@ -78,7 +80,7 @@ export function ClimateChart({ months, selected, onToggle, height = 170, detail 
           })}
         </svg>
       </div>
-      <table className="w-full table-fixed text-center text-xs text-ink-soft sm:text-xs">
+      <table className="ml-[5%] w-[95%] table-fixed text-center text-xs text-ink-soft sm:text-xs">
         <caption className="sr-only">
           {t('guide.climateTable')}: {months.map((m) => `${monthShort(m.month, lang)} ${Math.round(m.maxC)}° / ${Math.round(m.minC)}°`).join(', ')}. {t('guide.legendRain')}. {t('guide.legendDaylight')}.
         </caption>

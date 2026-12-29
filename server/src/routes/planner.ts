@@ -24,6 +24,7 @@ import { aiTarget } from '../assistant/llm.js'
 import { providerKey, providers } from '../providers/registry.js'
 import { isoDate } from '../lib/validators.js'
 import { getCountry } from '../data/countries.js'
+import { seriousAdvisories } from '../services/advisory.js'
 
 const date = isoDate
 const latlng = z.tuple([z.number().min(-90).max(90), z.number().min(-180).max(180)])
@@ -91,6 +92,17 @@ export function geoRoutes(ctx: AppContext) {
     const lang = c.req.query('lang') === 'en' ? 'en' : 'zh'
     const results = await searchCities(ctx.fetcher, q, lang, { broad: c.req.query('scope') === 'all' })
     return c.json({ results, source: { name: 'Nominatim / OpenStreetMap', url: 'https://www.openstreetmap.org/copyright', licence: 'ODbL' } })
+  })
+
+  /** Official travel advisories at level 3–4 for these countries (?countries=AF,TH). Empty when the source is down. */
+  r.get('/advisories', async (c) => {
+    const codes = (c.req.query('countries') ?? '').split(',').map((x) => x.trim().toUpperCase()).filter((x) => /^[A-Z]{2}$/.test(x)).slice(0, 10)
+    if (!codes.length) return c.json({ advisories: [] })
+    try {
+      return c.json({ advisories: await seriousAdvisories(ctx.fetcher, codes), source: { name: 'U.S. Department of State', url: 'https://travel.state.gov/' } })
+    } catch {
+      return c.json({ advisories: [], unavailable: true })
+    }
   })
 
   const findPlace = async (osmType: string, osmId: string, lang: 'zh' | 'en') => {
@@ -228,7 +240,7 @@ export function geoRoutes(ctx: AppContext) {
   })
 
   const point = z.string().regex(/^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/)
-  const routeQuery = z.object({ from: point, to: point, mode: z.enum(ROUTE_MODES) })
+  const routeQuery = z.object({ from: point, to: point, mode: z.enum(ROUTE_MODES), at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/).optional() })
   /** Real route time and distance between two stops (Geoapify Routing). */
   r.get('/route', async (c) => {
     const q = routeQuery.safeParse(c.req.query())
@@ -236,7 +248,7 @@ export function geoRoutes(ctx: AppContext) {
     const parsePt = (v: string) => v.split(',').map(Number) as [number, number]
     if (!providerKey(ctx.env, 'geoapify')) return c.json({ configured: false })
     try {
-      return c.json({ configured: true, route: await routeBetween(ctx.fetcher, parsePt(q.data.from), parsePt(q.data.to), q.data.mode, { transitousContact: ctx.env.TRANSITOUS_CONTACT }) })
+      return c.json({ configured: true, route: await routeBetween(ctx.fetcher, parsePt(q.data.from), parsePt(q.data.to), q.data.mode, { transitousContact: ctx.env.TRANSITOUS_CONTACT, at: q.data.at }) })
     } catch (e) {
       // "No route" (e.g. no transit lines mapped) comes back as a 4xx from the service.
       if (e instanceof ProviderError && e.code === 'provider_upstream_error' && /HTTP 4\d\d/.test(e.message)) return c.json({ configured: true, route: { mode: q.data.mode, unavailable: true, reason: e.message.slice(0, 200) } })

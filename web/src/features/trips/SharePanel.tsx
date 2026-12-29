@@ -9,6 +9,7 @@ import type { MessageKey } from '../../i18n/zh'
 import { formatDate } from '../../lib/format'
 import { Notice, useErrorText } from '../auth/AuthShell'
 import { useMe } from '../auth/queries'
+import { AdminOnly } from '../auth/RequireAuth'
 import { inviteUrl, useMemberActions, useTripMembers } from './members'
 import type { InviteLink, Member, Role } from './members'
 
@@ -220,7 +221,8 @@ export function SharePanel({ tripId, tripName, onClose }: { tripId: string; trip
                   ))}
                 </div>
                 <p className="mt-2.5 text-xs leading-relaxed text-muted">{t('share.linkNote')}</p>
-                {isLocalOnly && <Notice>{t('share.localOnly')}</Notice>}
+                {/* Setup advice (README, ngrok, server/.env) is for whoever runs the app, not the people it invites. */}
+                {isLocalOnly && <AdminOnly fallback={<Notice>{t('share.localOnlyUser')}</Notice>}><Notice>{t('share.localOnly')}</Notice></AdminOnly>}
               </section>
             ) : (
               <Notice>{t(q.data.myRole === 'viewer' ? 'share.youAreViewer' : 'share.onlyOwnerInvites')}</Notice>

@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { aiTarget } from '../assistant/llm.js'
+import { aiTargets } from '../assistant/llm.js'
 import { createConversation, deleteConversation, getConversation, getProgress, listConversations, requireConversationOwner, sendMessage } from '../assistant/service.js'
 import { userOf } from '../lib/session.js'
 import type { AppContext } from '../context.js'
@@ -14,8 +14,15 @@ export function assistantRoutes(ctx: AppContext) {
   const busy = new Set<string>()
 
   r.get('/status', (c) => {
-    const t = aiTarget(ctx.env)
-    return c.json({ configured: t !== null, provider: t?.label ?? null, model: t?.model ?? null, usageToday: t ? ctx.fetcher.usageToday(t.provider) : null })
+    const [t, ...rest] = aiTargets(ctx.env)
+    return c.json({
+      configured: Boolean(t),
+      provider: t?.label ?? null,
+      model: t?.model ?? null,
+      usageToday: t ? ctx.fetcher.usageToday(t.provider) : null,
+      // Used when the first service is busy or out of today's free quota.
+      backups: rest.map((b) => ({ provider: b.label, model: b.model, usageToday: ctx.fetcher.usageToday(b.provider) })),
+    })
   })
 
   // Conversations are personal: someone else's is "not found".

@@ -1,3 +1,4 @@
+import { cn } from '../../lib/cn'
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { BedDouble, Clock, Coffee, ExternalLink, Globe, Landmark, MapPin, Phone, Sparkles, Star, UtensilsCrossed } from 'lucide-react'
@@ -188,6 +189,8 @@ function KindList({
   const status = useAssistantStatus()
   const ai = useAiPicks(target)
   const [limit, setLimit] = useState(PAGE)
+  // Food: only places marked as serving a diet (vegetarian / vegan / halal in OpenStreetMap).
+  const [diet, setDiet] = useState<'' | 'vegetarian' | 'vegan' | 'halal'>('')
   const aiReady = status.data?.configured
   const canAi = aiReady && q.data && (q.data.configured || kind === 'sights' || kind === 'food')
 
@@ -196,6 +199,7 @@ function KindList({
 
   if (q.isPending) return <LoadingState slow label={t('nearby.loading')} />
   if (q.isError) return <ErrorState message={q.error.message} onRetry={() => q.refetch()} />
+  const shown = diet ? q.data.items.filter((p) => p.diet?.includes(diet) || (diet === 'vegetarian' && p.diet?.includes('vegan'))) : q.data.items
 
   return (
     <div>
@@ -224,15 +228,34 @@ function KindList({
         <p className="text-sm text-muted">{t('nearby.none')}</p>
       ) : (
         <>
+          {(kind === 'food' || kind === 'cafe') && (
+            <div className="mb-3 flex flex-wrap items-center gap-1.5" role="group" aria-label={t('nearby.dietFilter')}>
+              {(['', 'vegetarian', 'vegan', 'halal'] as const).map((d) => (
+                <button
+                  key={d || 'all'}
+                  type="button"
+                  aria-pressed={diet === d}
+                  onClick={() => {
+                    setDiet(d)
+                    setLimit(PAGE)
+                  }}
+                  className={cn('rounded-full px-2.5 py-1 text-xs font-bold', diet === d ? 'bg-sage-500 text-white' : 'bg-sage-100 text-forest-700 hover:bg-sage-200')}
+                >
+                  {t(d ? (`nearby.diet.${d}` as const) : 'nearby.diet.all')}
+                </button>
+              ))}
+            </div>
+          )}
+          {diet && shown.length === 0 && <p className="text-sm text-muted">{t('nearby.dietNone')}</p>}
           <ul>
-            {q.data.items.slice(0, limit).map((p) => (
+            {shown.slice(0, limit).map((p) => (
               <PoiRow key={p.id} p={p} action={renderAction?.(p)} />
             ))}
           </ul>
-          {limit < q.data.items.length && (
+          {limit < shown.length && (
             <div className="mt-3 flex justify-center">
               <Button size="sm" variant="secondary" onClick={() => setLimit((n) => n + PAGE)}>
-                {t('explore.showMore', { n: q.data.items.length - limit })}
+                {t('explore.showMore', { n: shown.length - limit })}
               </Button>
             </div>
           )}

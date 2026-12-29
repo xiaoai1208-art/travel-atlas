@@ -18,7 +18,7 @@ export type PlanCardDay = {
   places: string[]
   meals: string[]
   rainy: boolean
-  transfer?: { from: string; to: string; mode: 'drive' | 'flight'; minutes: number; km: number; rail?: boolean } | null
+  transfer?: { from: string; to: string; mode: 'drive' | 'flight' | 'train'; minutes: number; km: number; rail?: boolean } | null
   flight?: 'out' | 'home'
   holiday?: boolean
   daylight?: { hours: number } | 'polar_night' | 'midnight_sun' | null
@@ -46,7 +46,7 @@ export type CheckCard = {
   assumptions: string[]
   bases: Array<{ name: string; country: string | null; dates: { start: string; end: string } | null; nights: number; why: string; covers: string[] }>
   unmet: Array<{ need: string; why: string }>
-  route: Array<{ from: string; to: string; date: string; mode: 'drive' | 'flight'; km: number; minutes: number; holiday: string | null; long?: boolean; rail?: boolean }>
+  route: Array<{ from: string; to: string; date: string; mode: 'drive' | 'flight' | 'train'; km: number; minutes: number; holiday: string | null; long?: boolean; rail?: boolean }>
   time: TimeNote[]
   flex: { need: string; base: string; nights: number } | null
   food: Array<{ city: string; dishes: string[] }>

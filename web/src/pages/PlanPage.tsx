@@ -21,6 +21,7 @@ import {
   Trash2,
   TriangleAlert,
   Utensils,
+  TrainFront,
   Wallet,
   WandSparkles,
   X,
@@ -30,6 +31,7 @@ import { Button, ButtonLink, IconButton } from '../components/ui/Button'
 import { Card, CardTitle } from '../components/ui/Card'
 import { CreditLine, RemoteImage } from '../components/ui/CommonsImage'
 import { ConfirmDialog } from '../components/ui/ConfirmDialog'
+import { AdvisoryBanner } from '../components/ui/AdvisoryBanner'
 import { DayJump, useDayInView } from '../components/ui/DayJump'
 import { PageHeader } from '../components/ui/PageHeader'
 import { ProvenanceBadge } from '../components/ui/ProvenanceBadge'
@@ -299,6 +301,7 @@ function DaySection({ view, day, index, edits }: { view: PlanView; day: PlanDay;
       {day.climate && (
         <p className="mb-2 text-xs text-ink-soft">
           {t('planner.plan.climate', {
+            what: t(day.climate.minC > 2 ? 'planner.plan.rain' : 'planner.plan.rainSnow'),
             min: Math.round(day.climate.minC),
             max: Math.round(day.climate.maxC),
             wet: Math.round(day.climate.wetDayShare * 100),
@@ -358,7 +361,7 @@ function DaySection({ view, day, index, edits }: { view: PlanView; day: PlanDay;
                   <div className="w-12 shrink-0 font-bold">{item.start}</div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 font-bold">
-                      {item.mode === 'flight' && !item.long ? <Plane className="size-4 text-sage-500" aria-hidden /> : <Car className="size-4 text-sage-500" aria-hidden />}
+                      {item.mode === 'flight' && !item.long ? <Plane className="size-4 text-sage-500" aria-hidden /> : item.mode === 'train' ? <TrainFront className="size-4 text-sage-500" aria-hidden /> : <Car className="size-4 text-sage-500" aria-hidden />}
                       {t('planner.plan.transferTitle', { from: item.fromName, to: item.toName })}
                     </div>
                     <p className="mt-0.5 text-xs text-ink-soft">
@@ -367,7 +370,9 @@ function DaySection({ view, day, index, edits }: { view: PlanView; day: PlanDay;
                           (item.winter ? ` ${t('planner.plan.winterNoDrive')}` : '')
                         : item.mode === 'flight'
                           ? t('planner.plan.transferFlight', { km: item.km })
-                          : t(item.source === 'routed' ? 'planner.plan.transferRouted' : 'planner.plan.transferRough', {
+                          : item.mode === 'train'
+                            ? t('planner.plan.transferTrain', { h: formatNumber(Math.round(item.minutes / 6) / 10, lang, 1) })
+                            : t(item.source === 'routed' ? 'planner.plan.transferRouted' : 'planner.plan.transferRough', {
                               h: formatNumber(Math.round(item.minutes / 6) / 10, lang, 1),
                               km: item.km,
                             }) + (item.winter ? ` ${t('planner.plan.winterDrive')}` : '')}
@@ -495,6 +500,7 @@ function PlanBody({ view }: { view: PlanView }) {
       />
       {apply.isError && <p className="mb-4 rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">{t('planner.err.apply')}</p>}
       {edits.error && <p className="mb-4 rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">{t('planner.err.edit')}</p>}
+      <AdvisoryBanner className="mb-4" countries={[input.destination.countryCode, ...(input.segments ?? []).map((sg) => sg.destination.countryCode)].filter((c): c is string => !!c)} />
 
       <DayJump
         prefix="plan-day-"

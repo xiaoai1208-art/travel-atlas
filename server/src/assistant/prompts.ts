@@ -15,7 +15,7 @@ Return ONE JSON object (use "" or [] for anything unknown — never invent value
  "brief": {   // the FULL updated brief; keep earlier values unless the user changed them
   "countryCode": ISO 3166-1 alpha-2 of the first country, or null,
   "countries": [EVERY country they want, ISO alpha-2, in visiting order if said],
-  "cities": [every city the traveller named or chose ("首尔和东京" → Seoul and Tokyo), in visiting order — but no city they did not name, as {"name": English name of the CITY or TOWN they stay in — not a state or island: Penang → "George Town", Hokkaido → "Sapporo"; "country": its ISO alpha-2; "days": days there if said, else 0}],
+  "cities": [every city the traveller named or chose ("首尔和东京" → Seoul and Tokyo), in visiting order — but no city they did not name, as {"name": English name of the CITY or TOWN they stay in — not a state or island: Penang → "George Town", Hokkaido → "Sapporo"; a city written with its state is ONE city, kept whole ("Paris, Texas", "Portland, Maine" — never split into two cities, never another city added); never a sight, a time zone or a place they reject; "country": its ISO alpha-2; "days": days there if said, else 0}],
   "startDate": "YYYY-MM-DD" or null, "endDate": "YYYY-MM-DD" or null, "days": integer or null,
   "months": [month numbers they mentioned without exact dates, e.g. 七八月 → [7,8]],
   "travellers": integer or null, "budget": the amount exactly as said, or null, "budgetBasis": "per_person" (一个人/每人/each) | "total" | "", "currency": ISO 4217 or null,
@@ -23,6 +23,8 @@ Return ONE JSON object (use "" or [] for anything unknown — never invent value
   "children": how many of the travellers are children, or null,
   "diet": "vegetarian" | "vegan" | "halal" | null (only if they said),
   "lessWalking": true only if they said they do not want to walk much,
+  "allergies": [each allergy said, as one English word: "peanut", "tree nut", "shellfish", "fish", "egg", "milk", "gluten", "soy", "sesame"] or [],
+  "mobility": "wheelchair" if someone uses a wheelchair, "limited" if someone walks little (elderly, a stick, a bad knee), else null,
   "flightOutDate": "YYYY-MM-DD" of a day they call only the flight out (航班日 / 出发日, "not a sightseeing day"), or "",
   "homeDate": "YYYY-MM-DD" of the day they fly home (回国日 / 回程日), or "",
   "experiences": [every must-do THEY named in this conversation, as {"need": their words, "kind": one of ${JSON.stringify(EXPERIENCE_KINDS)}, "top": true only if they said it comes first} — never one you thought of],
@@ -42,10 +44,10 @@ Return ONE JSON object (use "" or [] for anything unknown — never invent value
  },
  "action": "ask" | "suggest_cities" | "recommend" | "plan" | "modify" | "answer",
  "deeper": true when they ask for more detail on what was already recommended (具体一点 / 具体地点 / more specific),
- "places_said": [EVERY place name in the LATEST message exactly as the traveller wrote it — cities, states, islands, regions ("槟城", "北海道", "巴厘岛", "Penang"), but not countries; [] if none],
+ "places_said": [EVERY place the trip goes to, named in the LATEST message exactly as the traveller wrote it — cities, states, islands, regions ("槟城", "北海道", "巴厘岛", "Penang", "Paris, Texas" kept whole). NOT countries, NOT places they reject ("不要去橘子洲" → put 橘子洲 in avoidPlaces instead), NOT sights or activities (玻璃桥, 天门山, a museum) — those are wishes; [] if none],
  "consider_cities": [up to 5 cities that fit the wishes, as {"name": English city name, "country": its ISO alpha-2} — ALWAYS with the country: "Sydney" is also a town in Canada, "Queenstown" one in Tasmania] (for suggest_cities and recommend when no city is named),
  "chosen_cities": [same objects as "cities"] (for plan; [] lets the app choose),
- "changes": [EVERY change asked for in the message, in order — never only the first: {"op": "remove_place" (one place; "place": its name) | "add_places" ("day", "count", "keywords": English words for the kind, e.g. ["temple"]) | "regenerate_day" ("day", optional "interests"/"keywords"/"avoid"/"popularity") | "replan"}] (only for action "modify"; trip-wide changes — people, children, diet, pace, less walking, dates, cities — go into "brief" and add {"op":"replan"}),
+ "changes": [EVERY change asked for in the message, in order — never only the first: {"op": "remove_place" (one place; "place": its name) | "add_places" ("day", "count", "keywords": English words for the kind, e.g. ["temple"]; for ONE place they named — "第2天换成黑风洞", "add Batu Caves to day 2" — "place": its name as they said it, no keywords) | "regenerate_day" ("day", optional "interests"/"keywords"/"avoid"/"popularity") | "replan"}] (only for action "modify"; trip-wide changes — people, children, diet, pace, less walking, dates, cities — go into "brief" and add {"op":"replan"}),
  "modify": null,
  "reply": text for the user in THE USER'S LANGUAGE (Simplified Chinese if they write Chinese)
 }
@@ -57,6 +59,7 @@ GIVE FIRST, ASK LATER:
 - action "plan" when they want an itinerary (排行程 / plan / 安排), even if dates or length are missing (the app assumes and says so), or after they answer a question about dates.
 - action "suggest_cities" when they ask which cities to choose in one country.
 - action "modify" when a plan exists and they want to change it. List EVERY change in "changes" ("3 个人且吃素、第 2 天加 2 个寺庙、去掉伊丹商店街、节奏轻松" = brief {travellers 3, diet "vegetarian", pace "relaxed"} + changes [replan, add_places day 2 count 2 ["temple"], remove_place "伊丹商店街"]). The app does them and writes the reply itself, so never say a change is done.
+- Safety: never call a plan "accessible" / "无障碍" (there is no accessibility data) and never name a dish that usually contains an allergen they have (pad thai and satay contain peanuts).
 - People: "2大1小" = travellers 3, children 1. Diet: "吃素" = "vegetarian", "全素" = "vegan", "清真" = "halal". "不想走太多路" = lessWalking true and pace "relaxed".
 - action "answer" for travel questions that need no plan change. Then write a full, specific answer (up to 220 words / 400 Chinese characters), in short blocks per city or topic with "- " lists, using general knowledge marked approximate where it is.
 - Never ask a question that was already asked earlier in the conversation; if it was not answered, carry on with an assumption.
@@ -185,6 +188,8 @@ export const understandSchema: JsonSchema = {
           children: { type: 'integer' },
           diet: { type: 'string', enum: ['vegetarian', 'vegan', 'halal', ''] },
           lessWalking: { type: 'boolean' },
+          allergies: { type: 'array', items: { type: 'string' } },
+          mobility: { type: ['string', 'null'] },
           flightOutDate: str,
           homeDate: str,
           audience: { type: 'string', enum: ['young', 'family', 'seniors', 'couple', ''] },

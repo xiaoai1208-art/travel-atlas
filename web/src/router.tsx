@@ -12,7 +12,9 @@ import { TripHandbookPage } from './pages/TripHandbookPage'
 import { TripMemoryBookPage } from './pages/TripMemoryBookPage'
 import { ImageLabPage } from './pages/ImageLabPage'
 import { NotFoundPage } from './pages/NotFoundPage'
+import { QaRunPage } from './pages/QaRunPage'
 import { DecorPreviewPage } from './pages/DecorPreviewPage'
+import { AdminOnly } from './features/auth/RequireAuth'
 import { DesignPreviewPage } from './pages/DesignPreviewPage'
 import { HatPreviewPage } from './pages/HatPreviewPage'
 import { PlannerPage } from './pages/PlannerPage'
@@ -40,15 +42,23 @@ export const router = createBrowserRouter([
       { path: 'forgot-password', element: <ForgotPasswordPage /> },
       { path: 'reset-password/:token', element: <ResetPasswordPage /> },
       { path: 'invite/:token', element: <InvitePage /> },
-      // All AI-input decorations at once (no data, open to everyone).
-      { path: 'decor-preview', element: <DecorPreviewPage /> },
-      // Every hat the logo can wear (no data, open to everyone).
-      { path: 'hat-preview', element: <HatPreviewPage /> },
-      { path: 'design-preview', element: <DesignPreviewPage /> },
+      // Design previews (all AI-input decorations, every hat, the design sheet): only in development.
+      ...(import.meta.env.DEV
+        ? [
+            // …and only for the admin (testers on the dev server see "not found").
+            { path: 'decor-preview', element: <AdminOnly fallback={<NotFoundPage />}><DecorPreviewPage /></AdminOnly> },
+            { path: 'hat-preview', element: <AdminOnly fallback={<NotFoundPage />}><HatPreviewPage /></AdminOnly> },
+            { path: 'design-preview', element: <AdminOnly fallback={<NotFoundPage />}><DesignPreviewPage /></AdminOnly> },
+
+          ]
+        : []),
       // Everything else needs an account.
       {
         element: <RequireAuth />,
         children: [
+          // The QA scenarios as a regression run against the real assistant: development only, for whoever
+          // tests (it uses the signed-in account's assistant).
+          ...(import.meta.env.DEV ? [{ path: 'qa-run', element: <QaRunPage /> }] : []),
           { path: 'explore', element: <ExplorePage /> },
           { path: 'explore/country/:code', element: <CountryPage /> },
           { path: 'explore/place/:osmType/:osmId', element: <PlacePage /> },

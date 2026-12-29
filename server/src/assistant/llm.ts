@@ -27,6 +27,21 @@ export function aiTarget(env: Env): AiTarget | null {
   return { provider: 'ollama', label: 'Ollama', url: `${env.OLLAMA_URL.replace(/\/$/, '')}/v1/chat/completions`, model, keyed: false, jsonMode: true, fallbacks: [] }
 }
 
+/**
+ * The services to try, in order: the chosen one, then the other free one whose key is set (Gemini ↔ Groq),
+ * so a day's free quota running out on one does not stop the assistant.
+ */
+export function aiTargets(env: Env): AiTarget[] {
+  const first = aiTarget(env)
+  if (!first) return []
+  const out = [first]
+  if (first.provider !== 'groq' && env.GROQ_API_KEY)
+    out.push({ provider: 'groq', label: 'Groq', url: 'https://api.groq.com/openai/v1/chat/completions', model: DEFAULT_MODEL.groq, keyed: true, jsonMode: true, fallbacks: [...FALLBACKS.groq] })
+  if (first.provider !== 'gemini' && env.GEMINI_API_KEY)
+    out.push({ provider: 'gemini', label: 'Google Gemini', url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', model: DEFAULT_MODEL.gemini, keyed: true, jsonMode: false, fallbacks: [...FALLBACKS.gemini] })
+  return out
+}
+
 export function assistantConfigured(env: Env) {
   return aiTarget(env) !== null
 }
@@ -36,22 +51,43 @@ export function assistantConfigured(env: Env) {
  * Keys are attached by the fetcher (server side only); conversations are never cached.
  */
 export async function completeJson<T>(fetcher: ProviderFetcher, env: Env, input: LlmMessage[], maxTokens = 1200, schema?: JsonSchema): Promise<T> {
-  const target = aiTarget(env)
-  if (!target) throw new AppError(503, 'assistant_not_configured', 'The AI assistant needs GEMINI_API_KEY, GROQ_API_KEY or AI_PROVIDER=ollama in server/.env.')
+  const targets = aiTargets(env)
+  if (!targets.length) throw new AppError(503, 'assistant_not_configured', 'The AI assistant needs GEMINI_API_KEY, GROQ_API_KEY or AI_PROVIDER=ollama in server/.env.')
+  let lastError: unknown
+  for (const target of targets) {
+    try {
+      return await completeWith<T>(fetcher, target, input, maxTokens, schema)
+    } catch (e) {
+      lastError = e
+      // Busy or out of today's quota: the next service; anything else is a real error.
+      if (!(e instanceof ProviderError && isBusy(e))) throw e
+    }
+  }
+  throw lastError
+}
+
+/** Overloaded, rate-limited, out of today's quota or not answering: worth trying another model or service. */
+function isBusy(e: ProviderError): boolean {
+  return ['provider_rate_limited', 'provider_quota_exceeded', 'provider_timeout', 'provider_network'].includes(e.code) || / HTTP (429|503|500|529)\b/.test(e.message)
+}
+
+async function completeWith<T>(fetcher: ProviderFetcher, target: AiTarget, input: LlmMessage[], maxTokens: number, schema?: JsonSchema): Promise<T> {
   // One system message: some OpenAI-compatible services only honour the first.
   const system = input.filter((m) => m.role === 'system').map((m) => m.content)
   if (!target.jsonMode && !schema) system.push('Answer with the JSON object only, no other text.')
-  const messages: LlmMessage[] = [{ role: 'system', content: system.join('\n\n') }, ...input.filter((m) => m.role !== 'system')]
-  // A schema makes the service return exactly the fields the app expects (Gemini and Groq support it).
-  const responseFormat =
-    schema && target.provider !== 'ollama'
-      ? { type: 'json_schema', json_schema: { name: schema.name, schema: schema.schema } }
-      : target.jsonMode
-        ? { type: 'json_object' }
-        : undefined
+  // A schema makes the service return exactly the fields the app expects (Gemini and Groq's gpt-oss support it).
+  const schemaOk = (model: string) => Boolean(schema) && target.provider !== 'ollama' && (target.provider !== 'groq' || model.startsWith('openai/gpt-oss'))
   let data: Completion | undefined
   let lastError: unknown
   for (const model of [target.model, ...target.fallbacks]) {
+    // Models without schema support get plain JSON mode, with the fields spelled out in the prompt.
+    const sys = schema && !schemaOk(model) ? [...system, `Answer with one JSON object that follows this JSON schema:\n${JSON.stringify(schema.schema)}`] : system
+    const messages: LlmMessage[] = [{ role: 'system', content: sys.join('\n\n') }, ...input.filter((m) => m.role !== 'system')]
+    const responseFormat = schemaOk(model)
+      ? { type: 'json_schema', json_schema: { name: schema!.name, schema: schema!.schema } }
+      : target.jsonMode
+        ? { type: 'json_object' }
+        : undefined
     try {
       data = (
         await fetcher.fetchJson<Completion>(target.provider, {
@@ -75,8 +111,9 @@ export async function completeJson<T>(fetcher: ProviderFetcher, env: Env, input:
       break
     } catch (e) {
       lastError = e
-      const busy = e instanceof ProviderError && (['provider_rate_limited', 'provider_timeout', 'provider_network'].includes(e.code) || / HTTP (503|500|529)\b/.test(e.message))
-      if (!busy) throw e
+      if (!(e instanceof ProviderError && isBusy(e))) throw e
+      // Out of today's quota for the whole service: its other models will say the same.
+      if (e.code === 'provider_quota_exceeded') break
     }
   }
   if (!data) {

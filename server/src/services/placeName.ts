@@ -55,13 +55,13 @@ export async function placeNameIn(fetcher: ProviderFetcher, q: string, lang: 'zh
   }
   try {
     const res = await fetcher.fetchJson<{ search?: Array<{ id: string }> }>('wikidata', {
-      url: `https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&type=item&limit=10&language=${fromZh ? 'zh' : 'en'}&uselang=${fromZh ? 'zh' : 'en'}&search=${encodeURIComponent(q)}`,
+      url: `https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&type=item&limit=${country ? 40 : 10}&language=${fromZh ? 'zh' : 'en'}&uselang=${fromZh ? 'zh' : 'en'}&search=${encodeURIComponent(q)}`,
     })
     for (const s of res.data.search ?? []) qids.add(s.id)
   } catch {
     /* Nominatim candidates only */
   }
-  const ids = [...qids].slice(0, 20)
+  const ids = [...qids].slice(0, country ? 50 : 20)
   if (!ids.length) return null
   const names = await itemNames(fetcher, ids)
   const want = norm(q)

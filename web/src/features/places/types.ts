@@ -45,6 +45,8 @@ export type Poi = {
   website: string | null
   phone: string | null
   cuisine: string[]
+  /** Diets OpenStreetMap marks the place as serving (diet:vegetarian=yes …). */
+  diet?: string[]
   stars: number | null
   brand: string | null
   wikidataId: string | null

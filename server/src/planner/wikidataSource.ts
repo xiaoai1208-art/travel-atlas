@@ -1,4 +1,5 @@
 import type { ProviderFetcher } from '../providers/fetcher.js'
+import { wishSearchWords } from './wishes.js'
 import { searchIds } from '../services/landmarks.js'
 import { fillMissingImages, slimImage } from '../services/photoFill.js'
 import { commonsCredits, fileNameFromWikidataUrl, parseWktPoint, sparql, toCommonsImage, zhSimplifiedTitles } from '../services/wikimedia.js'
@@ -55,8 +56,39 @@ export async function fetchCandidates(fetcher: ProviderFetcher, input: PlanInput
   // Small towns (Höfn, Iceland) have few sights in town but notable ones in the surroundings:
   // look further out before giving up, rather than leaving the days empty.
   if (ids.size < WIDEN_BELOW && radius < WIDE_KM) await search(WIDE_KM)
+  // The city's best-known places whatever their type (the Petronas Towers are "office buildings").
+  try {
+    const { rows } = await sparql(
+      fetcher,
+      `SELECT ?i WHERE { SERVICE wikibase:around { ?i wdt:P625 ?loc . bd:serviceParam wikibase:center "Point(${lng} ${lat})"^^geo:wktLiteral ; wikibase:radius "${radius}" } ?i wikibase:sitelinks ?sl . FILTER(?sl >= 40) } ORDER BY DESC(?sl) LIMIT 25`,
+    )
+    for (const r of rows) ids.add(r.i!.value.split('/').pop()!)
+  } catch {
+    // the usual searches still give the plan
+  }
+  const foundFor = new Map<string, string>()
+  // Must-dos the usual sight types miss ("看红毛猩猩" → a wildlife centre an hour out): searched by word.
+  for (const word of wishSearchWords(input.wishes ?? [])) {
+    try {
+      // A named sight (长城) has many small items of that name (towers, cable car stations): look at more,
+      // the best known is chosen after.
+      const named = /[\u4e00-\u9fff]|^[A-Z]/.test(word)
+      for (const id of await searchIds(fetcher, `nearcoord:${Math.max(radius, 80)}km,${lat},${lng} ${word}`, named ? 20 : 5)) {
+        ids.add(id)
+        if (named && !foundFor.has(id)) foundFor.set(id, word)
+      }
+    } catch {
+      // the plan still works without them
+    }
+  }
   if (ids.size === 0) return []
-  const described = dropUmbrellas(dedupeNearby(await describe(fetcher, [...ids], input.destination.latlng)))
+  // Places in the trip's own country only: Johor Bahru's map circle reaches into Singapore, across a border.
+  const ok = new Set([input.destination.countryCode, ...(input.segments ?? []).map((s) => s.destination.countryCode)].filter((c): c is string => !!c).map((c) => c.toUpperCase()))
+  // Hong Kong's and Macau's sights are filed under China (P17).
+  if (ok.has('HK') || ok.has('MO')) ok.add('CN')
+  const described = dropUmbrellas(dedupeNearby((await describe(fetcher, [...ids], input.destination.latlng)).filter((c) => !ok.size || !c.countryCode || ok.has(c.countryCode))))
+  // Found by the name they said (箭扣长城 for 长城, even when its Chinese label is not in Simplified).
+  for (const c of described) if (foundFor.has(c.id)) c.wish = foundFor.get(c.id)
   return dropClosedPerWikipedia(fetcher, described)
 }
 
@@ -74,7 +106,9 @@ export function dropUmbrellas(list: Candidate[]): Candidate[] {
  * parks in Japan" or "2020 disestablishments in Japan": those places are dropped. "Destroyed in World
  * War II" or "demolished" categories are not used — many rebuilt temples and castles carry them.
  */
-const CLOSED_CATEGORY = /^Category:(defunct |former )|disestablishments in|\bclosed in \d{4}\b/i
+// "Former world's tallest buildings" (Eiffel Tower, Petronas Towers) is a record, not a closure: "Former" only
+// for kinds of place that close.
+const CLOSED_CATEGORY = /^Category:defunct |^Category:former (amusement parks|theme parks|water parks|museums|zoos|aquariums|shopping malls|department stores|theatres|cinemas|restaurants|hotels|tourist attractions|attractions|markets|night markets|stadiums)\b|disestablishments in|\bclosed in \d{4}\b/i
 export async function dropClosedPerWikipedia(fetcher: ProviderFetcher, list: Candidate[]): Promise<Candidate[]> {
   const titleOf = (u: string) => decodeURIComponent(u.split('/wiki/')[1] ?? '').replace(/_/g, ' ')
   const withPage = list.filter((c) => !c.mealOnly && c.wikipedia.en)
@@ -110,7 +144,10 @@ export function dedupeNearby(list: Candidate[]): Candidate[] {
   const sorted = [...list].sort((a, b) => b.sitelinks - a.sitelinks)
   const kept: Candidate[] = []
   for (const c of sorted) {
-    const twin = kept.find((k) => !k.mealOnly && !c.mealOnly && haversineKm(k.latlng, c.latlng) <= 0.08 && k.typeIds.some((t) => c.typeIds.includes(t)))
+    const nm = (x: Candidate) => [x.name.zh, x.name.en].filter((n): n is string => !!n).map((n) => n.toLowerCase().replace(/[\s'’·-]/g, ''))
+    // …and one place under two items ("卢浮宫" the palace and "卢浮宫博物馆" in it): a name inside the other's, 300 m apart.
+    const sameName = (k: Candidate) => haversineKm(k.latlng, c.latlng) <= 0.3 && nm(k).some((a) => nm(c).some((b) => a.length >= 2 && b.length >= 2 && (a.startsWith(b) || b.startsWith(a))))
+    const twin = kept.find((k) => !k.mealOnly && !c.mealOnly && ((haversineKm(k.latlng, c.latlng) <= 0.08 && k.typeIds.some((t) => c.typeIds.includes(t))) || sameName(k)))
     if (!twin) kept.push(c)
   }
   const keep = new Set(kept)
@@ -133,12 +170,30 @@ const hanOnly = (s: string | null | undefined) => (s && /^[\u3400-\u9fff\uf900-\
  * character) that differs in at least two characters. Spelling variants of one name count once; two
  * different candidates mean it is not clear, and nothing is added.
  */
+/** The English and Chinese names say different kinds of place (a museum vs an archive or a library). */
+export function kindClash(en: string | null, zh: string): boolean {
+  if (!en) return false
+  const pairs: Array<[RegExp, RegExp]> = [
+    [/\bmuseum\b/i, /档案馆|图书馆/],
+    [/\barchives?\b/i, /博物馆|美术馆/],
+    [/\blibrary\b/i, /博物馆|档案馆/],
+    [/\b(temple|shrine)\b/i, /教堂|清真寺/],
+    [/\bmosque\b|\bmasjid\b/i, /教堂|寺庙|神社/],
+    [/\b(church|cathedral)\b/i, /清真寺|寺庙|神社/],
+  ]
+  return pairs.some(([e, z]) => e.test(en) && z.test(zh))
+}
+
+/** Kind words of more than one character: an alias must keep it (国家博物馆 is never 国家档案馆). */
+const KIND_WORDS = ['博物馆', '美术馆', '图书馆', '档案馆', '纪念馆', '科学馆', '水族馆', '艺术馆', '展览馆', '纪念堂', '公园', '广场', '大厦', '中心', '车站', '神社', '教堂', '清真寺', '大学', '市场', '动物园', '植物园']
+
 export function commonAlias(label: string, alts: string[]): string | null {
   const diff = (a: string, b: string) => [...a].filter((ch, i) => ch !== [...b][i]).length
   const L = [...label]
+  const kind = KIND_WORDS.find((w) => label.endsWith(w))
   const cands = [...new Set(alts)].filter((a) => {
     const A = [...a]
-    return A.length === L.length && A.length >= 2 && A[A.length - 1] === L[L.length - 1] && !!hanOnly(a) && diff(a, label) >= 2
+    return A.length === L.length && A.length >= 2 && A[A.length - 1] === L[L.length - 1] && (!kind || a.endsWith(kind)) && !!hanOnly(a) && diff(a, label) >= 2
   })
   const groups: string[] = []
   for (const a of cands) if (!groups.some((g) => diff(g, a) <= 1)) groups.push(a)
@@ -168,21 +223,24 @@ export async function describe(fetcher: ProviderFetcher, qids: string[], centre:
   for (let i = 0; i < qids.length; i += 150) {
     const chunk = qids.slice(i, i + 150)
     const query = `
-SELECT ?i (SAMPLE(?sl) AS ?sitelinks) (GROUP_CONCAT(DISTINCT ?t; separator=" ") AS ?types) (SAMPLE(?coord) AS ?c)
+SELECT ?i (SAMPLE(?sl) AS ?sitelinks) (GROUP_CONCAT(DISTINCT ?t; separator=" ") AS ?types) (GROUP_CONCAT(DISTINCT ?t2; separator=" ") AS ?parents) (SAMPLE(?coord) AS ?c)
        (SAMPLE(?img) AS ?image) (SAMPLE(?web) AS ?website) (SAMPLE(?addr) AS ?address)
        (SAMPLE(?en) AS ?nameEn) (SAMPLE(?zhHans) AS ?nameZhHans) (SAMPLE(?zhCn) AS ?nameZhCn)
        (SAMPLE(?zhAny) AS ?nameZhAny) (SAMPLE(?ja) AS ?nameJa)
        (SAMPLE(?dEn) AS ?descEn) (SAMPLE(?dZh) AS ?descZh) (SAMPLE(?wEn) AS ?wikiEn) (SAMPLE(?wZh) AS ?wikiZh)
-       (SAMPLE(?whsFlag) AS ?whs) (SAMPLE(?disFlag) AS ?dis) (SAMPLE(?chainFlag) AS ?chain) (MAX(?pop) AS ?population)
+       (SAMPLE(?whsFlag) AS ?whs) (SAMPLE(?disFlag) AS ?dis) (SAMPLE(?chainFlag) AS ?chain) (MAX(?pop) AS ?population) (SAMPLE(?cc) AS ?country) (MAX(?el) AS ?elevation)
 WHERE {
   VALUES ?i { ${chunk.map((q) => `wd:${q}`).join(' ')} }
   ?i wikibase:sitelinks ?sl .
   OPTIONAL { ?i wdt:P31 ?t }
+  OPTIONAL { ?i wdt:P31/wdt:P279 ?t2 }
   OPTIONAL { ?i wdt:P625 ?coord }
   OPTIONAL { ?i wdt:P18 ?img }
   OPTIONAL { ?i wdt:P856 ?web }
   OPTIONAL { ?i wdt:P6375 ?addr }
   OPTIONAL { ?i wdt:P1082 ?pop }
+  OPTIONAL { ?i wdt:P17 ?k . ?k wdt:P297 ?cc }
+  OPTIONAL { ?i wdt:P2044 ?el }
   OPTIONAL { ?i rdfs:label ?en FILTER(LANG(?en) = "en") }
   OPTIONAL { ?i rdfs:label ?zhHans FILTER(LANG(?zhHans) = "zh-hans") }
   OPTIONAL { ?i rdfs:label ?zhCn FILTER(LANG(?zhCn) = "zh-cn") }
@@ -206,8 +264,18 @@ GROUP BY ?i`
       const latlng = parseWktPoint(r.c?.value)
       if (!latlng) continue
       const qid = qidOf(r.i!.value)
-      const typeIds = (r.types?.value ?? '').split(' ').filter(Boolean).map(qidOf)
-      const cls = classify(typeIds)
+      let typeIds = (r.types?.value ?? '').split(' ').filter(Boolean).map(qidOf)
+      let cls = classify(typeIds)
+      // A well-known place of a more exact kind than the app lists (a "Catholic cathedral", a "lattice
+      // tower") is taken as the kind just above it.
+      if (!cls.known && Number(r.sitelinks?.value ?? 0) >= 20) {
+        const parents = (r.parents?.value ?? '').split(' ').filter(Boolean).map(qidOf)
+        const up = classify(parents)
+        if (up.known) {
+          typeIds = [...typeIds, ...parents.filter((t) => classify([t]).known)]
+          cls = up
+        }
+      }
       if (!cls.known) continue
       const sitelinks = Number(r.sitelinks?.value ?? 0)
       // Neighbourhoods: only well-known ones (Bukchon, Harajuku), and not plain administrative areas
@@ -221,13 +289,17 @@ GROUP BY ?i`
       // Chain outlets (a McDonald's or Starbucks branch) are not what a traveller looks for in a city's food.
       if (cls.mealOnly && (r.chain?.value === 'true' || isChainOutlet(nameEn))) continue
       // Simplified Chinese only: the bare "zh" label is often Traditional; without a Simplified name, English is used.
-      const nameZh = r.nameZhHans?.value ?? r.nameZhCn?.value ?? null
+      const rawZh = r.nameZhHans?.value ?? r.nameZhCn?.value ?? null
+      // A Chinese label of another kind of place than the English one (National Museum → 国家档案馆): not used.
+      const nameZh = rawZh && kindClash(nameEn, rawZh) ? null : rawZh
       if (!nameEn && !nameZh) continue
       const han = hanOnly(r.nameZhAny?.value) ?? hanOnly(r.nameJa?.value)
       if (!nameZh && han) hanFallback.set(qid, han)
       const file = r.image?.value ? fileNameFromWikidataUrl(r.image.value) : null
       out.push({
         id: qid,
+        ...(r.country?.value ? { countryCode: r.country.value.toUpperCase() } : {}),
+        ...(r.elevation?.value ? { elevationM: Math.round(Number(r.elevation.value)) } : {}),
         name: { zh: nameZh, en: nameEn },
         description: { zh: r.descZh?.value ?? null, en: r.descEn?.value ?? null },
         latlng,

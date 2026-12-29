@@ -13,6 +13,7 @@ export type ProviderId =
   | 'nominatim'
   | 'transitous'
   | 'nager'
+  | 'state_dept'
   | 'groq'
   | 'gemini'
   | 'ollama'
@@ -28,6 +29,8 @@ export type ProviderConfig = {
   ratePerSecond: number
   /** Soft daily cap, kept below the provider's free-plan quota as a safety margin. */
   dailyLimit: number
+  /** Time zone whose midnight resets the daily quota, if not UTC. */
+  resetTimeZone?: string
   /** Official free-plan quota, shown in the status page. */
   officialQuota: string
   defaultTtlSeconds: number
@@ -158,6 +161,16 @@ export const providers: Record<ProviderId, ProviderConfig> = {
     officialQuota: 'No published limit, no key',
     defaultTtlSeconds: 30 * DAY,
   },
+  state_dept: {
+    id: 'state_dept',
+    name: 'U.S. Department of State travel advisories',
+    homepage: 'https://travel.state.gov/',
+    attribution: 'Travel advisory levels from the U.S. Department of State (travel.state.gov)',
+    ratePerSecond: 1,
+    dailyLimit: 200,
+    officialQuota: 'Public data API, no key',
+    defaultTtlSeconds: DAY,
+  },
   transitous: {
     id: 'transitous',
     name: 'Transitous (public transport)',
@@ -189,6 +202,7 @@ export const providers: Record<ProviderId, ProviderConfig> = {
     keyEnv: 'GEMINI_API_KEY',
     ratePerSecond: 0.15,
     dailyLimit: 450,
+    resetTimeZone: 'America/Los_Angeles',
     officialQuota: 'Free tier: per-model limits shown in AI Studio; free-tier prompts may be used by Google to improve its products (checked 2026-12-01)',
     defaultTtlSeconds: 0,
     timeoutMs: 90_000,

@@ -322,6 +322,14 @@ export function missingCategories(s: BudgetSummary): ExpenseCategory[] {
 /** Spent more than the budget: said outright, with the amount (not as "-RM 1,310 left"). */
 export function BudgetOver({ s, className }: { s: BudgetSummary; className?: string }) {
   const { t, lang } = useI18n()
+  // Not spent yet, but the plan (stays booked at RM 2,500 on a RM 2,000 budget) already goes over.
+  if (s.budget !== null && (s.remaining === null || s.remaining >= 0) && s.forecastTotal > s.budget)
+    return (
+      <div className={cn('flex items-center gap-2 rounded-xl border border-warning/50 bg-amber-50 px-4 py-3 text-sm font-bold text-warning', className)} role="status">
+        <TriangleAlert className="size-4 shrink-0" aria-hidden />
+        {t('budget.forecastOver', { amount: formatMoney(s.forecastTotal - s.budget, s.currency, lang), total: formatMoney(s.forecastTotal, s.currency, lang), budget: formatMoney(s.budget, s.currency, lang) })}
+      </div>
+    )
   if (s.remaining === null || s.remaining >= 0 || s.budget === null) return null
   const pct = s.budget > 0 ? Math.round((-s.remaining / s.budget) * 100) : null
   return (

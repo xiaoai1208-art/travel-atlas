@@ -104,7 +104,9 @@ function PlanCard({ card }: { card: Extract<Card, { type: 'plan' }> }) {
               <div className="text-xs font-bold text-forest-700">
                 {d.transfer.mode === 'flight'
                   ? t(d.transfer.rail ? 'assistant.transferFlightRail' : 'assistant.transferFlight', { from: d.transfer.from, to: d.transfer.to, km: d.transfer.km })
-                  : t('assistant.transferDrive', { from: d.transfer.from, to: d.transfer.to, h: Math.round(d.transfer.minutes / 6) / 10 })}
+                  : d.transfer.mode === 'train'
+                    ? t('assistant.transferTrain', { from: d.transfer.from, to: d.transfer.to })
+                    : t('assistant.transferDrive', { from: d.transfer.from, to: d.transfer.to, h: Math.round(d.transfer.minutes / 6) / 10 })}
               </div>
             )}
             {/* A day without places says what the day is: the flight, the move to the next city, or free time. */}

@@ -84,6 +84,7 @@ export async function checkTrip(
               `Trip: ${dates.length} days, ${dates[0]} to ${dates[dates.length - 1]}; ${b.travellers ?? '?'} travellers; flying from ${b.origin || 'unknown'}`,
               b.budget ? `Budget: ${b.budget} ${b.currency ?? ''} ${b.budgetBasis === 'per_person' ? 'per person' : 'in all'}` : '',
               b.notes ? `Other wishes: ${b.notes}` : '',
+              b.allergies?.length ? `ALLERGIES: ${b.allergies.join(', ')} (serious) — no dish in "food" may usually contain them (pad thai and satay contain peanuts).` : '',
               b.diet ? `Diet: ${b.diet} — every dish in "food" must be ${b.diet} (no meat, fish, seafood${b.diet === 'vegan' ? ', egg or dairy' : ''}${b.diet === 'halal' ? ' — no pork or alcohol' : ''}).` : '',
               opts.fixed.length ? `Fixed: ${opts.fixed.map((f) => `${f.city.nameEn ?? f.city.name}${f.days ? ` ${f.days} days` : ''}`).join(', ')}` : '',
               opts.route ? 'The traveller gave this ROUTE: use exactly these bases in this order, add none, and put each wish on every base of the route where it can be done (a wish may go to several bases).' : '',
@@ -146,7 +147,7 @@ export async function checkTrip(
       card.unmet = (out.unmet ?? []).filter((u) => valid(u.need) && typeof u.why === 'string').map((u) => ({ need: wishes[u.need!]!.need, why: u.why!.slice(0, 200) }))
       card.food = (out.food ?? [])
         .filter((f) => typeof f.city === 'string' && Array.isArray(f.dishes))
-        .map((f) => ({ city: cityLabel(f.city!, cities), dishes: f.dishes!.filter((d): d is string => typeof d === 'string').filter((d) => !b.diet || fitsDiet(d, b.diet)).map((d) => d.slice(0, 40)).slice(0, 4) }))
+        .map((f) => ({ city: cityLabel(f.city!, cities), dishes: f.dishes!.filter((d): d is string => typeof d === 'string').filter((d) => (!b.diet || fitsDiet(d, b.diet)) && freeOfAllergens(d, [...(b.allergies ?? []), ...(b.noFoods ?? [])])).map((d) => d.slice(0, 40)).slice(0, 4) }))
         .filter((f) => f.dishes.length)
         .slice(0, 8)
       // Countries or regions left out on purpose (too few days, wrong season), with the reason.
@@ -448,4 +449,26 @@ export function fitsDiet(dish: string, diet: 'vegetarian' | 'vegan' | 'halal'): 
 const MEAT_DISH = /寿司|壽司|刺身|生鱼片|拉面|拉麵|章鱼烧|串炸|串烧|烤串|烧鸟|烤肉|烤鸭|鳗鱼饭|海鲜|海鮮|叉烧|肉骨茶|沙爹|叻沙|牛肉|猪肉|鸡肉|炸鸡|猪排|鱼丸|肉包|sushi|sashimi|ramen|takoyaki|yakitori|kushikatsu|tonkatsu|karaage|unagi|seafood|bulgogi|satay|laksa|bak kut teh|char siu|steak|burger/i
 export function namesMeatDish(sentence: string): boolean {
   return MEAT_DISH.test(sentence)
+}
+
+/** Dishes that usually contain an allergen (general knowledge, by name): never suggested to someone allergic. */
+const ALLERGEN_DISHES: Record<string, RegExp> = {
+  // Dishes usually made with peanuts (or peanut sauce / oil): a severe allergy rules them out.
+  peanut: /花生|沙爹|沙嗲|satay|sate\b|泰式炒河粉|炒河粉|pad thai|青木瓜沙拉|木瓜沙拉|som ?tam|papaya salad|马沙文|massaman|宫保|kung pao|担担|dan ?dan|酸辣粉|凉面|麻酱|gado|罗惹|rojak|kacang|nasi lemak|椰浆饭|mee rebus|mee siam|叻沙|laksa|越南春卷|goi cuon|summer roll|spring roll|春卷|河粉沙拉|yum|larb|拉布|泰式沙拉|thai salad|汤圆|麻糬|mochi|花生汤|ais kacang|cendol|煎蕊|apam balik|曼煎粿|peanut|groundnut/i,
+  'tree nut': /坚果|腰果|杏仁|核桃|cashew|almond|walnut|pesto|baklava|marzipan|nut/i,
+  shellfish: /虾|蝦|蟹|贝|貝|蚝|蠔|蛤|海鲜|海鮮|冬阴功|tom yum|叻沙|laksa|炒粿条|char kway teow|prawn|shrimp|crab|oyster|clam|mussel|lobster|seafood|paella|ebi/i,
+  fish: /鱼|魚|寿司|壽司|刺身|鳗|鰻|fish|sushi|sashimi|unagi|ceviche|bacalhau/i,
+  gluten: /面|麵|拉面|乌冬|饺|包子|饼|bread|noodle|ramen|udon|soba|pasta|pizza|dumpling|bun\b|pie\b|croissant|tempura|okonomiyaki|takoyaki|roti/i,
+  egg: /蛋|egg|omelet|tamago|carbonara|custard|flan/i,
+  milk: /奶|芝士|奶酪|cheese|milk|cream|butter|lassi|gelato|ice cream|冰淇淋|latte|teh tarik|拉茶/i,
+  soy: /豆腐|豆浆|味噌|酱油|纳豆|tofu|soy|miso|natto|edamame|tempeh/i,
+  sesame: /芝麻|sesame|tahini|hummus/i,
+  // Not allergies, but foods they do not eat ("不吃牛肉"): dishes named for them.
+  beef: /牛肉|牛腩|牛杂|牛雜|牛丸|牛排|牛河|牛骨|牛尾|牛筋|和牛|牛丼|beef|rendang|pho bo|phở bò|bulgogi|wagyu|sukiyaki|寿喜烧|gyudon|burger|steak/i,
+  pork: /猪肉|猪脚|猪肠|猪杂|猪扒|猪骨|豬肉|叉烧|叉燒|烧肉|肉骨茶|bak kut teh|char siu|pork|bacon|ham\b|tonkatsu|豚骨|chashu|lechon|babi|sio bak|卤肉|滷肉/i,
+}
+
+/** Whether a dish (or a sentence naming dishes) is free of the traveller's allergens, judged by name. */
+export function freeOfAllergens(text: string, allergies: string[] | undefined): boolean {
+  return !(allergies ?? []).some((a) => ALLERGEN_DISHES[a]?.test(text))
 }

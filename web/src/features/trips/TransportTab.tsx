@@ -20,7 +20,7 @@ import type { PlannedTravel } from './plannedTravel'
 type RouteMode = 'walk' | 'transit' | 'drive' | 'bicycle'
 type RouteResponse =
   | { configured: false }
-  | { configured: true; route: { mode: RouteMode; distanceM: number | null; timeS: number; source: 'geoapify' | 'transitous'; via?: string } | { mode: RouteMode; unavailable: true } }
+  | { configured: true; route: { mode: RouteMode; distanceM: number | null; timeS: number; source: 'geoapify' | 'transitous'; via?: string; departure?: { date: string; time: string; asked: boolean } } | { mode: RouteMode; unavailable: true } }
 
 const MODES: Array<{ mode: RouteMode; icon: LucideIcon; label: MessageKey; saveAs: TransportMode }> = [
   { mode: 'walk', icon: Footprints, label: 'transport.walk', saveAs: 'walk' },
@@ -33,11 +33,11 @@ const GMAPS_MODE: Record<RouteMode, string> = { walk: 'walking', transit: 'trans
 
 const fromSaved: Partial<Record<TransportMode, RouteMode>> = { walk: 'walk', transit: 'transit', drive: 'drive', taxi: 'drive', bike: 'bicycle' }
 
-function useRoute(from: [number, number], to: [number, number], mode: RouteMode) {
+function useRoute(from: [number, number], to: [number, number], mode: RouteMode, at?: string) {
   const pt = (p: [number, number]) => `${p[0].toFixed(5)},${p[1].toFixed(5)}`
   return useQuery({
-    queryKey: ['route', pt(from), pt(to), mode],
-    queryFn: () => api<RouteResponse>(`/geo/route?from=${pt(from)}&to=${pt(to)}&mode=${mode}`),
+    queryKey: ['route', pt(from), pt(to), mode, mode === 'transit' ? (at ?? '') : ''],
+    queryFn: () => api<RouteResponse>(`/geo/route?from=${pt(from)}&to=${pt(to)}&mode=${mode}${mode === 'transit' && at ? `&at=${at}` : ''}`),
     staleTime: 24 * 3_600_000,
     retry: 1,
   })
@@ -48,9 +48,9 @@ function minutes(s: number, t: ReturnType<typeof useI18n>['t']) {
   return m < 60 ? t('transport.min', { n: m }) : t('transport.hm', { h: Math.floor(m / 60), m: m % 60 })
 }
 
-function RouteResult({ from, to, mode, planned }: { from: [number, number]; to: [number, number]; mode: RouteMode; planned: PlannedTravel | null }) {
+function RouteResult({ from, to, mode, planned, at }: { from: [number, number]; to: [number, number]; mode: RouteMode; planned: PlannedTravel | null; at?: string }) {
   const { t, lang } = useI18n()
-  const q = useRoute(from, to, mode)
+  const q = useRoute(from, to, mode, at)
   if (q.isPending) return <LoaderCircle className="size-3.5 animate-spin text-muted" aria-label={t('transport.loading')} />
   if (q.isError) return <span className="text-xs text-danger">{q.error.message}</span>
   if (!q.data.configured) return <span className="text-xs text-muted">{t('transport.needsKey')}</span>
@@ -71,7 +71,12 @@ function RouteResult({ from, to, mode, planned }: { from: [number, number]; to: 
       {r.via && <span className="block text-xs font-normal text-ink-soft">{t('transport.via', { lines: r.via })}</span>}
       {r.source === 'transitous' && (
         <span className="block text-xs font-normal text-muted">
-          {t('transport.transitous')}{' '}
+          {r.departure
+            ? t(r.departure.asked ? 'transport.transitousAt' : 'transport.transitousWeekday', {
+                date: formatDate(r.departure.date, lang, { month: 'short', day: 'numeric', weekday: 'short' }),
+                time: r.departure.time,
+              })
+            : t('transport.transitous')}{' '}
           <a href="https://transitous.org/sources/" target="_blank" rel="noreferrer" className="underline hover:text-ink-soft">
             {t('transport.transitousSources')}
           </a>
@@ -82,7 +87,15 @@ function RouteResult({ from, to, mode, planned }: { from: [number, number]; to: 
 }
 
 /** One leg between two consecutive stops: straight-line distance, a routed time for the chosen mode. */
-function Leg({ trip, from, to }: { trip: TripDetail; from: Activity; to: Activity }) {
+/** Leaving the stop before: its start + its length, on the trip day ("2027-03-02T16:20"). */
+function departAt(date: string, from: Activity): string | undefined {
+  if (!from.startTime || !/^\d\d:\d\d/.test(from.startTime)) return undefined
+  const m = Number(from.startTime.slice(0, 2)) * 60 + Number(from.startTime.slice(3, 5)) + (from.durationMin ?? 0)
+  if (m >= 24 * 60) return undefined
+  return `${date}T${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
+}
+
+function Leg({ trip, from, to, date }: { trip: TripDetail; from: Activity; to: Activity; date: string }) {
   const { t, lang } = useI18n()
   const qc = useQueryClient()
   const loc = useActivityLocalizer(trip.days, countryParam(trip))
@@ -119,7 +132,7 @@ function Leg({ trip, from, to }: { trip: TripDetail; from: Activity; to: Activit
           </button>
         ))}
         <span className="ml-1">
-          <RouteResult from={from.latlng!} to={to.latlng!} mode={mode} planned={planned} />
+          <RouteResult from={from.latlng!} to={to.latlng!} mode={mode} planned={planned} at={departAt(date, from)} />
         </span>
       </div>
       <a
@@ -163,7 +176,7 @@ export function TransportTab({ trip }: { trip: TripDetail }) {
             </CardTitle>
             <ol className="space-y-2">
               {legs.map((l) => (
-                <Leg key={`${l.from.id}-${l.to.id}`} trip={trip} from={l.from} to={l.to} />
+                <Leg key={`${l.from.id}-${l.to.id}`} trip={trip} from={l.from} to={l.to} date={day.date} />
               ))}
             </ol>
             {missing > 0 && <p className="mt-2 text-xs text-muted">{t('transport.missing', { n: missing })}</p>}

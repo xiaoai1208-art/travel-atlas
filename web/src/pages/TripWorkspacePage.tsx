@@ -8,6 +8,7 @@ import { Button, ButtonLink } from '../components/ui/Button'
 import { ReadOnly } from '../components/ui/ReadOnly'
 import { SharePanel, roleLabel } from '../features/trips/SharePanel'
 import { useTripMembers } from '../features/trips/members'
+import { AdvisoryBanner } from '../components/ui/AdvisoryBanner'
 import { Card, CardTitle } from '../components/ui/Card'
 import { EmptyState, ErrorState, LoadingState } from '../components/ui/States'
 import { Tabs } from '../components/ui/Tabs'
@@ -353,6 +354,7 @@ export function TripWorkspacePage() {
             </div>
           </Card>
 
+          <AdvisoryBanner className="mb-4" countries={tripCountries(q.data)} />
           <GroupNav tab={tab} onChange={(k) => setParams({ tab: k }, { replace: true })} />
 
           {sharing && <SharePanel tripId={q.data.id} tripName={q.data.name} onClose={() => setSharing(false)} />}

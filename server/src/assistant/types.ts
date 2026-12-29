@@ -67,6 +67,16 @@ export type Brief = {
   diet?: 'vegetarian' | 'vegan' | 'halal' | null
   /** "不想走太多路": gentle days, nothing far out of town. */
   lessWalking?: boolean
+  /** Allergies said ("peanut", "shellfish"…, in English): dishes with them are never suggested. */
+  allergies?: string[]
+  /** "wheelchair" / "limited" (walks little, with a stick…): gentle days; no accessibility data is claimed. */
+  mobility?: 'wheelchair' | 'limited' | null
+  /** How they want to go between cities, when they said ("坐火车"). */
+  transport?: 'train' | null
+  /** Foods they do not eat, not for allergy ("不吃牛肉"): 'beef' | 'pork'. */
+  noFoods?: string[]
+  /** Kinds of place they said no to ("不要寺庙", "no temples"). */
+  avoidKinds?: Array<'temple' | 'church' | 'mosque' | 'museum' | 'shopping'>
 }
 
 export const EXPERIENCE_KINDS = [
@@ -142,7 +152,7 @@ export type PlanCardDay = {
   meals: string[]
   rainy: boolean
   /** Arriving from the previous city: "drive" with minutes (routed or estimated), or "flight" (no time guessed). */
-  transfer?: { from: string; to: string; mode: 'drive' | 'flight'; minutes: number; km: number; rail?: boolean } | null
+  transfer?: { from: string; to: string; mode: 'drive' | 'flight' | 'train'; minutes: number; km: number; rail?: boolean } | null
   /** The whole day is the flight out / home. */
   flight?: 'out' | 'home'
   /** Hours between sunrise and sunset when shorter than 10 h, or a polar day / night. */
@@ -173,7 +183,7 @@ export type CheckCard = {
   assumptions: string[]
   bases: CheckBase[]
   unmet: Array<{ need: string; why: string }>
-  route: Array<{ from: string; to: string; date: string; mode: 'drive' | 'flight'; km: number; minutes: number; holiday: string | null; long?: boolean; rail?: boolean }>
+  route: Array<{ from: string; to: string; date: string; mode: 'drive' | 'flight' | 'train'; km: number; minutes: number; holiday: string | null; long?: boolean; rail?: boolean }>
   time: TimeNote[]
   flex: { need: string; base: string; nights: number } | null
   /** Typical cheap local dishes (AI general knowledge, to look for locally). */
@@ -229,6 +239,9 @@ export type ChatMessage = {
  * `shown`: real places already recommended (a follow-up goes one level deeper instead of repeating them).
  * `askedLogistics`: older conversations (before `asked`).
  */
+/** One of the places a name can be, as offered in "which one do you mean?". */
+export type PlaceOption = { label: string; name: string; nameEn: string | null; countryCode: string | null; placeType: string }
+
 export type ConversationState = {
   brief: Brief
   planId: string | null
@@ -238,6 +251,8 @@ export type ConversationState = {
   shown?: string[]
   /** A start date the app assumed (not said by the traveller). */
   assumedStart?: string | null
+  /** The app asked which of several places of one name was meant (Georgia the country or the US state). */
+  pendingPlace?: { said: string; options: PlaceOption[] } | null
   /** Days of sightseeing the traveller asked for, kept when flight days are added ("各 7 天" = 14). */
   wantDays?: number | null
 }

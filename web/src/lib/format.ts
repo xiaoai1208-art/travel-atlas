@@ -66,9 +66,11 @@ export function currencyName(code: string, fallback: string, lang: Lang) {
 /** "RM5,000.00" style amounts (narrow currency symbol). */
 export function formatMoney(amount: number, currency: string, lang: Lang) {
   try {
-    return new Intl.NumberFormat(locale(lang), { style: 'currency', currency, currencyDisplay: 'narrowSymbol' }).format(amount)
+    // Whole amounts without ".00" (RM 2,000): shorter, and fits small cards.
+    const whole = Number.isInteger(amount)
+    return new Intl.NumberFormat(locale(lang), { style: 'currency', currency, currencyDisplay: 'narrowSymbol', ...(whole ? { minimumFractionDigits: 0, maximumFractionDigits: 0 } : {}) }).format(amount)
   } catch {
-    return `${currency} ${amount.toFixed(2)}`
+    return `${currency} ${Number.isInteger(amount) ? amount : amount.toFixed(2)}`
   }
 }
 
